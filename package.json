@@ -1,0 +1,26 @@
+{
+  "name": "true-north",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "db:generate": "pnpm --filter @tn/db generate",
+    "db:migrate": "pnpm --filter @tn/db migrate",
+    "db:seed": "pnpm --filter @tn/db seed",
+    "dev:web": "pnpm --filter @tn/web dev",
+    "dev:bot": "pnpm --filter @tn/bot dev",
+    "dev:backup": "pnpm --filter @tn/backup dev"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

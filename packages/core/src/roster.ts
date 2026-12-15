@@ -1,0 +1,517 @@
+import { and, asc, eq, gte, ilike, lte, or, sql, type SQL } from "drizzle-orm";
+import {
+  characterSkills,
+  characters,
+  classes,
+  members,
+  races,
+  skills,
+  type Db,
+  type Tx,
+} from "@tn/db";
+import { recordAudit, type Actor } from "./audit";
+import { PermissionError, UserError, isUniqueViolation } from "./errors";
+
+export const MAX_LEVEL = 100;
+export const MAX_SKILL = 1000;
+const NAME_RE = /^[\p{L}][\p{L}'\- ]{1,30}[\p{L}]$/u;
+
+// ---------------------------------------------------------------------------
+// Catalog
+// ---------------------------------------------------------------------------
+
+export type CatalogKind = "class" | "race" | "skill";
+const catalogTable = { class: classes, race: races, skill: skills } as const;
+
+export async function listCatalog(db: Tx, { includeInactive = false } = {}) {
+  const where = <T extends typeof classes | typeof races | typeof skills>(t: T) =>
+    includeInactive ? undefined : eq(t.active, true);
+  const [c, r, s] = await Promise.all([
+    db.select().from(classes).where(where(classes)).orderBy(asc(classes.name)),
+    db.select().from(races).where(where(races)).orderBy(asc(races.name)),
+    db.select().from(skills).where(where(skills)).orderBy(asc(skills.category), asc(skills.name)),
+  ]);
+  return { classes: c, races: r, skills: s };
+}
+
+async function findByName<T extends typeof classes | typeof races | typeof skills>(db: Tx, table: T, name: string) {
+  const [row] = await db
+    .select()
+    .from(table as typeof classes)
+    .where(sql`lower(${table.name}) = lower(${name.trim()})`);
+  return row as (T["$inferSelect"] & { active: boolean }) | undefined;
+}
+
+export async function resolveCatalog(db: Tx, kind: CatalogKind, name: string) {
+  const row = await findByName(db, catalogTable[kind], name);
+  if (!row || !row.active) throw new UserError(`Unknown ${kind} "${name}".`);
+  return row;
+}
+
+export async function addCatalogEntry(
+  db: Db,
+  actor: Actor,
+  kind: CatalogKind,
+  name: string,
+  category?: "crafting" | "gathering" | "refining" | "utility",
+) {
+  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change the class, race, and skill lists.");
+  const clean = name.trim().replace(/\s+/g, " ");
+  if (clean.length < 2 || clean.length > 60) throw new UserError("Names must be 2 to 60 characters.");
+  if (kind === "skill" && !category) throw new UserError("A skill needs a category.");
+  return db.transaction(async (tx) => {
+    const existing = await findByName(tx, catalogTable[kind], clean);
+    if (existing) {
+      if (existing.active) throw new UserError(`${clean} already exists.`);
+      await tx.update(catalogTable[kind] as typeof classes).set({ active: true }).where(eq(catalogTable[kind].id, existing.id));
+      await recordAudit(tx, actor, {
+        action: `${kind}.restored`,
+        summary: `${actor.name} restored ${kind} ${existing.name}`,
+        entityType: kind,
+        entityId: existing.id,
+      });
+      return existing;
+    }
+    const [row] =
+      kind === "skill"
+        ? await tx.insert(skills).values({ name: clean, category: category! }).returning()
+        : await tx.insert(catalogTable[kind] as typeof classes).values({ name: clean }).returning();
+    await recordAudit(tx, actor, {
+      action: `${kind}.added`,
+      summary: `${actor.name} added ${kind} ${clean}`,
+      entityType: kind,
+      entityId: row!.id,
+      after: row,
+    });
+    return row!;
+  });
+}
+
+export async function updateCatalogEntry(
+  db: Db,
+  actor: Actor,
+  kind: CatalogKind,
+  id: number,
+  patch: { name?: string; active?: boolean; category?: "crafting" | "gathering" | "refining" | "utility" },
+) {
+  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change the class, race, and skill lists.");
+  const table = catalogTable[kind] as typeof skills;
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(table).where(eq(table.id, id));
+    if (!existing) throw new UserError(`That ${kind} no longer exists.`);
+    const set: Record<string, unknown> = {};
+    if (patch.name !== undefined) {
+      const clean = patch.name.trim().replace(/\s+/g, " ");
+      if (clean.length < 2 || clean.length > 60) throw new UserError("Names must be 2 to 60 characters.");
+      if (clean !== existing.name) set.name = clean;
+    }
+    if (patch.active !== undefined && patch.active !== existing.active) set.active = patch.active;
+    if (kind === "skill" && patch.category && patch.category !== existing.category) set.category = patch.category;
+    if (Object.keys(set).length === 0) return existing;
+    try {
+      await tx.update(table).set(set).where(eq(table.id, id));
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new UserError(`${set.name} already exists.`);
+      throw err;
+    }
+    const verb = set.active === false ? "retired" : set.active === true ? "restored" : "renamed";
+    await recordAudit(tx, actor, {
+      action: `${kind}.${verb === "renamed" ? "edited" : verb}`,
+      summary: `${actor.name} ${verb === "renamed" ? "edited" : verb} ${kind} ${existing.name}${set.name ? ` → ${set.name}` : ""}`,
+      entityType: kind,
+      entityId: id,
+      before: Object.fromEntries(Object.keys(set).map((k) => [k, (existing as Record<string, unknown>)[k]])),
+      after: set,
+    });
+    return { ...existing, ...set };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Characters
+// ---------------------------------------------------------------------------
+
+export function normalizeCharacterName(raw: string): string {
+  const name = raw.trim().replace(/\s+/g, " ");
+  if (!NAME_RE.test(name)) {
+    throw new UserError("Character names must be 3 to 32 letters (apostrophes, hyphens, and spaces allowed inside).");
+  }
+  return name;
+}
+
+function checkLevel(level: number | null | undefined) {
+  if (level === null || level === undefined) return;
+  if (!Number.isInteger(level) || level < 1 || level > MAX_LEVEL) throw new UserError(`Level must be 1 to ${MAX_LEVEL}.`);
+}
+
+function requireGuildMember(actor: Actor) {
+  if (!actor.access?.isGuildMember) throw new PermissionError("Only guild applicants and members can manage characters.");
+}
+
+function canManage(actor: Actor, ownerId: string) {
+  return actor.access?.isOfficer || actor.discordId === ownerId;
+}
+
+const characterView = {
+  id: characters.id,
+  name: characters.name,
+  level: characters.level,
+  classId: characters.classId,
+  className: classes.name,
+  raceId: characters.raceId,
+  raceName: races.name,
+  memberId: characters.memberId,
+  memberName: members.displayName,
+  memberUsername: members.username,
+  memberStatus: members.status,
+  originalOwner: characters.originalOwner,
+  updatedAt: characters.updatedAt,
+};
+
+export type CharacterView = {
+  id: number;
+  name: string;
+  level: number | null;
+  classId: number | null;
+  className: string | null;
+  raceId: number | null;
+  raceName: string | null;
+  memberId: string;
+  memberName: string;
+  memberUsername: string;
+  memberStatus: "active" | "departed";
+  originalOwner: string | null;
+  updatedAt: Date;
+};
+
+function characterQuery(db: Tx) {
+  return db
+    .select(characterView)
+    .from(characters)
+    .innerJoin(members, eq(members.discordId, characters.memberId))
+    .leftJoin(classes, eq(classes.id, characters.classId))
+    .leftJoin(races, eq(races.id, characters.raceId));
+}
+
+export async function getCharacter(db: Tx, id: number): Promise<CharacterView | undefined> {
+  const [row] = await characterQuery(db).where(eq(characters.id, id));
+  return row;
+}
+
+export async function findCharacterByName(db: Tx, name: string): Promise<CharacterView | undefined> {
+  const [row] = await characterQuery(db).where(sql`lower(${characters.name}) = lower(${name.trim()})`);
+  return row;
+}
+
+export async function listMemberCharacters(db: Tx, memberId: string) {
+  const rows = await characterQuery(db).where(eq(characters.memberId, memberId)).orderBy(asc(characters.name));
+  const skillRows = rows.length
+    ? await db
+        .select({
+          characterId: characterSkills.characterId,
+          skillId: skills.id,
+          skillName: skills.name,
+          category: skills.category,
+          value: characterSkills.value,
+        })
+        .from(characterSkills)
+        .innerJoin(skills, eq(skills.id, characterSkills.skillId))
+        .innerJoin(characters, eq(characters.id, characterSkills.characterId))
+        .where(eq(characters.memberId, memberId))
+        .orderBy(asc(skills.name))
+    : [];
+  return rows.map((c) => ({ ...c, skills: skillRows.filter((s) => s.characterId === c.id) }));
+}
+
+export interface CharacterInput {
+  name: string;
+  level?: number | null;
+  /** Class and race by name (Discord) or id (web). */
+  className?: string | null;
+  classId?: number | null;
+  raceName?: string | null;
+  raceId?: number | null;
+  /** Defaults to the actor. Officers may set anyone. */
+  memberId?: string;
+  originalOwner?: string | null;
+}
+
+async function resolveClassRace(db: Tx, input: Partial<CharacterInput>) {
+  const out: { classId?: number | null; raceId?: number | null } = {};
+  if (input.className !== undefined) out.classId = input.className ? (await resolveCatalog(db, "class", input.className)).id : null;
+  else if (input.classId !== undefined) out.classId = input.classId;
+  if (input.raceName !== undefined) out.raceId = input.raceName ? (await resolveCatalog(db, "race", input.raceName)).id : null;
+  else if (input.raceId !== undefined) out.raceId = input.raceId;
+  return out;
+}
+
+async function nameTakenError(db: Tx, name: string) {
+  const other = await findCharacterByName(db, name);
+  return new UserError(
+    other ? `${other.name} is already on the roster (played by ${other.memberName}).` : `${name} is already on the roster.`,
+  );
+}
+
+export async function createCharacter(db: Db, actor: Actor, input: CharacterInput) {
+  requireGuildMember(actor);
+  const memberId = input.memberId ?? actor.discordId!;
+  if (!canManage(actor, memberId)) throw new PermissionError("Only officers can add characters for someone else.");
+  const name = normalizeCharacterName(input.name);
+  checkLevel(input.level);
+  return db.transaction(async (tx) => {
+    const [owner] = await tx.select().from(members).where(eq(members.discordId, memberId));
+    if (!owner) throw new UserError("That person isn't on the roster yet.");
+    const refs = await resolveClassRace(tx, input);
+    let row;
+    try {
+      [row] = await tx
+        .insert(characters)
+        .values({
+          name,
+          level: input.level ?? null,
+          classId: refs.classId ?? null,
+          raceId: refs.raceId ?? null,
+          memberId,
+          originalOwner: input.originalOwner?.trim() || null,
+        })
+        .returning();
+    } catch (err) {
+      if (isUniqueViolation(err)) throw await nameTakenError(db, name);
+      throw err;
+    }
+    const view = (await getCharacter(tx, row!.id))!;
+    await recordAudit(tx, actor, {
+      action: "character.created",
+      summary: `${actor.name} added ${describe(view)}${memberId !== actor.discordId ? ` for ${owner.displayName}` : ""}`,
+      entityType: "character",
+      entityId: row!.id,
+      after: snapshot(view),
+    });
+    return view;
+  });
+}
+
+export type CharacterPatch = Partial<Omit<CharacterInput, "memberId">> & { memberId?: string };
+
+export async function updateCharacter(db: Db, actor: Actor, id: number, patch: CharacterPatch) {
+  requireGuildMember(actor);
+  return db.transaction(async (tx) => {
+    const current = await getCharacter(tx, id);
+    if (!current) throw new UserError("That character no longer exists.");
+    if (!canManage(actor, current.memberId)) throw new PermissionError("You can only edit your own characters.");
+    if ((patch.memberId !== undefined && patch.memberId !== current.memberId) && !actor.access?.isOfficer) {
+      throw new PermissionError("Only officers can change who plays a character.");
+    }
+    if (patch.originalOwner !== undefined && (patch.originalOwner || null) !== current.originalOwner && !actor.access?.isOfficer) {
+      throw new PermissionError("Only officers can change the original owner.");
+    }
+    const set: Partial<typeof characters.$inferInsert> = {};
+    if (patch.name !== undefined) {
+      const name = normalizeCharacterName(patch.name);
+      if (name !== current.name) set.name = name;
+    }
+    if (patch.level !== undefined) {
+      checkLevel(patch.level);
+      if (patch.level !== current.level) set.level = patch.level;
+    }
+    const refs = await resolveClassRace(tx, patch);
+    if (refs.classId !== undefined && refs.classId !== current.classId) set.classId = refs.classId;
+    if (refs.raceId !== undefined && refs.raceId !== current.raceId) set.raceId = refs.raceId;
+    if (patch.memberId !== undefined && patch.memberId !== current.memberId) {
+      const [owner] = await tx.select().from(members).where(eq(members.discordId, patch.memberId));
+      if (!owner) throw new UserError("That person isn't on the roster yet.");
+      set.memberId = patch.memberId;
+    }
+    if (patch.originalOwner !== undefined && (patch.originalOwner?.trim() || null) !== current.originalOwner) {
+      set.originalOwner = patch.originalOwner?.trim() || null;
+    }
+    if (Object.keys(set).length === 0) return current;
+    try {
+      await tx
+        .update(characters)
+        .set({ ...set, updatedAt: new Date() })
+        .where(eq(characters.id, id));
+    } catch (err) {
+      if (isUniqueViolation(err)) throw await nameTakenError(db, set.name!);
+      throw err;
+    }
+    const updated = (await getCharacter(tx, id))!;
+    const before = snapshot(current);
+    const after = snapshot(updated);
+    const changedKeys = (Object.keys(after) as (keyof typeof after)[]).filter((k) => before[k] !== after[k]);
+    await recordAudit(tx, actor, {
+      action: "character.updated",
+      summary: `${actor.name} edited ${current.name}: ${changedKeys
+        .map((k) => `${k} ${before[k] ?? "—"} → ${after[k] ?? "—"}`)
+        .join(", ")}`,
+      entityType: "character",
+      entityId: id,
+      before: Object.fromEntries(changedKeys.map((k) => [k, before[k]])),
+      after: Object.fromEntries(changedKeys.map((k) => [k, after[k]])),
+    });
+    return updated;
+  });
+}
+
+export async function deleteCharacter(db: Db, actor: Actor, id: number) {
+  requireGuildMember(actor);
+  return db.transaction(async (tx) => {
+    const current = await getCharacter(tx, id);
+    if (!current) throw new UserError("That character no longer exists.");
+    if (!canManage(actor, current.memberId)) throw new PermissionError("You can only remove your own characters.");
+    const skillRows = await tx.select().from(characterSkills).where(eq(characterSkills.characterId, id));
+    await tx.delete(characters).where(eq(characters.id, id));
+    await recordAudit(tx, actor, {
+      action: "character.deleted",
+      summary: `${actor.name} removed ${describe(current)} (played by ${current.memberName})`,
+      entityType: "character",
+      entityId: id,
+      before: { ...snapshot(current), skills: skillRows.map((s) => ({ skillId: s.skillId, value: s.value })) },
+    });
+    return current;
+  });
+}
+
+export async function setCharacterSkill(db: Db, actor: Actor, characterId: number, skill: string | number, value: number) {
+  requireGuildMember(actor);
+  if (!Number.isInteger(value) || value < 0 || value > MAX_SKILL) throw new UserError(`Skill values must be 0 to ${MAX_SKILL}.`);
+  return db.transaction(async (tx) => {
+    const current = await getCharacter(tx, characterId);
+    if (!current) throw new UserError("That character no longer exists.");
+    if (!canManage(actor, current.memberId)) throw new PermissionError("You can only edit your own characters.");
+    const skillRow =
+      typeof skill === "number"
+        ? (await tx.select().from(skills).where(eq(skills.id, skill)))[0]
+        : await resolveCatalog(tx, "skill", skill);
+    if (!skillRow) throw new UserError("Unknown skill.");
+    const [old] = await tx
+      .select()
+      .from(characterSkills)
+      .where(and(eq(characterSkills.characterId, characterId), eq(characterSkills.skillId, skillRow.id)));
+    if (old?.value === value) return { skill: skillRow.name, value };
+    await tx
+      .insert(characterSkills)
+      .values({ characterId, skillId: skillRow.id, value })
+      .onConflictDoUpdate({
+        target: [characterSkills.characterId, characterSkills.skillId],
+        set: { value, updatedAt: new Date() },
+      });
+    await recordAudit(tx, actor, {
+      action: "character.skill_set",
+      summary: `${actor.name} set ${current.name}'s ${skillRow.name} to ${value}${old ? ` (was ${old.value})` : ""}`,
+      entityType: "character",
+      entityId: characterId,
+      before: old ? { [skillRow.name]: old.value } : undefined,
+      after: { [skillRow.name]: value },
+    });
+    return { skill: skillRow.name, value };
+  });
+}
+
+export async function removeCharacterSkill(db: Db, actor: Actor, characterId: number, skill: string | number) {
+  requireGuildMember(actor);
+  return db.transaction(async (tx) => {
+    const current = await getCharacter(tx, characterId);
+    if (!current) throw new UserError("That character no longer exists.");
+    if (!canManage(actor, current.memberId)) throw new PermissionError("You can only edit your own characters.");
+    const skillRow =
+      typeof skill === "number"
+        ? (await tx.select().from(skills).where(eq(skills.id, skill)))[0]
+        : await findByName(tx, skills, skill);
+    if (!skillRow) throw new UserError("Unknown skill.");
+    const removed = await tx
+      .delete(characterSkills)
+      .where(and(eq(characterSkills.characterId, characterId), eq(characterSkills.skillId, skillRow.id)))
+      .returning();
+    if (removed.length === 0) throw new UserError(`${current.name} has no ${skillRow.name} value.`);
+    await recordAudit(tx, actor, {
+      action: "character.skill_removed",
+      summary: `${actor.name} removed ${skillRow.name} (${removed[0]!.value}) from ${current.name}`,
+      entityType: "character",
+      entityId: characterId,
+      before: { [skillRow.name]: removed[0]!.value },
+    });
+    return { skill: skillRow.name };
+  });
+}
+
+function describe(c: CharacterView) {
+  const bits = [c.level ? `level ${c.level}` : null, c.raceName, c.className].filter(Boolean);
+  return bits.length ? `${c.name} (${bits.join(" ")})` : c.name;
+}
+
+function snapshot(c: CharacterView) {
+  return {
+    name: c.name,
+    level: c.level,
+    class: c.className,
+    race: c.raceName,
+    player: c.memberName,
+    originalOwner: c.originalOwner,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Roster search
+// ---------------------------------------------------------------------------
+
+export interface RosterFilters {
+  q?: string;
+  classId?: number;
+  raceId?: number;
+  minLevel?: number;
+  maxLevel?: number;
+  skillId?: number;
+  minSkill?: number;
+  includeDeparted?: boolean;
+  memberId?: string;
+}
+
+export async function searchRoster(db: Tx, f: RosterFilters) {
+  const conds: SQL[] = [];
+  if (!f.includeDeparted) conds.push(eq(members.status, "active"));
+  if (f.classId) conds.push(eq(characters.classId, f.classId));
+  if (f.raceId) conds.push(eq(characters.raceId, f.raceId));
+  if (f.minLevel) conds.push(gte(characters.level, f.minLevel));
+  if (f.maxLevel) conds.push(lte(characters.level, f.maxLevel));
+  if (f.memberId) conds.push(eq(characters.memberId, f.memberId));
+  if (f.q?.trim()) {
+    const like = `%${f.q.trim().replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+    conds.push(or(ilike(characters.name, like), ilike(members.displayName, like), ilike(members.username, like))!);
+  }
+  const skillValue = f.skillId
+    ? sql<number | null>`(select value from character_skills cs where cs.character_id = ${characters.id} and cs.skill_id = ${f.skillId})`
+    : sql<number | null>`null`;
+  if (f.skillId) {
+    conds.push(
+      sql`exists (select 1 from character_skills cs where cs.character_id = ${characters.id} and cs.skill_id = ${f.skillId} and cs.value >= ${f.minSkill ?? 0})`,
+    );
+  }
+  const rows = await db
+    .select({ ...characterView, skillValue })
+    .from(characters)
+    .innerJoin(members, eq(members.discordId, characters.memberId))
+    .leftJoin(classes, eq(classes.id, characters.classId))
+    .leftJoin(races, eq(races.id, characters.raceId))
+    .where(conds.length ? and(...conds) : undefined)
+    .orderBy(
+      ...(f.skillId ? [sql`${skillValue} desc nulls last`] : []),
+      asc(sql`lower(${members.displayName})`),
+      asc(characters.name),
+    )
+    .limit(1000);
+  return rows;
+}
+
+/** Autocomplete helper: characters the actor can manage whose name starts with the text. */
+export async function suggestCharacters(db: Tx, actor: Actor, text: string, limit = 25) {
+  const conds: SQL[] = [ilike(characters.name, `${text.replace(/[%_\\]/g, "")}%`)];
+  if (!actor.access?.isOfficer) conds.push(eq(characters.memberId, actor.discordId ?? ""));
+  return db
+    .select({ id: characters.id, name: characters.name, memberName: members.displayName })
+    .from(characters)
+    .innerJoin(members, eq(members.discordId, characters.memberId))
+    .where(and(...conds))
+    .orderBy(asc(characters.name))
+    .limit(limit);
+}
