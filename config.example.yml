@@ -1,0 +1,54 @@
+# True North Guild Tools configuration. Copy to config.yml and fill in.
+# Keep config.yml private: it holds the bot token and secrets.
+
+# Time zone for schedules, reminders, and dates shown in Discord and the web app.
+timezone: America/Chicago
+
+discord:
+  # From https://discord.com/developers/applications > your app
+  token: "BOT_TOKEN"            # Bot > Reset Token
+  clientId: "APPLICATION_ID"    # OAuth2 > Client ID
+  clientSecret: "CLIENT_SECRET" # OAuth2 > Client Secret
+  # Right-click the server icon > Copy Server ID (needs Developer Mode on).
+  guildId: "000000000000000000"
+
+  # Each role may be the role's ID or its exact name.
+  roles:
+    applicant: Applicant
+    member: Member
+    recruiter: Recruiter
+    officer: Officer
+
+  # Discord user IDs. Guild Leaders get officer rights plus backups, restore,
+  # and settings. Guild Admins (bot developers, site admins) get backups,
+  # restore, settings, and system health, but officer powers only if they also
+  # hold the Officer role.
+  guildLeaders:
+    - "000000000000000000"
+  guildAdmins: []
+
+  channels:
+    audit: "000000000000000000"   # private channel for the audit feed
+    timers: ""                     # later phases
+    batphone: ""                   # later phases
+    raidVoice: ""                  # later phases
+    eventCategory: ""              # later phases
+    archiveCategory: ""            # later phases
+
+web:
+  # The address people use to reach the web app. Discord's OAuth2 redirect must be
+  # <url>/api/auth/callback/discord
+  url: http://localhost:3000
+  # Random string, 32+ characters: openssl rand -hex 32
+  authSecret: "CHANGE_ME_TO_A_LONG_RANDOM_STRING_0000000000"
+
+# Optional, for off-site backups to Google Drive. Create an OAuth client
+# (Web application) in Google Cloud with redirect URI <web.url>/api/drive/callback.
+google:
+  clientId: ""
+  clientSecret: ""
+
+backups:
+  time: "03:00"     # daily, in the time zone above
+  retention: 14     # newest backups kept on the server (and on Drive)
+  dir: /backups

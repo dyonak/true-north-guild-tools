@@ -1,0 +1,111 @@
+import {
+  ActionRowBuilder,
+  EmbedBuilder,
+  MessageFlags,
+  SlashCommandBuilder,
+  StringSelectMenuBuilder,
+  type AutocompleteInteraction,
+  type ChatInputCommandInteraction,
+  type GuildMember,
+  type StringSelectMenuInteraction,
+} from "discord.js";
+import { computeAccess, durationSince, findMembers, memberSummary, PermissionError } from "@tn/core";
+import type { BotContext } from "../context";
+
+export const WHO_SELECT_ID = "who:select";
+
+export const whoCommand = new SlashCommandBuilder()
+  .setName("who")
+  .setDescription("Look up a guild member by Discord name or character name")
+  .addStringOption((o) =>
+    o.setName("name").setDescription("Discord display name, handle, or character name").setRequired(true).setAutocomplete(true),
+  );
+
+function requireRole(ctx: BotContext, interaction: { member: unknown }) {
+  const actor = ctx.actorFor(interaction.member as GuildMember);
+  if (!actor.access?.isGuildMember) throw new PermissionError("/who is for guild applicants and members.");
+}
+
+export async function handleWho(ctx: BotContext, interaction: ChatInputCommandInteraction) {
+  requireRole(ctx, interaction);
+  const query = interaction.options.getString("name", true);
+  const matches = await findMembers(ctx.db, query);
+  if (matches.length === 0) {
+    return interaction.reply({ content: `Nobody on the roster matches "${query}".`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+  }
+  if (matches.length === 1) {
+    return interaction.reply({ embeds: [await whoEmbed(ctx, matches[0]!.discordId)], allowedMentions: { parse: [] } });
+  }
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(WHO_SELECT_ID)
+    .setPlaceholder(`${matches.length} matches for "${query}"`)
+    .addOptions(
+      matches.slice(0, 25).map((m) => ({
+        label: m.displayName.slice(0, 100),
+        description: (m.matchedOn !== m.displayName ? `Character: ${m.matchedOn} · @${m.username}` : `@${m.username}`).slice(0, 100),
+        value: m.discordId,
+      })),
+    );
+  return interaction.reply({
+    content: `More than one member matches "${query}". Pick one:`,
+    components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)],
+    flags: MessageFlags.Ephemeral,
+    allowedMentions: { parse: [] },
+  });
+}
+
+export async function handleWhoSelect(ctx: BotContext, interaction: StringSelectMenuInteraction) {
+  requireRole(ctx, interaction);
+  const id = interaction.values[0]!;
+  await interaction.update({ content: "", components: [], embeds: [await whoEmbed(ctx, id)] });
+}
+
+export async function whoEmbed(ctx: BotContext, discordId: string) {
+  const summary = await memberSummary(ctx.db, discordId);
+  if (!summary) return new EmbedBuilder().setDescription("That member is no longer on the roster.");
+  const { member, characters, guildStart } = summary;
+  const access = computeAccess(member.discordId, member.roles, ctx.config, { inServer: member.inServer });
+  const badges = [
+    access.isGuildLeader ? "👑 Guild Leader" : access.isOfficer ? "🛡️ Officer" : null,
+    member.roles.includes("recruiter") ? "Recruiter" : null,
+    member.roles.includes("applicant") && !member.roles.includes("member") ? "Applicant" : null,
+    member.status === "departed" ? "Departed" : null,
+  ].filter(Boolean);
+
+  const lastSeen = member.lastMessageAt ? `<t:${Math.floor(member.lastMessageAt.getTime() / 1000)}:R>` : "no messages seen yet";
+  const membership = [
+    badges.length ? badges.join(" · ") : null,
+    `In guild: ${durationSince(guildStart)}${guildStart ? ` (since <t:${Math.floor(guildStart.getTime() / 1000)}:D>)` : ""}`,
+    `Last seen in Discord: ${lastSeen}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const charLines = characters.length
+    ? characters.map((c) => `**${c.name}** · ${c.level ?? "?"} ${c.className ?? "unknown class"}`).join("\n")
+    : "No characters entered yet.";
+
+  const embed = new EmbedBuilder()
+    .setTitle(member.displayName)
+    .setDescription(`<@${member.discordId}> · @${member.username}`)
+    .setColor(member.status === "departed" ? 0x718096 : access.isOfficer ? 0xd69e2e : 0x2b6cb0)
+    .addFields(
+      { name: "Membership", value: membership },
+      { name: "DKP", value: "No DKP yet." },
+      { name: `Characters (${characters.length})`, value: charLines.slice(0, 1024) },
+    );
+  if (member.avatarUrl) embed.setThumbnail(member.avatarUrl);
+  return embed;
+}
+
+export async function autocompleteWho(ctx: BotContext, interaction: AutocompleteInteraction) {
+  const text = interaction.options.getFocused();
+  if (!text.trim()) return interaction.respond([]);
+  const matches = await findMembers(ctx.db, text, 25);
+  return interaction.respond(
+    matches.map((m) => ({
+      name: (m.matchedOn !== m.displayName ? `${m.matchedOn} (${m.displayName})` : m.displayName).slice(0, 100),
+      value: m.matchedOn.slice(0, 100),
+    })),
+  );
+}

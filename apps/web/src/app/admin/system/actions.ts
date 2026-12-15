@@ -1,0 +1,57 @@
+"use server";
+
+import { rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { loadConfig } from "@tn/config";
+import { DRIVE_STATE_KEY, recordAudit, requestBackup, requestRestore, setState, UserError } from "@tn/core";
+import { backups, getDb } from "@tn/db";
+import { runAction, str, type ActionState } from "@/lib/action";
+import { requireSystem } from "@/lib/viewer";
+
+const PATHS = ["/admin/system"];
+
+export async function backupNowAction(_: ActionState): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireSystem();
+    await requestBackup(getDb(), v.actor);
+    return "Backup queued. It usually finishes within a minute; refresh to see it.";
+  }, PATHS);
+}
+
+export async function restoreAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireSystem();
+    await requestRestore(getDb(), v.actor, str(fd, "filename") ?? "", str(fd, "phrase") ?? "");
+    return "Restore queued. A fresh backup is taken first, then the database is restored. Refresh to follow progress.";
+  }, PATHS);
+}
+
+export async function uploadBackupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireSystem();
+    const file = fd.get("file");
+    if (!(file instanceof File) || file.size === 0) throw new UserError("Choose a backup file.");
+    const head = Buffer.from(await file.slice(0, 5).arrayBuffer()).toString("latin1");
+    if (head !== "PGDMP") throw new UserError("That isn't a True North backup (expected a PostgreSQL custom-format dump).");
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const filename = `truenorth-${stamp}-uploaded.dump`;
+    const dir = loadConfig().backups.dir;
+    const tmp = path.join(dir, `.${filename}.part`);
+    await writeFile(tmp, Buffer.from(await file.arrayBuffer()));
+    await rename(tmp, path.join(dir, filename));
+    const db = getDb();
+    await db.insert(backups).values({ filename, sizeBytes: file.size, kind: "uploaded", createdBy: v.discordId });
+    await recordAudit(db, v.actor, { action: "backup.uploaded", summary: `${v.name} uploaded backup ${filename}` });
+    return `Uploaded as ${filename}. You can restore it from the list below.`;
+  }, PATHS);
+}
+
+export async function disconnectDriveAction(_: ActionState): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireSystem();
+    const db = getDb();
+    await setState(db, DRIVE_STATE_KEY, null);
+    await recordAudit(db, v.actor, { action: "backup.drive_disconnected", summary: `${v.name} disconnected Google Drive backups` });
+    return "Google Drive disconnected.";
+  }, PATHS);
+}

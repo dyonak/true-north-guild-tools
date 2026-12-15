@@ -1,0 +1,70 @@
+# True North Guild Tools
+#   1. cp config.example.yml config.yml   (fill in Discord settings)
+#   2. echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
+#   3. docker compose up -d --build
+x-app: &app
+  build: .
+  image: true-north:latest
+  environment:
+    DATABASE_URL: postgres://truenorth:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/truenorth
+    CONFIG_PATH: /config/config.yml
+  volumes:
+    - ./config.yml:/config/config.yml:ro
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: truenorth
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: truenorth
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U truenorth -d truenorth"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Applies database migrations and seeds the catalog, then exits.
+  migrate:
+    <<: *app
+    command: ["pnpm", "--filter", "@tn/db", "migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  bot:
+    <<: *app
+    command: ["pnpm", "--filter", "@tn/bot", "start"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    <<: *app
+    command: ["pnpm", "--filter", "@tn/web", "start"]
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    volumes:
+      - ./config.yml:/config/config.yml:ro
+      - ./backups:/backups
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  backup:
+    <<: *app
+    command: ["pnpm", "--filter", "@tn/backup", "start"]
+    volumes:
+      - ./config.yml:/config/config.yml:ro
+      - ./backups:/backups
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
