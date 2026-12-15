@@ -1,0 +1,62 @@
+import NextAuth from "next-auth";
+import Discord from "next-auth/providers/discord";
+import { loadConfig } from "@tn/config";
+import { syncMember } from "@tn/core";
+import { getDb } from "@tn/db";
+import { avatarUrl, fetchOwnGuildMember, getRoleMap } from "@/lib/discord";
+
+declare module "next-auth" {
+  interface Session {
+    discordId: string;
+  }
+}
+
+export const { handlers, auth, signIn, signOut } = NextAuth(() => {
+  const config = loadConfig();
+  return {
+    secret: config.web.authSecret,
+    trustHost: true,
+    session: { strategy: "jwt", maxAge: 30 * 24 * 3600 },
+    providers: [
+      Discord({
+        clientId: config.discord.clientId,
+        clientSecret: config.discord.clientSecret,
+        // Only what we need: who you are, and your roles in our server.
+        authorization: { params: { scope: "identify guilds.members.read" } },
+      }),
+    ],
+    pages: { signIn: "/" },
+    callbacks: {
+      async signIn({ account, profile }) {
+        if (!account?.access_token || !profile?.id) return false;
+        // Roles are read live from Discord at login and stored on the member record.
+        const gm = await fetchOwnGuildMember(account.access_token, config.discord.guildId);
+        if (gm) {
+          const roleMap = await getRoleMap(config);
+          await syncMember(
+            getDb(),
+            {
+              discordId: gm.user.id,
+              username: gm.user.username,
+              displayName: gm.nick ?? gm.user.global_name ?? gm.user.username,
+              avatarUrl: avatarUrl(gm, config.discord.guildId),
+              discordJoinedAt: new Date(gm.joined_at),
+              roleIds: gm.roles,
+            },
+            roleMap,
+            "login",
+          );
+        }
+        return true;
+      },
+      async jwt({ token, profile }) {
+        if (profile?.id) token.discordId = String(profile.id);
+        return token;
+      },
+      async session({ session, token }) {
+        session.discordId = String(token.discordId ?? "");
+        return session;
+      },
+    },
+  };
+});

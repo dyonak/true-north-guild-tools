@@ -1,0 +1,62 @@
+:root {
+  --bg: #0f1419;
+  --panel: #182029;
+  --panel-2: #1f2a35;
+  --border: #2c3a48;
+  --text: #e6edf3;
+  --muted: #8b9bab;
+  --accent: #5b9bd5;
+  --accent-2: #d4a72c;
+  --danger: #e5534b;
+  --ok: #57ab5a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+header.top { display: flex; align-items: center; gap: 1.5rem; padding: 0.75rem 1.5rem; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+header.top .brand { font-weight: 700; color: var(--accent-2); letter-spacing: 0.02em; }
+header.top nav { display: flex; gap: 1rem; flex-wrap: wrap; flex: 1; }
+header.top nav a { color: var(--text); }
+header.top .me { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.9rem; }
+header.top .me img { width: 28px; height: 28px; border-radius: 50%; }
+main { max-width: 1200px; margin: 0 auto; padding: 1.5rem; }
+h1 { font-size: 1.6rem; margin: 0 0 1rem; }
+h2 { font-size: 1.2rem; margin: 1.5rem 0 0.75rem; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: end; }
+label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); }
+input, select, textarea { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.6rem; font: inherit; min-width: 0; }
+input[type="number"] { width: 6rem; }
+textarea { min-height: 4rem; width: 100%; }
+button, .button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 0.45rem 0.9rem; font: inherit; cursor: pointer; display: inline-block; }
+button:hover, .button:hover { filter: brightness(1.1); text-decoration: none; }
+button:disabled { opacity: 0.6; cursor: default; }
+button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+button.danger { background: var(--danger); }
+button.small { padding: 0.2rem 0.5rem; font-size: 0.85rem; }
+.discord { background: #5865f2; font-size: 1.05rem; padding: 0.7rem 1.4rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
+tr:hover td { background: rgba(255,255,255,0.02); }
+.muted { color: var(--muted); }
+.small { font-size: 0.85rem; }
+.badge { display: inline-block; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.75rem; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); margin-right: 0.25rem; }
+.badge.officer { color: var(--accent-2); border-color: var(--accent-2); }
+.badge.departed { color: var(--danger); border-color: var(--danger); }
+.msg { margin: 0.5rem 0 0; font-size: 0.9rem; }
+.msg.error { color: var(--danger); }
+.msg.ok { color: var(--ok); }
+.chars { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+.char h3 { margin: 0 0 0.25rem; }
+.skills { list-style: none; padding: 0; margin: 0.5rem 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.skills li { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 0.1rem 0.25rem 0.1rem 0.5rem; display: flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; }
+.skills li form { display: inline; }
+.skills li button { background: none; color: var(--muted); padding: 0 0.25rem; }
+details summary { cursor: pointer; color: var(--accent); margin: 0.5rem 0; }
+.center { text-align: center; padding: 4rem 1rem; }
+.stat { font-size: 2rem; font-weight: 700; }
+code { background: var(--panel-2); padding: 0.1rem 0.35rem; border-radius: 4px; }

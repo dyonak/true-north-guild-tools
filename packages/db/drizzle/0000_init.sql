@@ -1,12 +1,9 @@
 CREATE TYPE "public"."app_role" AS ENUM('applicant', 'member', 'recruiter', 'officer');--> statement-breakpoint
 CREATE TYPE "public"."attendance_source" AS ENUM('voice_snapshot', 'self_join', 'officer_add');--> statement-breakpoint
 CREATE TYPE "public"."audit_source" AS ENUM('discord', 'web', 'system');--> statement-breakpoint
-CREATE TYPE "public"."backup_kind" AS ENUM('scheduled', 'manual', 'pre_restore', 'uploaded');--> statement-breakpoint
 CREATE TYPE "public"."event_outcome" AS ENUM('kill', 'no_kill', 'na');--> statement-breakpoint
 CREATE TYPE "public"."event_status" AS ENUM('scheduled', 'live', 'awaiting_payout', 'paid', 'cancelled');--> statement-breakpoint
 CREATE TYPE "public"."import_row_status" AS ENUM('pending', 'unmatched', 'imported', 'skipped');--> statement-breakpoint
-CREATE TYPE "public"."job_status" AS ENUM('queued', 'running', 'done', 'failed');--> statement-breakpoint
-CREATE TYPE "public"."job_type" AS ENUM('backup', 'restore');--> statement-breakpoint
 CREATE TYPE "public"."ledger_reason" AS ENUM('event_on_time', 'event_hourly', 'event_flat', 'event_bonus', 'tracking', 'bonus', 'item_purchase', 'fine', 'reversal');--> statement-breakpoint
 CREATE TYPE "public"."member_status" AS ENUM('active', 'departed');--> statement-breakpoint
 CREATE TYPE "public"."payout_mode" AS ENUM('flat', 'hourly', 'incremental');--> statement-breakpoint
@@ -40,8 +37,8 @@ CREATE TABLE "audit_log" (
 --> statement-breakpoint
 CREATE TABLE "backup_jobs" (
 	"id" serial PRIMARY KEY NOT NULL,
-	"type" "job_type" NOT NULL,
-	"status" "job_status" DEFAULT 'queued' NOT NULL,
+	"type" text NOT NULL,
+	"status" text DEFAULT 'queued' NOT NULL,
 	"filename" text,
 	"requested_by" varchar(20),
 	"requested_by_name" text,
@@ -61,7 +58,7 @@ CREATE TABLE "backups" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"filename" text NOT NULL,
 	"size_bytes" bigint,
-	"kind" "backup_kind" NOT NULL,
+	"kind" text NOT NULL,
 	"created_by" varchar(20),
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"drive_file_id" text,

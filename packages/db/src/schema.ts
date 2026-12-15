@@ -42,9 +42,6 @@ export const memberStatusEnum = pgEnum("member_status", ["active", "departed"]);
 export const roleChangeSourceEnum = pgEnum("role_change_source", ["login", "live", "daily_sync", "import", "officer"]);
 export const skillCategoryEnum = pgEnum("skill_category", ["crafting", "gathering", "refining", "utility"]);
 export const auditSourceEnum = pgEnum("audit_source", ["discord", "web", "system"]);
-export const backupKindEnum = pgEnum("backup_kind", ["scheduled", "manual", "pre_restore", "uploaded"]);
-export const jobTypeEnum = pgEnum("job_type", ["backup", "restore"]);
-export const jobStatusEnum = pgEnum("job_status", ["queued", "running", "done", "failed"]);
 export const importRowStatusEnum = pgEnum("import_row_status", ["pending", "unmatched", "imported", "skipped"]);
 
 // Later phases
@@ -244,7 +241,13 @@ export const settings = pgTable("settings", {
 // ---------------------------------------------------------------------------
 // Backups (Phase 0). These three tables are left out of every dump, so a
 // restore never rewinds the backup list, running jobs, or Drive credentials.
+// They use text columns rather than enums so a restore (which drops and
+// recreates every type in the dump) never touches anything they depend on.
 // ---------------------------------------------------------------------------
+
+export type BackupKind = "scheduled" | "manual" | "pre_restore" | "uploaded";
+export type JobType = "backup" | "restore";
+export type JobStatus = "queued" | "running" | "done" | "failed";
 
 export const BACKUP_EXCLUDED_TABLES = ["backups", "backup_jobs", "backup_state"] as const;
 
@@ -252,7 +255,7 @@ export const backups = pgTable("backups", {
   id: serial("id").primaryKey(),
   filename: text("filename").notNull().unique(),
   sizeBytes: bigint("size_bytes", { mode: "number" }),
-  kind: backupKindEnum("kind").notNull(),
+  kind: text("kind").$type<BackupKind>().notNull(),
   createdBy: discordId("created_by"),
   createdAt: createdAt(),
   driveFileId: text("drive_file_id"),
@@ -262,8 +265,8 @@ export const backups = pgTable("backups", {
 
 export const backupJobs = pgTable("backup_jobs", {
   id: serial("id").primaryKey(),
-  type: jobTypeEnum("type").notNull(),
-  status: jobStatusEnum("status").notNull().default("queued"),
+  type: text("type").$type<JobType>().notNull(),
+  status: text("status").$type<JobStatus>().notNull().default("queued"),
   /** For a restore: the backup file to restore. */
   filename: text("filename"),
   requestedBy: discordId("requested_by"),
