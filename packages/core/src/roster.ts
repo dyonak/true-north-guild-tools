@@ -6,7 +6,6 @@ import {
   members,
   races,
   skills,
-  type Db,
   type Tx,
 } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
@@ -48,8 +47,7 @@ export async function resolveCatalog(db: Tx, kind: CatalogKind, name: string) {
   return row;
 }
 
-export async function addCatalogEntry(
-  db: Db,
+export async function addCatalogEntry(db: Tx,
   actor: Actor,
   kind: CatalogKind,
   name: string,
@@ -87,8 +85,7 @@ export async function addCatalogEntry(
   });
 }
 
-export async function updateCatalogEntry(
-  db: Db,
+export async function updateCatalogEntry(db: Tx,
   actor: Actor,
   kind: CatalogKind,
   id: number,
@@ -253,10 +250,17 @@ export interface CharacterInput {
 async function resolveClassRace(db: Tx, input: Partial<CharacterInput>) {
   const out: { classId?: number | null; raceId?: number | null } = {};
   if (input.className !== undefined) out.classId = input.className ? (await resolveCatalog(db, "class", input.className)).id : null;
-  else if (input.classId !== undefined) out.classId = input.classId;
+  else if (input.classId !== undefined) out.classId = input.classId ? await checkCatalogId(db, classes, "class", input.classId) : null;
   if (input.raceName !== undefined) out.raceId = input.raceName ? (await resolveCatalog(db, "race", input.raceName)).id : null;
-  else if (input.raceId !== undefined) out.raceId = input.raceId;
+  else if (input.raceId !== undefined) out.raceId = input.raceId ? await checkCatalogId(db, races, "race", input.raceId) : null;
   return out;
+}
+
+/** An id from a form must be one of this guild's entries (row-level security hides the rest). */
+async function checkCatalogId(db: Tx, table: typeof classes | typeof races, kind: CatalogKind, id: number) {
+  const [row] = await db.select({ id: table.id }).from(table).where(eq(table.id, id));
+  if (!row) throw new UserError(`Unknown ${kind}.`);
+  return row.id;
 }
 
 async function nameTakenError(db: Tx, name: string) {
@@ -266,7 +270,7 @@ async function nameTakenError(db: Tx, name: string) {
   );
 }
 
-export async function createCharacter(db: Db, actor: Actor, input: CharacterInput) {
+export async function createCharacter(db: Tx, actor: Actor, input: CharacterInput) {
   requireGuildMember(actor);
   const memberId = input.memberId ?? actor.discordId!;
   if (!canManage(actor, memberId)) throw new PermissionError("Only officers can add characters for someone else.");
@@ -276,6 +280,7 @@ export async function createCharacter(db: Db, actor: Actor, input: CharacterInpu
     const [owner] = await tx.select().from(members).where(eq(members.discordId, memberId));
     if (!owner) throw new UserError("That person isn't on the roster yet.");
     const refs = await resolveClassRace(tx, input);
+    if (await findCharacterByName(tx, name)) throw await nameTakenError(tx, name);
     let row;
     try {
       [row] = await tx
@@ -290,7 +295,8 @@ export async function createCharacter(db: Db, actor: Actor, input: CharacterInpu
         })
         .returning();
     } catch (err) {
-      if (isUniqueViolation(err)) throw await nameTakenError(db, name);
+      // Lost a race with someone adding the same name; the transaction is aborted, so no lookup.
+      if (isUniqueViolation(err)) throw new UserError(`${name} is already on the roster.`);
       throw err;
     }
     const view = (await getCharacter(tx, row!.id))!;
@@ -307,7 +313,7 @@ export async function createCharacter(db: Db, actor: Actor, input: CharacterInpu
 
 export type CharacterPatch = Partial<Omit<CharacterInput, "memberId">> & { memberId?: string };
 
-export async function updateCharacter(db: Db, actor: Actor, id: number, patch: CharacterPatch) {
+export async function updateCharacter(db: Tx, actor: Actor, id: number, patch: CharacterPatch) {
   requireGuildMember(actor);
   return db.transaction(async (tx) => {
     const current = await getCharacter(tx, id);
@@ -340,13 +346,17 @@ export async function updateCharacter(db: Db, actor: Actor, id: number, patch: C
       set.originalOwner = cleanOriginalOwner(patch.originalOwner);
     }
     if (Object.keys(set).length === 0) return current;
+    if (set.name) {
+      const other = await findCharacterByName(tx, set.name);
+      if (other && other.id !== id) throw await nameTakenError(tx, set.name);
+    }
     try {
       await tx
         .update(characters)
         .set({ ...set, updatedAt: new Date() })
         .where(eq(characters.id, id));
     } catch (err) {
-      if (isUniqueViolation(err)) throw await nameTakenError(db, set.name!);
+      if (isUniqueViolation(err)) throw new UserError(`${set.name} is already on the roster.`);
       throw err;
     }
     const updated = (await getCharacter(tx, id))!;
@@ -367,7 +377,7 @@ export async function updateCharacter(db: Db, actor: Actor, id: number, patch: C
   });
 }
 
-export async function deleteCharacter(db: Db, actor: Actor, id: number) {
+export async function deleteCharacter(db: Tx, actor: Actor, id: number) {
   requireGuildMember(actor);
   return db.transaction(async (tx) => {
     const current = await getCharacter(tx, id);
@@ -386,7 +396,7 @@ export async function deleteCharacter(db: Db, actor: Actor, id: number) {
   });
 }
 
-export async function setCharacterSkill(db: Db, actor: Actor, characterId: number, skill: string | number, value: number) {
+export async function setCharacterSkill(db: Tx, actor: Actor, characterId: number, skill: string | number, value: number) {
   requireGuildMember(actor);
   if (!Number.isInteger(value) || value < 0 || value > MAX_SKILL) throw new UserError(`Skill values must be 0 to ${MAX_SKILL}.`);
   return db.transaction(async (tx) => {
@@ -422,7 +432,7 @@ export async function setCharacterSkill(db: Db, actor: Actor, characterId: numbe
   });
 }
 
-export async function removeCharacterSkill(db: Db, actor: Actor, characterId: number, skill: string | number) {
+export async function removeCharacterSkill(db: Tx, actor: Actor, characterId: number, skill: string | number) {
   requireGuildMember(actor);
   return db.transaction(async (tx) => {
     const current = await getCharacter(tx, characterId);

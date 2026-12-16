@@ -20,6 +20,11 @@ export interface AuditInput {
   entityId?: string | number;
   before?: unknown;
   after?: unknown;
+  /**
+   * Only for platform code running outside withGuild() (backups). Inside
+   * withGuild() the row goes to the transaction's guild.
+   */
+  guildId?: number;
 }
 
 /**
@@ -28,6 +33,7 @@ export interface AuditInput {
  */
 export async function recordAudit(db: Tx, actor: Actor, input: AuditInput) {
   await db.insert(auditLog).values({
+    ...(input.guildId ? { guildId: input.guildId } : {}),
     actorId: actor.discordId,
     actorName: actor.name,
     source: actor.source,

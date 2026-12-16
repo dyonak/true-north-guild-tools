@@ -15,6 +15,19 @@ packages/
 
 The bot and the web app call the same functions in `packages/core`, so a rule (who can edit a character, how a role change is recorded) behaves the same wherever the action starts. Every write in `core` checks permissions from an `Actor` and records an audit entry in the same transaction.
 
+## Guilds (multi-tenant)
+
+One web app, one bot service, and one database serve every guild.
+
+- `guilds` holds each guild: slug, name, Discord server, time zone, settings (roles, leaders, admins, channels), status, and plan. `guild_domains` lists custom domains such as truenorth.page; `guild_bots` holds a guild's own bot token, encrypted.
+- Every guild-owned table has `guild_id`. Its default is `current_guild_id()`, the guild set for the transaction, and a row-level security policy on each table hides other guilds' rows.
+- `withGuild(guildId, fn)` (packages/db) opens a transaction, sets the guild, and switches to the `tn_app` role, which row-level security applies to. All guild work runs inside it; `packages/core` never names a guild id. `platformDb()` is the unrestricted connection, used only to find guilds, for the bot's cross-guild audit feed, and for backups.
+- The app role's grants are not part of backups (`--no-privileges`), so `ensureAppRole()` runs after every migration and every restore.
+- The web app picks the guild from the Host header (`resolveHost`): with no `platform.baseDomain` every address is guild 1; otherwise the base domain is the DKPHall site, `<slug>.<base>` is that guild, and a verified custom domain is its guild. Sessions record the guild they were made on.
+- The bot runs one Discord connection per token: the shared bot from config.yml and each guild's own bot. The guild list is re-read every minute. Every connection registers the same command list (`apps/bot/src/commands/index.ts`), so a guild's own bot and the shared bot stay in feature parity.
+- While config.yml still has `discord.guildId`, its guild settings are copied to guild 1 at every start (`syncLegacyConfig`), so a single-guild install needs no config changes.
+- Backups still cover the whole database. With more than one guild (base domain set), only `platform.superAdmins` can run or restore them.
+
 ## Services (docker-compose.yml)
 
 | Service | What it does |
@@ -30,7 +43,7 @@ All services use one image built from the `Dockerfile` and read the same `config
 ## Identity and access
 
 - A member is a Discord user ID. `members.roles` mirrors the four guild roles.
-- `computeAccess()` turns stored roles plus the config lists into an access level. Guild Leaders get officer rights; Guild Admins get system rights (backups, restore, settings) and officer rights only if they hold the Officer role.
+- `computeAccess()` turns stored roles plus the guild's leader and admin lists into an access level. Guild Leaders get officer rights; Guild Admins get system rights (backups, restore, settings) and officer rights only if they hold the Officer role.
 - Roles are refreshed at web login (user OAuth token, `guilds.members.read`), live from bot gateway events, and by a daily full sync at 04:00 guild time. Each web request re-reads the stored roles, so losing a role takes effect immediately.
 - Role history: a grant the system witnessed is dated; roles someone already held when first seen have an unknown start date. Time in guild is `guild_joined_at` (earliest known Applicant or Member date, from role history, the import, or an officer) or else the Discord server join date.
 - A member with none of the four roles, or who left the server, is marked departed. Their characters and history stay. An officer can also mark someone departed; that sticks until their Discord roles change.

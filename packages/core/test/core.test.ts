@@ -26,7 +26,7 @@ import {
   updateMemberRecord,
   UserError,
 } from "../src/index";
-import { actorFor, ROLE_IDS, setupDb, teardownDb, testConfig } from "./helpers";
+import { actorFor, ROLE_IDS, setupDb, teardownDb, testSettings } from "./helpers";
 
 const guildRoles = [
   { id: ROLE_IDS.applicant, name: "Applicant" },
@@ -35,7 +35,7 @@ const guildRoles = [
   { id: ROLE_IDS.officer, name: "Officer" },
   { id: "299999999999999999", name: "Raider" },
 ];
-const roleMap = resolveRoleMap(testConfig, guildRoles);
+const roleMap = resolveRoleMap(testSettings, guildRoles);
 
 const ALICE = "300000000000000001";
 const BOB = "300000000000000002";
@@ -53,22 +53,22 @@ afterAll(teardownDb);
 
 describe("access", () => {
   it("maps roles to levels and flags leaders and admins", () => {
-    expect(computeAccess("1", [], testConfig).level).toBe("visitor");
-    expect(computeAccess("1", ["applicant"], testConfig).isGuildMember).toBe(true);
-    expect(computeAccess("1", ["member", "officer"], testConfig).isOfficer).toBe(true);
-    const leader = computeAccess("900000000000000001", [], testConfig);
+    expect(computeAccess("1", [], testSettings).level).toBe("visitor");
+    expect(computeAccess("1", ["applicant"], testSettings).isGuildMember).toBe(true);
+    expect(computeAccess("1", ["member", "officer"], testSettings).isOfficer).toBe(true);
+    const leader = computeAccess("900000000000000001", [], testSettings);
     expect(leader.isOfficer && leader.canManageSystem && leader.isGuildLeader).toBe(true);
-    const admin = computeAccess("900000000000000002", [], testConfig);
+    const admin = computeAccess("900000000000000002", [], testSettings);
     expect(admin.canManageSystem).toBe(true);
     expect(admin.isOfficer).toBe(false);
     expect(admin.isGuildMember).toBe(false);
-    expect(computeAccess("1", ["member"], testConfig, { inServer: false }).level).toBe("visitor");
+    expect(computeAccess("1", ["member"], testSettings, { inServer: false }).level).toBe("visitor");
   });
 
   it("resolves role names and IDs", () => {
     expect(roleMap.get(ROLE_IDS.officer)).toBe("officer");
     expect(roleMap.has("299999999999999999")).toBe(false);
-    const byId = resolveRoleMap({ discord: { ...testConfig.discord, roles: { applicant: ROLE_IDS.applicant, member: "Member", recruiter: "Nope", officer: "Officer" } } }, guildRoles);
+    const byId = resolveRoleMap({ roles: { applicant: ROLE_IDS.applicant, member: "Member", recruiter: "Nope", officer: "Officer" } }, guildRoles);
     expect(byId.get(ROLE_IDS.applicant)).toBe("applicant");
     expect([...byId.values()]).not.toContain("recruiter");
   });

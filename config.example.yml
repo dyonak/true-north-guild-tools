@@ -4,11 +4,20 @@
 # Time zone for schedules, reminders, and dates shown in Discord and the web app.
 timezone: America/Chicago
 
+# Multi-guild (DKPHall) settings. Leave baseDomain unset to run one guild:
+# every address then shows guild 1, exactly as before.
+platform:
+  # baseDomain: dkphall.com        # guild sites at <slug>.dkphall.com
+  superAdmins: []                  # Discord user IDs of the service operators
+
 discord:
+  # The shared bot. Guilds without their own bot use it.
   # From https://discord.com/developers/applications > your app
   token: "BOT_TOKEN"            # Bot > Reset Token
   clientId: "APPLICATION_ID"    # OAuth2 > Client ID
   clientSecret: "CLIENT_SECRET" # OAuth2 > Client Secret
+  # Guild 1's settings. While guildId is set, everything from here down to
+  # channels is copied into guild 1's database settings at every start.
   # Right-click the server icon > Copy Server ID (needs Developer Mode on).
   guildId: "000000000000000000"
 

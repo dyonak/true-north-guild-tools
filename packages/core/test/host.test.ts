@@ -1,0 +1,76 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createDb, guildDomains, normalizeHost, resolveHost, syncLegacyConfig, getGuildById, type Db } from "@tn/db";
+import type { AppConfig } from "@tn/config";
+import { setupDb, teardownDb, TEST_DB_URL } from "./helpers";
+
+let db: Db;
+let client: { end: (o?: object) => Promise<void> };
+beforeAll(async () => {
+  await setupDb();
+  ({ db, client } = createDb(TEST_DB_URL, 1));
+  await db.delete(guildDomains);
+  await db.insert(guildDomains).values([
+    { domain: "truenorth.page", guildId: 1, verified: true },
+    { domain: "pending.example", guildId: 2, verified: false },
+  ]);
+});
+afterAll(async () => {
+  await client.end({ timeout: 5 });
+  await teardownDb();
+});
+
+const multi = { baseDomain: "dkphall.com", superAdmins: [], homeGuildId: 1 };
+const single = { superAdmins: [], homeGuildId: 1 };
+
+describe("which guild a web address serves", () => {
+  it("normalizes hosts", () => {
+    expect(normalizeHost("TrueNorth.Page:443")).toBe("truenorth.page");
+    expect(normalizeHost("dkphall.com.")).toBe("dkphall.com");
+  });
+
+  it("serves the home guild on every address without a base domain", async () => {
+    for (const host of ["truenorth.page", "localhost:3000", "anything.example"]) {
+      const t = await resolveHost(db, host, single);
+      expect(t.kind === "guild" && t.guild.id).toBe(1);
+    }
+  });
+
+  it("routes the base domain, subdomains, and verified custom domains", async () => {
+    expect((await resolveHost(db, "dkphall.com", multi)).kind).toBe("platform");
+    expect((await resolveHost(db, "www.dkphall.com", multi)).kind).toBe("platform");
+    const sub = await resolveHost(db, "other.dkphall.com", multi);
+    expect(sub.kind === "guild" && sub.guild.name).toBe("Other Guild");
+    const custom = await resolveHost(db, "truenorth.page", multi);
+    expect(custom.kind === "guild" && custom.guild.id).toBe(1);
+    expect((await resolveHost(db, "pending.example", multi)).kind).toBe("unknown");
+    expect((await resolveHost(db, "nope.dkphall.com", multi)).kind).toBe("unknown");
+    expect((await resolveHost(db, "a.b.dkphall.com", multi)).kind).toBe("unknown");
+  });
+
+  it("copies config.yml's guild settings to the home guild", async () => {
+    const config = {
+      timezone: "America/New_York",
+      platform: single,
+      web: { url: "https://truenorth.page", authSecret: "x".repeat(32) },
+      discord: {
+        token: "t",
+        clientId: "c",
+        clientSecret: "s",
+        guildId: "123456789012345678",
+        roles: { applicant: "Applicant", member: "Member", recruiter: "Recruiter", officer: "Officers" },
+        guildLeaders: ["900000000000000009"],
+        guildAdmins: [],
+        channels: { audit: "111111111111111111" },
+      },
+    } as unknown as AppConfig;
+    expect(await syncLegacyConfig(db, config)).toBe(true);
+    const g = (await getGuildById(db, 1))!;
+    expect(g.discordGuildId).toBe("123456789012345678");
+    expect(g.timezone).toBe("America/New_York");
+    expect(g.settings.roles.officer).toBe("Officers");
+    expect(g.settings.guildLeaders).toEqual(["900000000000000009"]);
+    expect(g.settings.channels.audit).toBe("111111111111111111");
+    // Without discord.guildId nothing is copied.
+    expect(await syncLegacyConfig(db, { ...config, discord: { ...config.discord, guildId: undefined } } as AppConfig)).toBe(false);
+  });
+});

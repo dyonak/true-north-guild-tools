@@ -1,15 +1,14 @@
 import Link from "next/link";
-import { loadConfig } from "@tn/config";
 import { formatDateTime, listImportBatches } from "@tn/core";
-import { getDb } from "@tn/db";
+import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
 import { uploadImportAction } from "./actions";
 
 export default async function ImportPage() {
-  await requireOfficer();
-  const batches = await listImportBatches(getDb());
-  const tz = loadConfig().timezone;
+  const viewer = await requireOfficer();
+  const batches = await scoped((db) => listImportBatches(db));
+  const tz = viewer.guild.timezone;
   return (
     <>
       <h1>Import the sign-up sheet</h1>

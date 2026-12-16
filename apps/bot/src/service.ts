@@ -1,0 +1,228 @@
+import { Client, Events, GatewayIntentBits, MessageFlags, Partials, type Interaction } from "discord.js";
+import { Cron } from "croner";
+import type { AppConfig } from "@tn/config";
+import { UserError } from "@tn/core";
+import { listGuildBotTokens, listServedGuilds, type Db, type GuildContext } from "@tn/db";
+import { autocompleteCharacter, handleCharacter } from "./commands/character";
+import { commandPayload } from "./commands/index";
+import { autocompleteWho, handleWho, handleWhoSelect, WHO_SELECT_ID } from "./commands/who";
+import { BotContext } from "./context";
+import { log } from "./log";
+import { fullSync, registerSync } from "./sync";
+
+const REFRESH_MS = 60_000;
+
+/** Which connection serves a guild: its own bot if it has one, else the shared bot. */
+export function connectionKey(guildId: number, ownTokens: Map<number, string>, sharedToken: string): string {
+  const own = ownTokens.get(guildId);
+  return own && own !== sharedToken ? `guild:${guildId}` : "shared";
+}
+
+interface Connection {
+  key: string;
+  token: string;
+  client: Client;
+  ready: boolean;
+}
+
+interface Runtime {
+  ctx: BotContext;
+  active: boolean;
+  settingsJson: string;
+  cron?: Cron;
+}
+
+/**
+ * Runs one Discord connection per bot token (the shared bot plus each guild's
+ * own bot) and routes every event to the guild it belongs to. The guild list
+ * is re-read from the database every minute, so new guilds and bots start
+ * without a restart.
+ */
+export class BotService {
+  private connections = new Map<string, Connection>();
+  private runtimes = new Map<number, Runtime>();
+  private refreshing = false;
+
+  constructor(
+    readonly db: Db,
+    readonly config: AppConfig,
+  ) {}
+
+  /** Active guilds, for the audit feed. */
+  activeGuilds(): BotContext[] {
+    return [...this.runtimes.values()].filter((r) => r.active).map((r) => r.ctx);
+  }
+
+  async start() {
+    await this.refresh();
+    setInterval(() => void this.refresh(), REFRESH_MS);
+  }
+
+  async stop() {
+    for (const r of this.runtimes.values()) r.cron?.stop();
+    for (const c of this.connections.values()) await c.client.destroy();
+  }
+
+  async refresh() {
+    if (this.refreshing) return;
+    this.refreshing = true;
+    try {
+      const guilds = (await listServedGuilds(this.db)).filter((g) => g.discordGuildId);
+      const ownTokens = await listGuildBotTokens(this.db, this.config);
+      const shared = this.config.discord.token;
+
+      const wanted = new Map<string, string>([["shared", shared]]);
+      for (const g of guilds) {
+        const key = connectionKey(g.id, ownTokens, shared);
+        if (key !== "shared") wanted.set(key, ownTokens.get(g.id)!);
+      }
+      for (const [key, conn] of this.connections) {
+        if (wanted.get(key) !== conn.token) {
+          log.info(`Stopping bot connection ${key}`);
+          for (const [id, r] of this.runtimes) if (r.ctx.client === conn.client) this.dropRuntime(id);
+          await conn.client.destroy();
+          this.connections.delete(key);
+        }
+      }
+      for (const [key, token] of wanted) {
+        if (!this.connections.has(key)) await this.connect(key, token);
+      }
+
+      const seen = new Set<number>();
+      for (const g of guilds) {
+        seen.add(g.id);
+        const conn = this.connections.get(connectionKey(g.id, ownTokens, shared))!;
+        this.upsertRuntime(g, conn);
+      }
+      for (const id of [...this.runtimes.keys()]) if (!seen.has(id)) this.dropRuntime(id);
+    } catch (err) {
+      log.error("Guild refresh failed", err);
+    } finally {
+      this.refreshing = false;
+    }
+  }
+
+  private upsertRuntime(g: GuildContext, conn: Connection) {
+    const existing = this.runtimes.get(g.id);
+    const settingsJson = JSON.stringify([g.discordGuildId, g.timezone, g.settings]);
+    if (existing && existing.ctx.client === conn.client && existing.ctx.serverId === g.discordGuildId) {
+      existing.ctx.guild = g;
+      if (existing.settingsJson !== settingsJson) {
+        existing.settingsJson = settingsJson;
+        if (existing.active) {
+          existing.ctx.refreshRoleMap().catch((e) => log.error(`[${g.slug}] role map refresh failed`, e));
+          this.schedule(existing);
+        }
+      }
+      if (!existing.active && conn.ready) void this.activate(existing);
+      return;
+    }
+    if (existing) this.dropRuntime(g.id);
+    const runtime: Runtime = { ctx: new BotContext(conn.client, this.config, g), active: false, settingsJson };
+    this.runtimes.set(g.id, runtime);
+    if (conn.ready) void this.activate(runtime);
+  }
+
+  private dropRuntime(id: number) {
+    const r = this.runtimes.get(id);
+    r?.cron?.stop();
+    this.runtimes.delete(id);
+  }
+
+  /** Registers commands in the guild's server, syncs roles, and starts its daily sync. */
+  private async activate(r: Runtime) {
+    if (r.active) return;
+    const { ctx } = r;
+    try {
+      const guild = await ctx.discordGuild();
+      await guild.commands.set(commandPayload());
+      r.active = true;
+      log.info(`[${ctx.guild.slug}] Serving ${guild.name} (${commandPayload().length} commands)`);
+      this.schedule(r);
+      await fullSync(ctx);
+    } catch (err) {
+      log.warn(`[${ctx.guild.slug}] Can't reach Discord server ${ctx.serverId} yet (is the bot invited?): ${(err as Error).message}`);
+    }
+  }
+
+  /** Daily at 04:00 guild time, re-read everyone as a safety net. */
+  private schedule(r: Runtime) {
+    r.cron?.stop();
+    r.cron = new Cron("0 4 * * *", { timezone: r.ctx.guild.timezone, protect: true }, () => {
+      fullSync(r.ctx).catch((e) => log.error(`[${r.ctx.guild.slug}] daily sync failed`, e));
+    });
+  }
+
+  /** The guild a connection should handle for a Discord server, if any. */
+  private lookup(client: Client, serverId: string): BotContext | undefined {
+    for (const r of this.runtimes.values()) {
+      if (r.active && r.ctx.client === client && r.ctx.serverId === serverId) return r.ctx;
+    }
+    return undefined;
+  }
+
+  private async connect(key: string, token: string) {
+    const client = new Client({
+      intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMembers, // privileged: enable "Server Members Intent" in the developer portal
+        GatewayIntentBits.GuildMessages, // message author and time only, for "last seen"; no message content
+        GatewayIntentBits.GuildVoiceStates, // used from Phase 3 for attendance snapshots
+      ],
+      partials: [Partials.GuildMember],
+    });
+    const conn: Connection = { key, token, client, ready: false };
+    this.connections.set(key, conn);
+
+    client.once(Events.ClientReady, (c) => {
+      conn.ready = true;
+      log.info(`Connection ${key} logged in as ${c.user.tag}`);
+      for (const r of this.runtimes.values()) if (r.ctx.client === client) void this.activate(r);
+    });
+    // Invited to a new server: pick it up without waiting for the next refresh.
+    client.on(Events.GuildCreate, () => void this.refresh());
+
+    registerSync(client, (serverId) => this.lookup(client, serverId));
+    client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.inCachedGuild()) return;
+      const ctx = this.lookup(client, interaction.guildId);
+      if (!ctx) return;
+      void handleInteraction(ctx, interaction);
+    });
+
+    try {
+      await client.login(token);
+    } catch (err) {
+      log.error(`Connection ${key} could not log in`, err);
+    }
+  }
+}
+
+async function handleInteraction(ctx: BotContext, interaction: Interaction) {
+  try {
+    if (interaction.isAutocomplete()) {
+      if (interaction.commandName === "character") await autocompleteCharacter(ctx, interaction);
+      else if (interaction.commandName === "who") await autocompleteWho(ctx, interaction);
+      return;
+    }
+    if (interaction.isChatInputCommand()) {
+      if (interaction.commandName === "character") await handleCharacter(ctx, interaction);
+      else if (interaction.commandName === "who") await handleWho(ctx, interaction);
+      return;
+    }
+    if (interaction.isStringSelectMenu() && interaction.customId === WHO_SELECT_ID) {
+      await handleWhoSelect(ctx, interaction);
+    }
+  } catch (err) {
+    if (interaction.isAutocomplete()) {
+      log.error("Autocomplete failed", err);
+      return interaction.respond([]).catch(() => {});
+    }
+    const message = err instanceof UserError ? err.message : "Something went wrong. The error was logged.";
+    if (!(err instanceof UserError)) log.error(`[${ctx.guild.slug}] Interaction ${interaction.id} failed`, err);
+    if (interaction.isRepliable()) {
+      const payload = { content: message, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as const;
+      await (interaction.replied || interaction.deferred ? interaction.followUp(payload) : interaction.reply(payload)).catch(() => {});
+    }
+  }
+}

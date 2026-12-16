@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { loadConfig } from "@tn/config";
 import { DRIVE_STATE_KEY, formatDateTime, getState, listBackups, listJobs, RESTORE_PHRASE, type DriveState } from "@tn/core";
-import { getDb } from "@tn/db";
+import { platformDb } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { driveConfigured } from "@/lib/drive";
-import { requireSystem } from "@/lib/viewer";
+import { requireBackupAdmin } from "@/lib/viewer";
 import { backupNowAction, disconnectDriveAction, restoreAction, uploadBackupAction } from "./actions";
 
 function size(n: number | null) {
@@ -25,9 +25,10 @@ function redact(config: ReturnType<typeof loadConfig>) {
 }
 
 export default async function SystemPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  await requireSystem();
+  const viewer = await requireBackupAdmin();
   const sp = await searchParams;
-  const db = getDb();
+  // Backups cover the whole database, so they live on the platform connection.
+  const db = platformDb();
   const config = loadConfig();
   const tz = config.timezone;
   const [files, jobs, drive] = await Promise.all([listBackups(db), listJobs(db, 10), getState<DriveState>(db, DRIVE_STATE_KEY)]);
@@ -181,6 +182,17 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
             ) : null}
           </tbody>
         </table>
+      </div>
+
+      <h2>Guild settings</h2>
+      <div className="panel">
+        <p className="muted small">
+          {viewer.guild.name}&apos;s Discord server, roles, leaders, and channels.
+          {config.discord.guildId ? " They are copied from config.yml at every start." : ""}
+        </p>
+        <pre className="small" style={{ whiteSpace: "pre-wrap" }}>
+          {JSON.stringify({ discordServer: viewer.guild.discordGuildId, timezone: viewer.guild.timezone, ...viewer.guild.settings }, null, 2)}
+        </pre>
       </div>
 
       <h2>Configuration</h2>

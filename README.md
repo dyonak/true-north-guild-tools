@@ -38,6 +38,8 @@ echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
 
 `config.yml` holds the Discord token and app credentials, server ID, role names or IDs, Guild Leader and Guild Admin user IDs, channel IDs, time zone, and the backup schedule. Turn on Developer Mode in Discord (Settings > Advanced) to copy IDs with a right click.
 
+The app can serve many guilds (see "Guilds" in `docs/ARCHITECTURE.md`). The guild settings in `config.yml` (server ID, roles, leaders, admins, channels, time zone) belong to guild 1 and are copied into the database at every start while `discord.guildId` is set. Leave `platform.baseDomain` unset to run a single guild.
+
 ### 3. Run
 
 ```sh

@@ -6,7 +6,7 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { google } from "googleapis";
 import type { AppConfig } from "@tn/config";
 import { DRIVE_STATE_KEY, getState, isValidBackupFilename, recordAudit, SYSTEM_ACTOR, type DriveState } from "@tn/core";
-import { BACKUP_EXCLUDED_TABLES, backups, type BackupKind, type Db } from "@tn/db";
+import { BACKUP_EXCLUDED_TABLES, backups, ensureAppRole, type BackupKind, type Db } from "@tn/db";
 
 function run(cmd: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -53,6 +53,8 @@ export class BackupService {
     await stat(full);
     const safety = await this.createBackup("pre_restore", requestedBy);
     await run("pg_restore", ["--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction", "--exit-on-error", "--dbname", this.dbUrl, full]);
+    // Grants aren't in the dump; give the app role its table access back.
+    await ensureAppRole(this.db);
     return safety;
   }
 
@@ -72,7 +74,7 @@ export class BackupService {
     } catch (err) {
       const message = (err as Error).message?.slice(0, 300) ?? "upload failed";
       await this.db.update(backups).set({ driveError: message }).where(eq(backups.id, backupId));
-      await recordAudit(this.db, SYSTEM_ACTOR, { action: "backup.drive_failed", summary: `⚠️ Google Drive upload of ${filename} failed: ${message}` });
+      await recordAudit(this.db, SYSTEM_ACTOR, { action: "backup.drive_failed", summary: `⚠️ Google Drive upload of ${filename} failed: ${message}`, guildId: this.config.platform.homeGuildId });
       throw err;
     }
   }

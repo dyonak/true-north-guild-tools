@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { google } from "googleapis";
 import { loadConfig } from "@tn/config";
 import { DRIVE_STATE_KEY, recordAudit, setState, type DriveState } from "@tn/core";
-import { getDb } from "@tn/db";
+import { platformDb } from "@tn/db";
 import { getViewer } from "@/lib/viewer";
 import { oauthClient } from "@/lib/drive";
 
@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   const base = loadConfig().web.url.replace(/\/$/, "");
   const back = (msg: string) => NextResponse.redirect(`${base}/admin/backups?drive=${encodeURIComponent(msg)}`);
   const v = await getViewer();
-  if (!v?.access.canManageSystem) return new NextResponse("Forbidden", { status: 403 });
+  if (!v?.canManageBackups) return new NextResponse("Forbidden", { status: 403 });
   const params = new URL(req.url).searchParams;
   const jar = await cookies();
   const saved = jar.get("tn_drive_state")?.value;
@@ -47,11 +47,12 @@ export async function GET(req: Request) {
       connectedAt: new Date().toISOString(),
       email,
     };
-    const db = getDb();
+    const db = platformDb();
     await setState(db, DRIVE_STATE_KEY, state);
     await recordAudit(db, v.actor, {
       action: "backup.drive_connected",
       summary: `${v.name} connected Google Drive backups (folder "${state.folderName}")`,
+      guildId: v.guild.id,
     });
     return back("Google Drive connected.");
   } catch (err) {

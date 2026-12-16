@@ -2,7 +2,7 @@ import type { Access } from "@tn/core";
 import { NavLink } from "./NavLink";
 
 /** Subtabs shown at the top of every Admin page. Tabs the viewer can't open are left out. */
-export function AdminTabs({ access }: { access: Access }) {
+export function AdminTabs({ access, backups }: { access: Access; backups: boolean }) {
   return (
     <nav className="subtabs" aria-label="Admin">
       {access.isOfficer ? (
@@ -12,14 +12,12 @@ export function AdminTabs({ access }: { access: Access }) {
           <NavLink href="/admin/taxonomy" lock="officer">Taxonomy</NavLink>
         </>
       ) : null}
-      {access.canManageSystem ? (
-        <NavLink href="/admin/backups" lock="leader">Backups</NavLink>
-      ) : null}
+      {backups ? <NavLink href="/admin/backups" lock="leader">Backups</NavLink> : null}
     </nav>
   );
 }
 
 /** Where the Admin tab lands: the first subtab this person can open. */
-export function adminHome(access: Access) {
-  return access.isOfficer ? "/admin/audit" : "/admin/backups";
+export function adminHome(access: Access, backups: boolean) {
+  return access.isOfficer ? "/admin/audit" : backups ? "/admin/backups" : "/";
 }

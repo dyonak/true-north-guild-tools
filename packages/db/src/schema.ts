@@ -1,5 +1,11 @@
 /**
- * Full data model for True North Guild Tools.
+ * Full data model for DKPHall (originally True North Guild Tools).
+ *
+ * Every guild-owned table has a guild_id column. Its default is
+ * current_guild_id(), the guild set for the current transaction by
+ * withGuild(), and row-level security policies hide other guilds' rows. Code
+ * that runs inside withGuild() never names a guild id: inserts pick it up and
+ * selects only see that guild.
  *
  * Phase 0 and 1 tables (members, roles, characters, catalog, audit, settings,
  * backups, import) are in active use. The tables under "Later phases" are
@@ -10,6 +16,7 @@
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  foreignKey,
   bigint,
   bigserial,
   boolean,
@@ -32,6 +39,61 @@ const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" 
 const createdAt = () => ts("created_at").notNull().defaultNow();
 const updatedAt = () => ts("updated_at").notNull().defaultNow();
 const discordId = (name: string) => varchar(name, { length: 20 });
+
+/** Guild that owns the row. Filled from the transaction's guild (see withGuild). */
+const guildId = () =>
+  integer("guild_id")
+    .notNull()
+    .default(sql`current_guild_id()`)
+    .references((): AnyPgColumn => guilds.id, { onDelete: "cascade" });
+
+/** A member reference: (guild_id, column) points at members(guild_id, discord_id). */
+const memberFk = (name: string, t: { guildId: AnyPgColumn }, col: AnyPgColumn, onDelete: "cascade" | "no action" = "no action") =>
+  foreignKey({ name, columns: [t.guildId, col], foreignColumns: [members.guildId, members.discordId] }).onDelete(onDelete);
+
+// ---------------------------------------------------------------------------
+// Guilds (platform tables: no row-level security, read by the platform only)
+// ---------------------------------------------------------------------------
+
+export type GuildStatus = "active" | "trial" | "past_due" | "suspended" | "cancelled";
+
+export const guilds = pgTable("guilds", {
+  id: serial("id").primaryKey(),
+  /** Subdomain on the base domain, e.g. "truenorth" for truenorth.dkphall.com. */
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  /** The guild's Discord server. */
+  discordGuildId: discordId("discord_guild_id").unique(),
+  timezone: text("timezone").notNull().default("America/Chicago"),
+  /** Roles, leaders, admins, channels (see guildSettingsSchema in @tn/config). */
+  settings: jsonb("settings").notNull().default({}),
+  status: text("status").$type<GuildStatus>().notNull().default("active"),
+  /** free | roster_unlimited | lifetime (billing arrives in a later phase). */
+  plan: text("plan").notNull().default("free"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Custom domains, e.g. truenorth.page. Subdomains of the base domain are not listed here. */
+export const guildDomains = pgTable("guild_domains", {
+  domain: text("domain").primaryKey(),
+  guildId: integer("guild_id")
+    .notNull()
+    .references(() => guilds.id, { onDelete: "cascade" }),
+  verified: boolean("verified").notNull().default(false),
+  createdAt: createdAt(),
+});
+
+/** A guild's own Discord bot. A guild without a row uses the shared bot from config.yml. */
+export const guildBots = pgTable("guild_bots", {
+  guildId: integer("guild_id")
+    .primaryKey()
+    .references(() => guilds.id, { onDelete: "cascade" }),
+  /** AES-256-GCM, see packages/db/src/secrets.ts. */
+  tokenEncrypted: text("token_encrypted").notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -68,7 +130,8 @@ export const ledgerReasonEnum = pgEnum("ledger_reason", [
 export const members = pgTable(
   "members",
   {
-    discordId: discordId("discord_id").primaryKey(),
+    guildId: guildId(),
+    discordId: discordId("discord_id").notNull(),
     /** Server nickname, else global display name, else username. */
     displayName: text("display_name").notNull(),
     /** Discord username (the unique handle). */
@@ -90,6 +153,7 @@ export const members = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    primaryKey({ name: "members_pkey", columns: [t.guildId, t.discordId] }),
     index("members_display_name_lower_idx").on(sql`lower(${t.displayName})`),
     index("members_username_lower_idx").on(sql`lower(${t.username})`),
   ],
@@ -99,16 +163,18 @@ export const roleHistory = pgTable(
   "role_history",
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
-    memberId: discordId("member_id")
-      .notNull()
-      .references(() => members.discordId, { onDelete: "cascade" }),
+    guildId: guildId(),
+    memberId: discordId("member_id").notNull(),
     role: appRoleEnum("role").notNull(),
     grantedAt: ts("granted_at"),
     removedAt: ts("removed_at"),
     source: roleChangeSourceEnum("source").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index("role_history_member_idx").on(t.memberId, t.role)],
+  (t) => [
+    index("role_history_member_idx").on(t.guildId, t.memberId, t.role),
+    memberFk("role_history_member_fk", t, t.memberId, "cascade"),
+  ],
 );
 
 // ---------------------------------------------------------------------------
@@ -119,34 +185,37 @@ export const classes = pgTable(
   "classes",
   {
     id: serial("id").primaryKey(),
+    guildId: guildId(),
     name: text("name").notNull(),
     active: boolean("active").notNull().default(true),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("classes_name_lower_uq").on(sql`lower(${t.name})`)],
+  (t) => [uniqueIndex("classes_name_lower_uq").on(t.guildId, sql`lower(${t.name})`)],
 );
 
 export const races = pgTable(
   "races",
   {
     id: serial("id").primaryKey(),
+    guildId: guildId(),
     name: text("name").notNull(),
     active: boolean("active").notNull().default(true),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("races_name_lower_uq").on(sql`lower(${t.name})`)],
+  (t) => [uniqueIndex("races_name_lower_uq").on(t.guildId, sql`lower(${t.name})`)],
 );
 
 export const skills = pgTable(
   "skills",
   {
     id: serial("id").primaryKey(),
+    guildId: guildId(),
     name: text("name").notNull(),
     category: skillCategoryEnum("category").notNull(),
     active: boolean("active").notNull().default(true),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("skills_name_lower_uq").on(sql`lower(${t.name})`)],
+  (t) => [uniqueIndex("skills_name_lower_uq").on(t.guildId, sql`lower(${t.name})`)],
 );
 
 // ---------------------------------------------------------------------------
@@ -157,22 +226,22 @@ export const characters = pgTable(
   "characters",
   {
     id: serial("id").primaryKey(),
+    guildId: guildId(),
     name: text("name").notNull(),
     level: integer("level"),
     classId: integer("class_id").references(() => classes.id),
     raceId: integer("race_id").references(() => races.id),
     /** Current player, who earns this character's DKP. */
-    memberId: discordId("member_id")
-      .notNull()
-      .references(() => members.discordId),
+    memberId: discordId("member_id").notNull(),
     /** Informational only: Discord ID or handle of whoever first owned the character. */
     originalOwner: text("original_owner"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
-    uniqueIndex("characters_name_lower_uq").on(sql`lower(${t.name})`),
-    index("characters_member_idx").on(t.memberId),
+    uniqueIndex("characters_name_lower_uq").on(t.guildId, sql`lower(${t.name})`),
+    index("characters_member_idx").on(t.guildId, t.memberId),
+    memberFk("characters_member_fk", t, t.memberId),
     check("characters_level_range", sql`${t.level} is null or (${t.level} between 1 and 100)`),
   ],
 );
@@ -180,6 +249,7 @@ export const characters = pgTable(
 export const characterSkills = pgTable(
   "character_skills",
   {
+    guildId: guildId(),
     characterId: integer("character_id")
       .notNull()
       .references(() => characters.id, { onDelete: "cascade" }),
@@ -204,6 +274,7 @@ export const auditLog = pgTable(
   "audit_log",
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
+    guildId: guildId(),
     /** Discord ID of the person who acted; null for the system. */
     actorId: discordId("actor_id"),
     actorName: text("actor_name").notNull(),
@@ -220,7 +291,7 @@ export const auditLog = pgTable(
     postAttempts: integer("post_attempts").notNull().default(0),
   },
   (t) => [
-    index("audit_log_created_idx").on(t.createdAt),
+    index("audit_log_created_idx").on(t.guildId, t.createdAt),
     index("audit_log_unposted_idx").on(t.id).where(sql`${t.postedAt} is null`),
     index("audit_log_entity_idx").on(t.entityType, t.entityId),
   ],
@@ -230,13 +301,18 @@ export const auditLog = pgTable(
 // Settings
 // ---------------------------------------------------------------------------
 
-/** Guild settings edited in the web app. Included in backups. */
-export const settings = pgTable("settings", {
-  key: text("key").primaryKey(),
-  value: jsonb("value").notNull(),
-  updatedBy: discordId("updated_by"),
-  updatedAt: updatedAt(),
-});
+/** Per-guild key/value settings edited in the web app. Included in backups. */
+export const settings = pgTable(
+  "settings",
+  {
+    guildId: guildId(),
+    key: text("key").notNull(),
+    value: jsonb("value").notNull(),
+    updatedBy: discordId("updated_by"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ name: "settings_pkey", columns: [t.guildId, t.key] })],
+);
 
 // ---------------------------------------------------------------------------
 // Backups (Phase 0). These three tables are left out of every dump, so a
@@ -292,6 +368,7 @@ export const importRows = pgTable(
   "import_rows",
   {
     id: serial("id").primaryKey(),
+    guildId: guildId(),
     batchId: uuid("batch_id").notNull(),
     rowNumber: integer("row_number").notNull(),
     raw: jsonb("raw").notNull(),
@@ -301,59 +378,78 @@ export const importRows = pgTable(
     originalOwner: text("original_owner"),
     submittedAt: ts("submitted_at"),
     status: importRowStatusEnum("status").notNull().default("pending"),
-    matchedMemberId: discordId("matched_member_id").references(() => members.discordId),
+    matchedMemberId: discordId("matched_member_id"),
     characterId: integer("character_id").references(() => characters.id, { onDelete: "set null" }),
     note: text("note"),
     createdAt: createdAt(),
     resolvedBy: discordId("resolved_by"),
     resolvedAt: ts("resolved_at"),
   },
-  (t) => [index("import_rows_batch_idx").on(t.batchId, t.status)],
+  (t) => [
+    index("import_rows_batch_idx").on(t.batchId, t.status),
+    memberFk("import_rows_matched_member_fk", t, t.matchedMemberId),
+  ],
 );
 
 // ---------------------------------------------------------------------------
 // Later phases (schema only for now)
 // ---------------------------------------------------------------------------
 
-export const eventCategories = pgTable("event_categories", {
-  id: serial("id").primaryKey(),
-  name: text("name").notNull().unique(),
-  createdAt: createdAt(),
-});
+export const eventCategories = pgTable(
+  "event_categories",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    name: text("name").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("event_categories_name_uq").on(t.guildId, t.name)],
+);
 
-export const mobs = pgTable("mobs", {
-  id: serial("id").primaryKey(),
-  name: text("name").notNull().unique(),
-  respawnMinutes: integer("respawn_minutes").notNull(),
-  varianceMinutes: integer("variance_minutes").notNull().default(0),
-  lastDeathAt: ts("last_death_at"),
-  lastDeathBy: discordId("last_death_by"),
-  isUp: boolean("is_up").notNull().default(false),
-  alertSentFor: ts("alert_sent_for"),
-  active: boolean("active").notNull().default(true),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+export const mobs = pgTable(
+  "mobs",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    name: text("name").notNull(),
+    respawnMinutes: integer("respawn_minutes").notNull(),
+    varianceMinutes: integer("variance_minutes").notNull().default(0),
+    lastDeathAt: ts("last_death_at"),
+    lastDeathBy: discordId("last_death_by"),
+    isUp: boolean("is_up").notNull().default(false),
+    alertSentFor: ts("alert_sent_for"),
+    active: boolean("active").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("mobs_name_uq").on(t.guildId, t.name)],
+);
 
-export const eventTemplates = pgTable("event_templates", {
-  id: serial("id").primaryKey(),
-  name: text("name").notNull().unique(),
-  categoryId: integer("category_id").references(() => eventCategories.id),
-  mobId: integer("mob_id").references(() => mobs.id),
-  payoutMode: payoutModeEnum("payout_mode").notNull(),
-  flatAmount: integer("flat_amount"),
-  killAmount: integer("kill_amount"),
-  noKillAmount: integer("no_kill_amount"),
-  onTimeAmount: integer("on_time_amount"),
-  hourlyAmount: integer("hourly_amount"),
-  perHourRate: integer("per_hour_rate"),
-  active: boolean("active").notNull().default(true),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+export const eventTemplates = pgTable(
+  "event_templates",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    name: text("name").notNull(),
+    categoryId: integer("category_id").references(() => eventCategories.id),
+    mobId: integer("mob_id").references(() => mobs.id),
+    payoutMode: payoutModeEnum("payout_mode").notNull(),
+    flatAmount: integer("flat_amount"),
+    killAmount: integer("kill_amount"),
+    noKillAmount: integer("no_kill_amount"),
+    onTimeAmount: integer("on_time_amount"),
+    hourlyAmount: integer("hourly_amount"),
+    perHourRate: integer("per_hour_rate"),
+    active: boolean("active").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("event_templates_name_uq").on(t.guildId, t.name)],
+);
 
 export const eventSeries = pgTable("event_series", {
   id: serial("id").primaryKey(),
+  guildId: guildId(),
   templateId: integer("template_id")
     .notNull()
     .references(() => eventTemplates.id),
@@ -368,6 +464,7 @@ export const eventSeries = pgTable("event_series", {
 
 export const events = pgTable("events", {
   id: serial("id").primaryKey(),
+  guildId: guildId(),
   title: text("title").notNull(),
   templateId: integer("template_id").references(() => eventTemplates.id),
   seriesId: integer("series_id").references(() => eventSeries.id),
@@ -389,35 +486,38 @@ export const attendance = pgTable(
   "attendance",
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
+    guildId: guildId(),
     eventId: integer("event_id")
       .notNull()
       .references(() => events.id, { onDelete: "cascade" }),
-    memberId: discordId("member_id")
-      .notNull()
-      .references(() => members.discordId),
+    memberId: discordId("member_id").notNull(),
     source: attendanceSourceEnum("source").notNull(),
     joinedAt: ts("joined_at").notNull(),
     leftAt: ts("left_at"),
     addedBy: discordId("added_by"),
   },
-  (t) => [index("attendance_event_idx").on(t.eventId, t.memberId)],
+  (t) => [index("attendance_event_idx").on(t.eventId, t.memberId), memberFk("attendance_member_fk", t, t.memberId)],
 );
 
-export const trackingSessions = pgTable("tracking_sessions", {
-  id: serial("id").primaryKey(),
-  memberId: discordId("member_id")
-    .notNull()
-    .references(() => members.discordId),
-  mobId: integer("mob_id")
-    .notNull()
-    .references(() => mobs.id),
-  templateId: integer("template_id").references(() => eventTemplates.id),
-  signedInAt: ts("signed_in_at").notNull(),
-  signedOutAt: ts("signed_out_at"),
-  closedReason: text("closed_reason"),
-  dkpPaid: integer("dkp_paid"),
-});
+export const trackingSessions = pgTable(
+  "tracking_sessions",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    memberId: discordId("member_id").notNull(),
+    mobId: integer("mob_id")
+      .notNull()
+      .references(() => mobs.id),
+    templateId: integer("template_id").references(() => eventTemplates.id),
+    signedInAt: ts("signed_in_at").notNull(),
+    signedOutAt: ts("signed_out_at"),
+    closedReason: text("closed_reason"),
+    dkpPaid: integer("dkp_paid"),
+  },
+  (t) => [memberFk("tracking_sessions_member_fk", t, t.memberId)],
+);
 
+/** Game item database from monstersandmemories.wiki. Shared by all guilds (no guild_id). */
 export const items = pgTable("items", {
   id: serial("id").primaryKey(),
   name: text("name").notNull().unique(),
@@ -430,30 +530,32 @@ export const items = pgTable("items", {
   createdAt: createdAt(),
 });
 
-export const itemAwards = pgTable("item_awards", {
-  id: serial("id").primaryKey(),
-  itemId: integer("item_id")
-    .notNull()
-    .references(() => items.id),
-  memberId: discordId("member_id")
-    .notNull()
-    .references(() => members.discordId),
-  characterId: integer("character_id").references(() => characters.id),
-  bid: integer("bid").notNull(),
-  eventId: integer("event_id").references(() => events.id),
-  enteredBy: discordId("entered_by"),
-  officerOverride: boolean("officer_override").notNull().default(false),
-  createdAt: createdAt(),
-});
+export const itemAwards = pgTable(
+  "item_awards",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    itemId: integer("item_id")
+      .notNull()
+      .references(() => items.id),
+    memberId: discordId("member_id").notNull(),
+    characterId: integer("character_id").references(() => characters.id),
+    bid: integer("bid").notNull(),
+    eventId: integer("event_id").references(() => events.id),
+    enteredBy: discordId("entered_by"),
+    officerOverride: boolean("officer_override").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [memberFk("item_awards_member_fk", t, t.memberId)],
+);
 
 /** Append-only. Nothing updates or deletes a row; a reversal is a new row pointing at the original. */
 export const dkpLedger = pgTable(
   "dkp_ledger",
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
-    memberId: discordId("member_id")
-      .notNull()
-      .references(() => members.discordId),
+    guildId: guildId(),
+    memberId: discordId("member_id").notNull(),
     amount: integer("amount").notNull(),
     reason: ledgerReasonEnum("reason").notNull(),
     eventId: integer("event_id").references(() => events.id),
@@ -465,5 +567,28 @@ export const dkpLedger = pgTable(
     approvedBy: discordId("approved_by"),
     createdAt: createdAt(),
   },
-  (t) => [index("dkp_ledger_member_idx").on(t.memberId, t.createdAt)],
+  (t) => [index("dkp_ledger_member_idx").on(t.guildId, t.memberId, t.createdAt), memberFk("dkp_ledger_member_fk", t, t.memberId)],
 );
+
+/** Tables with a guild_id column and row-level security. */
+export const GUILD_TABLES = [
+  "members",
+  "role_history",
+  "classes",
+  "races",
+  "skills",
+  "characters",
+  "character_skills",
+  "audit_log",
+  "settings",
+  "import_rows",
+  "event_categories",
+  "mobs",
+  "event_templates",
+  "event_series",
+  "events",
+  "attendance",
+  "tracking_sessions",
+  "item_awards",
+  "dkp_ledger",
+] as const;

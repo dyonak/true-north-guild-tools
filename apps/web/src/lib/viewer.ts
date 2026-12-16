@@ -3,9 +3,10 @@ import { cache } from "react";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { loadConfig } from "@tn/config";
-import { computeAccess, levelLabel, type Access, type Actor } from "@tn/core";
-import { getDb, members } from "@tn/db";
+import { canManageBackups, computeAccess, levelLabel, type Access, type Actor } from "@tn/core";
+import { members, withGuild, type GuildContext } from "@tn/db";
 import { auth } from "@/auth";
+import { getGuild } from "./site";
 
 export interface Viewer {
   discordId: string;
@@ -14,18 +15,29 @@ export interface Viewer {
   access: Access;
   label: string;
   actor: Actor;
+  guild: GuildContext;
+  /** May see and run whole-database backups. */
+  canManageBackups: boolean;
 }
 
 /**
- * The signed-in person, with access computed from the stored roles on every
- * request, so losing a Discord role takes effect immediately.
+ * The signed-in person on this guild's site, with access computed from the
+ * stored roles on every request, so losing a Discord role takes effect immediately.
  */
 export const getViewer = cache(async (): Promise<Viewer | null> => {
+  const guild = await getGuild();
+  if (!guild) return null;
   const session = await auth();
   if (!session?.discordId) return null;
+  // A session made on another guild's site doesn't carry over. (Sessions from
+  // before multi-guild support have no guild and belong to the only guild.)
+  if (session.guildId && session.guildId !== guild.id) return null;
   const config = loadConfig();
-  const [member] = await getDb().select().from(members).where(eq(members.discordId, session.discordId));
-  const access = computeAccess(session.discordId, member?.roles ?? [], config, { inServer: member?.inServer ?? false });
+  const [member] = await withGuild(guild.id, (db) => db.select().from(members).where(eq(members.discordId, session.discordId)));
+  const access = computeAccess(session.discordId, member?.roles ?? [], guild.settings, {
+    inServer: member?.inServer ?? false,
+    superAdmin: config.platform.superAdmins.includes(session.discordId),
+  });
   const name = member?.displayName ?? session.user?.name ?? "Unknown";
   return {
     discordId: session.discordId,
@@ -34,13 +46,20 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
     access,
     label: levelLabel(access),
     actor: { discordId: session.discordId, name, source: "web", access },
+    guild,
+    canManageBackups: canManageBackups(access, config),
   };
 });
+
+/** Where someone with system rights but no guild role lands. */
+export function systemHome(v: Viewer) {
+  return v.canManageBackups ? "/admin/backups" : "/";
+}
 
 export async function requireMember(): Promise<Viewer> {
   const v = await getViewer();
   if (!v) redirect("/");
-  if (!v.access.isGuildMember) redirect(v.access.canManageSystem ? "/admin/backups" : "/");
+  if (!v.access.isGuildMember) redirect(systemHome(v));
   return v;
 }
 
@@ -50,9 +69,10 @@ export async function requireOfficer(): Promise<Viewer> {
   return v;
 }
 
-export async function requireSystem(): Promise<Viewer> {
+/** Whole-database backups and the Google Drive connection. */
+export async function requireBackupAdmin(): Promise<Viewer> {
   const v = await getViewer();
   if (!v) redirect("/");
-  if (!v.access.canManageSystem) redirect("/");
+  if (!v.canManageBackups) redirect("/");
   return v;
 }
