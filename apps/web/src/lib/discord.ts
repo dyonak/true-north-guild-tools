@@ -54,3 +54,15 @@ export function avatarUrl(m: GuildMemberResponse, discordGuildId: string): strin
   if (m.user.avatar) return `https://cdn.discordapp.com/avatars/${m.user.id}/${m.user.avatar}.png?size=128`;
   return `https://cdn.discordapp.com/embed/avatars/${Number(BigInt(m.user.id) >> 22n) % 6}.png`;
 }
+
+/** Reads someone's membership in a guild's Discord server with the guild's bot. Null if they aren't in it. */
+export async function fetchGuildMemberAsBot(guild: GuildContext, discordId: string): Promise<GuildMemberResponse | null> {
+  if (!guild.discordGuildId) return null;
+  const res = await fetch(`${API}/guilds/${guild.discordGuildId}/members/${discordId}`, {
+    headers: { Authorization: `Bot ${await botTokenFor(guild)}` },
+    cache: "no-store",
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Discord member lookup failed: ${res.status} ${await res.text()}`);
+  return (await res.json()) as GuildMemberResponse;
+}

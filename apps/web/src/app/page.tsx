@@ -3,25 +3,46 @@ import { count, eq, and, isNull } from "drizzle-orm";
 import { characters, classes, members, races } from "@tn/db";
 import { PieChart } from "@/components/PieChart";
 import { signIn } from "@/auth";
+import { headers } from "next/headers";
+import { loadConfig } from "@tn/config";
+import { platformUrl } from "@tn/db";
+import { Landing } from "@/components/Landing";
+import { getAccount } from "@/lib/account";
 import { getViewer, systemHome } from "@/lib/viewer";
-import { requireGuild, scoped } from "@/lib/site";
+import { getSite, scoped } from "@/lib/site";
 
-export default async function Home() {
-  const guild = await requireGuild();
+type SP = Record<string, string | string[] | undefined>;
+
+export default async function Home({ searchParams }: { searchParams: Promise<SP> }) {
+  const site = await getSite();
+  if (site.kind === "platform") return <Landing loggedIn={!!(await getAccount())} />;
+  if (site.kind !== "guild") return null;
+  const guild = site.guild;
   const viewer = await getViewer();
   if (!viewer) {
+    const central = platformUrl(loadConfig());
+    const host = (await headers()).get("host") ?? "";
+    const expired = (await searchParams).login === "expired";
     return (
       <div className="center">
         <h1>{guild.name} Guild Tools</h1>
         <p className="muted">Roster, events, and DKP for {guild.name} in Monsters &amp; Memories.</p>
-        <form
-          action={async () => {
-            "use server";
-            await signIn("discord", { redirectTo: "/" });
-          }}
-        >
-          <button className="discord">Log in with Discord</button>
-        </form>
+        {expired ? <p className="msg error">That login link expired. Try again.</p> : null}
+        {central ? (
+          // Many guilds: everyone logs in once on the DKPHall site, which sends them back here.
+          <a className="button discord" href={`${central}/login?${new URLSearchParams({ site: host, next: "/" })}`}>
+            Log in with Discord
+          </a>
+        ) : (
+          <form
+            action={async () => {
+              "use server";
+              await signIn("discord", { redirectTo: "/" });
+            }}
+          >
+            <button className="discord">Log in with Discord</button>
+          </form>
+        )}
       </div>
     );
   }

@@ -29,10 +29,12 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
   if (!guild) return null;
   const session = await auth();
   if (!session?.discordId) return null;
-  // A session made on another guild's site doesn't carry over. (Sessions from
-  // before multi-guild support have no guild and belong to the only guild.)
-  if (session.guildId && session.guildId !== guild.id) return null;
   const config = loadConfig();
+  // A session made on another guild's site, or on the DKPHall site, doesn't
+  // carry over. Sessions from before multi-guild support have no guild and
+  // belong to the home guild.
+  if (session.platform) return null;
+  if ((session.guildId ?? config.platform.homeGuildId) !== guild.id) return null;
   const [member] = await withGuild(guild.id, (db) => db.select().from(members).where(eq(members.discordId, session.discordId)));
   const access = computeAccess(session.discordId, member?.roles ?? [], guild.settings, {
     inServer: member?.inServer ?? false,

@@ -7,7 +7,8 @@ timezone: America/Chicago
 # Multi-guild (DKPHall) settings. Leave baseDomain unset to run one guild:
 # every address then shows guild 1, exactly as before.
 platform:
-  # baseDomain: dkphall.com        # guild sites at <slug>.dkphall.com
+  # baseDomain: dkphall.com        # guild sites at <slug>.dkphall.com; turns on central login
+  # url: https://dkphall.com       # defaults to https://<baseDomain>
   superAdmins: []                  # Discord user IDs of the service operators
 
 discord:

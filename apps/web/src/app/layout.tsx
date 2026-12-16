@@ -2,6 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getViewer } from "@/lib/viewer";
 import { getSite } from "@/lib/site";
+import { getAccount } from "@/lib/account";
+import { endSession } from "@/lib/session";
+import { redirect } from "next/navigation";
+import { loadConfig } from "@tn/config";
+import { isMultiGuild } from "@tn/db";
 import { NavLink } from "@/components/NavLink";
 import { adminHome } from "@/components/AdminTabs";
 import { signOut } from "@/auth";
@@ -19,24 +24,47 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const site = await getSite();
+  if (site.kind === "platform") {
+    const account = await getAccount();
+    return (
+      <html lang="en">
+        <body>
+          <header className="top">
+            <Link href="/" className="brand">DKPHall</Link>
+            <nav>
+              <NavLink href="/#pricing">Pricing</NavLink>
+              {account ? <NavLink href="/account">Your guilds</NavLink> : null}
+            </nav>
+            {account ? (
+              <div className="me">
+                {account.image ? <img src={account.image} alt="" /> : null}
+                <span>{account.name}</span>
+                <form
+                  action={async () => {
+                    "use server";
+                    await signOut({ redirectTo: "/" });
+                  }}
+                >
+                  <button className="secondary small">Log out</button>
+                </form>
+              </div>
+            ) : (
+              <Link href="/login" className="button small">Log in</Link>
+            )}
+          </header>
+          <main>{children}</main>
+        </body>
+      </html>
+    );
+  }
   if (site.kind !== "guild") {
-    // The DKPHall landing and account pages arrive in the next phase.
     return (
       <html lang="en">
         <body>
           <main>
             <div className="center">
-              {site.kind === "platform" ? (
-                <>
-                  <h1>DKPHall</h1>
-                  <p className="muted">Roster, events, and DKP for Monsters &amp; Memories guilds. Coming soon.</p>
-                </>
-              ) : (
-                <>
-                  <h1>No guild here</h1>
-                  <p className="muted">There is no guild site at {site.host}.</p>
-                </>
-              )}
+              <h1>No guild here</h1>
+              <p className="muted">There is no guild site at {site.host}.</p>
             </div>
           </main>
         </body>
@@ -72,6 +100,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <form
                 action={async () => {
                   "use server";
+                  // With many guilds, this site's session was set by the login handoff;
+                  // clear it here. The DKPHall site login stays until you log out there.
+                  if (isMultiGuild(loadConfig())) {
+                    await endSession();
+                    redirect("/");
+                  }
                   await signOut({ redirectTo: "/" });
                 }}
               >

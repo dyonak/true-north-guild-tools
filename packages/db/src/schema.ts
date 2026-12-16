@@ -84,6 +84,12 @@ export const guildDomains = pgTable("guild_domains", {
   createdAt: createdAt(),
 });
 
+/** One-time login tickets already used (the DKPHall site hands logins to guild sites). */
+export const loginTickets = pgTable("login_tickets", {
+  nonce: text("nonce").primaryKey(),
+  expiresAt: ts("expires_at").notNull(),
+});
+
 /** A guild's own Discord bot. A guild without a row uses the shared bot from config.yml. */
 export const guildBots = pgTable("guild_bots", {
   guildId: integer("guild_id")
@@ -325,7 +331,7 @@ export type BackupKind = "scheduled" | "manual" | "pre_restore" | "uploaded";
 export type JobType = "backup" | "restore";
 export type JobStatus = "queued" | "running" | "done" | "failed";
 
-export const BACKUP_EXCLUDED_TABLES = ["backups", "backup_jobs", "backup_state"] as const;
+export const BACKUP_EXCLUDED_TABLES = ["backups", "backup_jobs", "backup_state", "login_tickets"] as const;
 
 export const backups = pgTable("backups", {
   id: serial("id").primaryKey(),

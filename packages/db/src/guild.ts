@@ -1,7 +1,7 @@
-import { asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { parseGuildSettings, type AppConfig, type GuildSettings } from "@tn/config";
 import type { Tx } from "./index";
-import { guildBots, guildDomains, guilds, type GuildStatus } from "./schema";
+import { guildBots, guildDomains, guilds, members, type GuildStatus } from "./schema";
 import { decryptSecret } from "./secrets";
 
 /** Everything guild-specific that code needs to act for a guild. */
@@ -105,18 +105,6 @@ export async function resolveHost(db: Tx, rawHost: string, platform: AppConfig["
   return { kind: "guild", guild: toGuildContext(row) };
 }
 
-/** The address people use for a guild's site. */
-export async function guildUrl(db: Tx, guild: GuildContext, config: Pick<AppConfig, "platform" | "web">): Promise<string> {
-  if (!config.platform.baseDomain) return config.web.url.replace(/\/$/, "");
-  const [custom] = await db
-    .select()
-    .from(guildDomains)
-    .where(eq(guildDomains.guildId, guild.id))
-    .orderBy(asc(guildDomains.createdAt));
-  if (custom?.verified) return `https://${custom.domain}`;
-  return `https://${guild.slug}.${normalizeHost(config.platform.baseDomain)}`;
-}
-
 // ---------------------------------------------------------------------------
 // Bots
 // ---------------------------------------------------------------------------
@@ -181,4 +169,49 @@ function safeHost(url: string) {
 /** Guilds that have never had a Discord server set (used in startup warnings). */
 export async function guildsWithoutServer(db: Tx) {
   return db.select({ id: guilds.id, name: guilds.name }).from(guilds).where(isNull(guilds.discordGuildId));
+}
+
+// ---------------------------------------------------------------------------
+// The DKPHall site
+// ---------------------------------------------------------------------------
+
+/** True when the service runs many guilds behind platform.baseDomain. */
+export function isMultiGuild(config: Pick<AppConfig, "platform">): boolean {
+  return !!config.platform.baseDomain;
+}
+
+/** Address of the DKPHall site (no trailing slash), or null in single-guild mode. */
+export function platformUrl(config: Pick<AppConfig, "platform">): string | null {
+  if (!config.platform.baseDomain) return null;
+  return (config.platform.url ?? `https://${normalizeHost(config.platform.baseDomain)}`).replace(/\/$/, "");
+}
+
+/** Every served guild this Discord user is on the roster of, with a link to each. Platform connection. */
+export async function guildsForMember(db: Tx, discordId: string, config: Pick<AppConfig, "platform" | "web">) {
+  const rows = await db
+    .select({ guild: guilds, roles: members.roles, status: members.status, inServer: members.inServer })
+    .from(members)
+    .innerJoin(guilds, eq(guilds.id, members.guildId))
+    .where(and(eq(members.discordId, discordId), inArray(guilds.status, SERVED_STATUSES)))
+    .orderBy(asc(guilds.name));
+  return Promise.all(
+    rows.map(async (r) => {
+      const guild = toGuildContext(r.guild);
+      return { guild, roles: r.roles, active: r.status === "active" && r.inServer, url: await guildSiteUrl(db, guild, config) };
+    }),
+  );
+}
+
+/** A guild's site in multi-guild mode: its verified custom domain, else its subdomain. */
+export async function guildSiteUrl(db: Tx, guild: GuildContext, config: Pick<AppConfig, "platform" | "web">): Promise<string> {
+  const base = platformUrl(config);
+  if (!base) return config.web.url.replace(/\/$/, "");
+  const [custom] = await db
+    .select()
+    .from(guildDomains)
+    .where(and(eq(guildDomains.guildId, guild.id), eq(guildDomains.verified, true)))
+    .orderBy(asc(guildDomains.createdAt));
+  if (custom) return `https://${custom.domain}`;
+  const u = new URL(base);
+  return `${u.protocol}//${guild.slug}.${u.host}`;
 }

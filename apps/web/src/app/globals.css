@@ -124,3 +124,10 @@ nav.subtabs a.active { color: var(--text); border-bottom-color: var(--accent); b
 .pie-legend .share { text-align: right; font-variant-numeric: tabular-nums; }
 .pie-foot { margin: 0.75rem 0 0; }
 .pie-note { margin: 0.25rem 0 0; }
+.hero { text-align: center; padding: 3rem 1rem 2.5rem; }
+.hero h1 { font-size: 2.2rem; margin-bottom: 0.5rem; }
+.hero p { font-size: 1.1rem; max-width: 40rem; margin: 0 auto 1.5rem; }
+a.button.secondary-link { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); font-size: 1.05rem; padding: 0.7rem 1.4rem; }
+.plan h3 { margin: 0 0 0.5rem; }
+.plan ul { padding-left: 1.1rem; margin: 0.75rem 0 0; color: var(--muted); }
+.center-text { text-align: center; margin-top: 2rem; }

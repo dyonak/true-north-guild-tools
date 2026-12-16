@@ -7,6 +7,7 @@ import * as schema from "./schema";
 export * from "./schema";
 export * from "./guild";
 export * from "./secrets";
+export * from "./tickets";
 export { schema };
 export type Db = PostgresJsDatabase<typeof schema>;
 /** A database handle or an open transaction. */

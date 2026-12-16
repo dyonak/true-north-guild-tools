@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, guildDomains, normalizeHost, resolveHost, syncLegacyConfig, getGuildById, type Db } from "@tn/db";
+import { createDb, createLoginTicket, guildDomains, normalizeHost, readLoginTicket, resolveHost, syncLegacyConfig, getGuildById, useLoginTicket, type Db } from "@tn/db";
 import type { AppConfig } from "@tn/config";
 import { setupDb, teardownDb, TEST_DB_URL } from "./helpers";
 
@@ -72,5 +72,28 @@ describe("which guild a web address serves", () => {
     expect(g.settings.channels.audit).toBe("111111111111111111");
     // Without discord.guildId nothing is copied.
     expect(await syncLegacyConfig(db, { ...config, discord: { ...config.discord, guildId: undefined } } as AppConfig)).toBe(false);
+  });
+});
+
+describe("login tickets", () => {
+  const secret = "s".repeat(40);
+  const base = { discordId: "300000000000000001", name: "Alice", image: null, guildId: 1, host: "truenorth.page" };
+
+  it("accepts a fresh ticket once, for its own address only", async () => {
+    const token = createLoginTicket(base, secret);
+    expect(readLoginTicket(token, secret, "other.dkphall.com")).toBeNull();
+    expect(readLoginTicket(token, "x".repeat(40), "truenorth.page")).toBeNull();
+    const t = readLoginTicket(token, secret, "truenorth.page")!;
+    expect(t.guildId).toBe(1);
+    expect(await useLoginTicket(db, t)).toBe(true);
+    expect(await useLoginTicket(db, t)).toBe(false);
+  });
+
+  it("rejects expired and tampered tickets", () => {
+    const old = createLoginTicket(base, secret, Date.now() - 120_000);
+    expect(readLoginTicket(old, secret, "truenorth.page")).toBeNull();
+    const [body, mac] = createLoginTicket(base, secret).split(".");
+    const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body!, "base64url").toString()), guildId: 2 })).toString("base64url");
+    expect(readLoginTicket(`${forged}.${mac}`, secret, "truenorth.page")).toBeNull();
   });
 });
