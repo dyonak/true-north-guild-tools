@@ -59,6 +59,11 @@ export const configSchema = z.object({
        * guild: every address then shows guild 1, as before multi-guild support.
        */
       baseDomain: z.string().optional(),
+      /**
+       * Address of the DKPHall site, where everyone logs in. Defaults to
+       * https://<baseDomain>; set it for local testing (http://dkphall.localhost:3000).
+       */
+      url: z.string().url().optional(),
       /** Discord user IDs of the service operators (all-guild backups and tools). */
       superAdmins: z.array(snowflake).default([]),
       /** Guild that receives system notices such as backup results. */
