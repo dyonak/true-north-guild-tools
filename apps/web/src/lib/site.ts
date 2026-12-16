@@ -10,9 +10,18 @@ import { platformDb, resolveHost, withGuild, type GuildContext, type HostTarget,
  * nothing. Without platform.baseDomain in config.yml it is always the home guild.
  */
 export const getSite = cache(async (): Promise<HostTarget> => {
-  const h = await headers();
-  return resolveHost(platformDb(), h.get("host") ?? "", loadConfig().platform);
+  const host = (await headers()).get("host") ?? "";
+  const hit = hostCache.get(host);
+  if (hit && Date.now() - hit.at < HOST_TTL_MS) return hit.target;
+  const target = await resolveHost(platformDb(), host, loadConfig().platform);
+  if (hostCache.size > 1000) hostCache.clear();
+  hostCache.set(host, { target, at: Date.now() });
+  return target;
 });
+
+/** Guild lookups are reused for a few seconds; settings changes show up within that time. */
+const HOST_TTL_MS = 15_000;
+const hostCache = new Map<string, { target: HostTarget; at: number }>();
 
 export const getGuild = cache(async (): Promise<GuildContext | null> => {
   const site = await getSite();

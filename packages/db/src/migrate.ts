@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { databaseUrl, loadConfig, type AppConfig } from "@tn/config";
 import { createDb, ensureAppRole, withGuild, type Db } from "./index";
@@ -21,6 +22,10 @@ export async function prepareDatabase(db: Db, config?: AppConfig) {
   for (const g of await guildsWithoutServer(db)) {
     console.warn(`Guild ${g.id} (${g.name}) has no Discord server set yet.`);
   }
+  // Fresh planner statistics. Without them Postgres can't tell how many rows
+  // match "guild_id = current guild" (a new column after migration 0002) and
+  // picks very slow nested-loop plans. Takes well under a second at guild sizes.
+  await db.execute(sql`analyze`);
 }
 
 /** Applies pending migrations, then makes sure the seed catalog exists. Safe to run on every start. */

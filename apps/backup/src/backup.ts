@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { google } from "googleapis";
 import type { AppConfig } from "@tn/config";
 import { DRIVE_STATE_KEY, getState, isValidBackupFilename, recordAudit, SYSTEM_ACTOR, type DriveState } from "@tn/core";
@@ -55,6 +55,8 @@ export class BackupService {
     await run("pg_restore", ["--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction", "--exit-on-error", "--dbname", this.dbUrl, full]);
     // Grants aren't in the dump; give the app role its table access back.
     await ensureAppRole(this.db);
+    // pg_restore leaves the planner without statistics; refresh them.
+    await this.db.execute(sql`analyze`);
     return safety;
   }
 
