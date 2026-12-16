@@ -198,13 +198,13 @@ function SaveStatus({ state }: { state: SaveState }) {
   );
 }
 
-/** "Add skill" button that reveals the one-row skill form. */
-export function AddSkillToggle({ children }: { children: ReactNode }) {
+/** "Add skill" (or "Add key") button that reveals a one-row add form. */
+export function AddSkillToggle({ children, label = "+ Add skill" }: { children: ReactNode; label?: string }) {
   const [open, setOpen] = useState(false);
   if (!open) {
     return (
       <button type="button" className="secondary small" onClick={() => setOpen(true)}>
-        + Add skill
+        {label}
       </button>
     );
   }

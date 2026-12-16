@@ -5,9 +5,12 @@ import {
   CharacterNameInput,
   OriginalOwnerField,
 } from "@/components/CharacterClient";
+import { RaidIcon } from "@/components/RaidIcon";
 import {
+  addKeyAction,
   createCharacterAction,
   deleteCharacterAction,
+  removeKeyAction,
   removeSkillAction,
   setSkillAction,
 } from "@/lib/character-actions";
@@ -120,6 +123,44 @@ export function CharacterCards({
                     : undefined
                 }
               />
+            ) : null}
+
+            <h4>Keys</h4>
+            <ul className="skills">
+              {c.keys.map((k) => (
+                <li key={k.keyId} className={k.isRaid ? "raid" : undefined}>
+                  {k.isRaid ? <RaidIcon /> : null}
+                  <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={`${k.keyName} on the wiki`}>
+                    {k.keyName}
+                  </a>
+                  {canEdit ? (
+                    <ActionForm action={removeKeyAction}>
+                      <input type="hidden" name="id" value={c.id} />
+                      <input type="hidden" name="keyId" value={k.keyId} />
+                      <button title={`Remove ${k.keyName}`}>×</button>
+                    </ActionForm>
+                  ) : null}
+                </li>
+              ))}
+              {!c.keys.length ? <li className="muted">No keys entered</li> : null}
+            </ul>
+            {canEdit && catalog.keys.some((k) => !c.keys.some((h) => h.keyId === k.id)) ? (
+              <AddSkillToggle label="+ Add key">
+                <ActionForm action={addKeyAction} resetOnSuccess>
+                  <input type="hidden" name="id" value={c.id} />
+                  <div className="row nowrap">
+                    <select name="keyId" required defaultValue="" aria-label="Key">
+                      <option value="" disabled>Pick a key</option>
+                      {catalog.keys
+                        .filter((k) => !c.keys.some((h) => h.keyId === k.id))
+                        .map((k) => (
+                          <option key={k.id} value={k.id}>{k.isRaid ? `⚔ ${k.name}` : k.name}</option>
+                        ))}
+                    </select>
+                    <Submit className="secondary">Add</Submit>
+                  </div>
+                </ActionForm>
+              </AddSkillToggle>
             ) : null}
 
             <h4>Tradeskills</h4>

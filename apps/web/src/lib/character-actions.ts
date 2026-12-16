@@ -1,8 +1,10 @@
 "use server";
 
 import {
+  addCharacterKey,
   createCharacter,
   deleteCharacter,
+  removeCharacterKey,
   removeCharacterSkill,
   setCharacterSkill,
   updateCharacter,
@@ -94,5 +96,25 @@ export async function removeSkillAction(_: ActionState, fd: FormData): Promise<A
     if (!skillId) throw new UserError("Pick a skill.");
     const r = await scoped((db) => removeCharacterSkill(db, v.actor, id(fd), skillId));
     return `Removed ${r.skill}.`;
+  }, PATHS);
+}
+
+export async function addKeyAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireMember();
+    const keyId = optInt(fd, "keyId");
+    if (!keyId) throw new UserError("Pick a key.");
+    const r = await scoped((db) => addCharacterKey(db, v.actor, id(fd), keyId));
+    return `Added ${r.key}.`;
+  }, PATHS);
+}
+
+export async function removeKeyAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireMember();
+    const keyId = optInt(fd, "keyId");
+    if (!keyId) throw new UserError("Pick a key.");
+    const r = await scoped((db) => removeCharacterKey(db, v.actor, id(fd), keyId));
+    return `Removed ${r.key}.`;
   }, PATHS);
 }

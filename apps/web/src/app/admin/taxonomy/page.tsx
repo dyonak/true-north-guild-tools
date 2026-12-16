@@ -2,11 +2,24 @@ import { listCatalog } from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
-import { addEntryAction, updateEntryAction } from "./actions";
+import { RaidIcon } from "@/components/RaidIcon";
+import { addEntryAction, addKeyEntryAction, updateEntryAction, updateKeyEntryAction } from "./actions";
 
 const CATS = ["crafting", "gathering", "refining", "utility"] as const;
 
 type Entry = { id: number; name: string; active: boolean; category?: string };
+type KeyEntry = { id: number; name: string; wikiUrl: string; isRaid: boolean; active: boolean };
+
+function RetireButton({ action, id, active, kind }: { action: typeof updateEntryAction; id: number; active: boolean; kind?: string }) {
+  return (
+    <ActionForm action={action}>
+      {kind ? <input type="hidden" name="kind" value={kind} /> : null}
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="active" value={active ? "0" : "1"} />
+      {active ? <Submit className="secondary small">Retire</Submit> : <Submit className="small">Restore</Submit>}
+    </ActionForm>
+  );
+}
 
 function EntryRow({ kind, e }: { kind: string; e: Entry }) {
   return (
@@ -29,26 +42,21 @@ function EntryRow({ kind, e }: { kind: string; e: Entry }) {
         </ActionForm>
       </td>
       <td>
-        <ActionForm action={updateEntryAction}>
-          <input type="hidden" name="kind" value={kind} />
-          <input type="hidden" name="id" value={e.id} />
-          <input type="hidden" name="active" value={e.active ? "0" : "1"} />
-          {e.active ? <Submit className="secondary small">Retire</Submit> : <Submit className="small">Restore</Submit>}
-        </ActionForm>
+        <RetireButton action={updateEntryAction} id={e.id} active={e.active} kind={kind} />
       </td>
     </tr>
   );
 }
 
-function Section({ title, kind, entries }: { title: string; kind: string; entries: Entry[] }) {
+function Section({ title, kind, entries }: { title?: string; kind: string; entries: Entry[] }) {
   return (
     <div className="panel">
-      <h2 style={{ marginTop: 0 }}>{title}</h2>
+      {title ? <h3 style={{ marginTop: 0 }}>{title}</h3> : null}
       <ActionForm action={addEntryAction} resetOnSuccess>
         <input type="hidden" name="kind" value={kind} />
         <div className="row">
           <label>
-            New {kind}
+            New {kind === "skill" ? "tradeskill" : kind}
             <input name="name" required maxLength={60} />
           </label>
           {kind === "skill" ? (
@@ -76,17 +84,87 @@ function Section({ title, kind, entries }: { title: string; kind: string; entrie
   );
 }
 
+function KeyRow({ k }: { k: KeyEntry }) {
+  return (
+    <tr>
+      <td>
+        <ActionForm action={updateKeyEntryAction}>
+          <input type="hidden" name="id" value={k.id} />
+          <input type="hidden" name="fields" value="1" />
+          <div className="row">
+            <input name="name" defaultValue={k.name} aria-label="Key name" required maxLength={60} />
+            <input name="wikiUrl" type="url" defaultValue={k.wikiUrl} aria-label="Wiki link" required className="wiki-url" />
+            <label className="check">
+              <input type="checkbox" name="isRaid" defaultChecked={k.isRaid} /> Raid key
+            </label>
+            <Submit className="secondary small">Save</Submit>
+          </div>
+        </ActionForm>
+      </td>
+      <td className="nowrap">
+        {k.isRaid ? <RaidIcon /> : null}{" "}
+        <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer">Wiki</a>
+      </td>
+      <td>
+        <RetireButton action={updateKeyEntryAction} id={k.id} active={k.active} />
+      </td>
+    </tr>
+  );
+}
+
+function KeysSection({ entries }: { entries: KeyEntry[] }) {
+  return (
+    <div className="panel">
+      <ActionForm action={addKeyEntryAction} resetOnSuccess>
+        <div className="row">
+          <label>
+            New key
+            <input name="name" required maxLength={60} />
+          </label>
+          <label className="grow">
+            Wiki link
+            <input name="wikiUrl" type="url" required placeholder="https://monstersandmemories.wiki/..." />
+          </label>
+          <label className="check">
+            <input type="checkbox" name="isRaid" /> Raid key
+          </label>
+          <Submit>Add</Submit>
+        </div>
+      </ActionForm>
+      {entries.length ? (
+        <table style={{ marginTop: "0.75rem" }}>
+          <tbody>
+            {entries.map((k) => (
+              <KeyRow key={k.id} k={k} />
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="muted">No keys yet.</p>
+      )}
+      <p className="muted small">
+        Members add keys to their characters from My Characters. Raid keys show crossed swords. Retired keys stay on
+        existing characters but can&apos;t be added to new ones.
+      </p>
+    </div>
+  );
+}
+
 export default async function CatalogPage() {
   await requireOfficer();
   const catalog = await scoped((db) => listCatalog(db, { includeInactive: true }));
   return (
     <>
-      <h1>Classes, races, and skills</h1>
+      <h1>Taxonomy</h1>
+      <h2>Keys</h2>
+      <KeysSection entries={catalog.keys} />
+      <h2>Classes &amp; races</h2>
       <div className="grid">
         <Section title="Classes" kind="class" entries={catalog.classes} />
         <Section title="Races" kind="race" entries={catalog.races} />
       </div>
-      <Section title="Skills" kind="skill" entries={catalog.skills} />
+      <h2>Tradeskills</h2>
+      <Section kind="skill" entries={catalog.skills} />
     </>
   );
 }
