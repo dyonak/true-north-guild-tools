@@ -189,7 +189,7 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
         <pre className="small" style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(redact(config), null, 2)}</pre>
       </div>
       <p className="muted small">
-        <Link href="/audit">Audit log</Link>
+        <Link href="/admin/audit">Audit log</Link>
       </p>
     </>
   );

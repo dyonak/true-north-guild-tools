@@ -16,8 +16,8 @@ html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 header.top { display: flex; align-items: center; gap: 1.5rem; padding: 0.75rem 1.5rem; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-header.top .brand { font-weight: 700; color: var(--accent-2); letter-spacing: 0.02em; }
-header.top nav { display: flex; gap: 1rem; flex-wrap: wrap; flex: 1; }
+header.top .brand { font-size: 1.25rem; font-weight: 700; color: var(--accent-2); letter-spacing: 0.02em; }
+header.top nav { display: flex; gap: 0.25rem; flex-wrap: wrap; flex: 1; }
 header.top nav a { color: var(--text); }
 header.top .me { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.9rem; }
 header.top .me img { width: 28px; height: 28px; border-radius: 50%; }
@@ -85,15 +85,17 @@ th[aria-sort="ascending"] button.sort .arrow, th[aria-sort="descending"] button.
 .add-skill form { min-width: 0; }
 .add-skill select, .add-skill input { font-size: 0.85rem; min-width: 0; }
 .add-skill input[type="number"] { width: 5rem; flex: none; }
-header.top nav a { display: inline-flex; align-items: center; gap: 0.3rem; }
-header.top nav a.active { color: var(--accent-2); }
+header.top nav a { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.35rem 0.75rem; border-radius: 6px; transition: background-color 0.15s, color 0.15s; }
+header.top nav a:hover { background: var(--panel-2); text-decoration: none; }
+header.top nav a.active { color: var(--accent-2); background: #10161d; }
+header.top nav a.active:hover { background: #0c1117; }
 svg.lock { flex: none; }
 svg.lock.officer { color: var(--accent-2); }
 svg.lock.leader { color: var(--danger); }
 nav.subtabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin: -0.5rem 0 1.25rem; }
-nav.subtabs a { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.5rem 0.9rem; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
-nav.subtabs a:hover { color: var(--text); text-decoration: none; }
-nav.subtabs a.active { color: var(--text); border-bottom-color: var(--accent); }
+nav.subtabs a { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.5rem 0.9rem; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; transition: background-color 0.15s, color 0.15s; }
+nav.subtabs a:hover { color: var(--text); background: var(--panel); text-decoration: none; }
+nav.subtabs a.active { color: var(--text); border-bottom-color: var(--accent); background: var(--panel); }
 .table-tools { display: flex; align-items: end; gap: 0.75rem; margin-bottom: 0.5rem; }
 .table-tools .spacer { flex: 1; }
 .table-tools input[type="search"] { width: 18rem; max-width: 100%; }

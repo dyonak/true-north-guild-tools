@@ -24,9 +24,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <NavLink href="/roster" match={["/roster", "/members"]}>Roster</NavLink>
               </>
             ) : null}
-            {a?.isOfficer ? (
-              <NavLink href="/audit" lock="officer">Audit log</NavLink>
-            ) : null}
             {a && (a.isOfficer || a.canManageSystem) ? (
               <NavLink href={adminHome(a)} match={["/admin"]} lock={a.isOfficer ? "officer" : "leader"}>Admin</NavLink>
             ) : null}

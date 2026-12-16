@@ -5,14 +5,15 @@ import { NavLink } from "./NavLink";
 export function AdminTabs({ access }: { access: Access }) {
   return (
     <nav className="subtabs" aria-label="Admin">
-      {access.canManageSystem ? (
-        <NavLink href="/admin/backups" lock="leader">Backups</NavLink>
-      ) : null}
       {access.isOfficer ? (
         <>
+          <NavLink href="/admin/audit" lock="officer">Audit log</NavLink>
           <NavLink href="/admin/import" lock="officer">Import</NavLink>
           <NavLink href="/admin/taxonomy" lock="officer">Taxonomy</NavLink>
         </>
+      ) : null}
+      {access.canManageSystem ? (
+        <NavLink href="/admin/backups" lock="leader">Backups</NavLink>
       ) : null}
     </nav>
   );
@@ -20,5 +21,5 @@ export function AdminTabs({ access }: { access: Access }) {
 
 /** Where the Admin tab lands: the first subtab this person can open. */
 export function adminHome(access: Access) {
-  return access.canManageSystem ? "/admin/backups" : "/admin/import";
+  return access.isOfficer ? "/admin/audit" : "/admin/backups";
 }
