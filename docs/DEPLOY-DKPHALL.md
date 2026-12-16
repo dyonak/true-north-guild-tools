@@ -120,8 +120,15 @@ Then deploy and restart:
 
 ```sh
 git pull
-docker compose up -d --build
+docker compose up -d --build --force-recreate
 ```
+
+`--force-recreate` matters: config.yml is mounted as a single file, and many
+editors save by writing a new file, which a running container never sees.
+Check what the container sees with
+`docker compose exec web grep -A3 "^platform" /config/config.yml`. If
+dkphall.com still shows the guild's login page, or Discord sends you back to
+truenorth.page, the container is still on the old config.
 
 ## 6. Check it
 

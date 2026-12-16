@@ -1,6 +1,7 @@
+import { headers } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { loadConfig } from "@tn/config";
-import { platformDb, resolveHost } from "@tn/db";
+import { normalizeHost, platformDb, platformUrl, resolveHost } from "@tn/db";
 import { signIn } from "@/auth";
 import { getAccount } from "@/lib/account";
 import { cleanSiteHost, safeNext } from "@/lib/handoff";
@@ -13,6 +14,15 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 export default async function LoginPage({ searchParams }: { searchParams: Promise<SP> }) {
   if ((await getSite()).kind !== "platform") notFound();
   const sp = await searchParams;
+  // Discord sends people back to platform.url, and the login cookies only exist
+  // on the address the login started from, so start it there (e.g. not on www.).
+  const home = platformUrl(loadConfig());
+  const host = normalizeHost((await headers()).get("host") ?? "");
+  if (home && host !== normalizeHost(new URL(home).host)) {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(sp)) if (typeof one(v) === "string") qs.set(k, one(v)!);
+    redirect(`${home}/login${qs.size ? `?${qs}` : ""}`);
+  }
   const site = cleanSiteHost(one(sp.site));
   const next = safeNext(one(sp.next));
   const target = site ? await resolveHost(platformDb(), site, loadConfig().platform) : null;
