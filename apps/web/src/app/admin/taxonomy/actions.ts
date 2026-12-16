@@ -46,6 +46,7 @@ export async function addKeyEntryAction(_: ActionState, fd: FormData): Promise<A
     const row = await scoped((db) => addKeyEntry(db, v.actor, {
       name: str(fd, "name") ?? "",
       wikiUrl: str(fd, "wikiUrl") ?? "",
+      description: str(fd, "description") ?? "",
       isRaid: fd.get("isRaid") === "on",
     }));
     return `Added ${row.name}.`;
@@ -62,6 +63,7 @@ export async function updateKeyEntryAction(_: ActionState, fd: FormData): Promis
     await scoped((db) => updateKeyEntry(db, v.actor, id, {
       name: editing ? str(fd, "name") : undefined,
       wikiUrl: editing ? str(fd, "wikiUrl") : undefined,
+      description: editing ? str(fd, "description") : undefined,
       isRaid: editing ? fd.get("isRaid") === "on" : undefined,
       active: active === undefined ? undefined : active === "1",
     }));

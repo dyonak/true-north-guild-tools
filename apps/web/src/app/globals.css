@@ -69,6 +69,7 @@ label.check input { width: auto; }
 label.grow { flex: 1; min-width: 16rem; }
 input.wiki-url { flex: 1; min-width: 14rem; }
 td.nowrap { white-space: nowrap; }
+.key-desc { margin-top: 0.5rem; width: 100%; }
 button.link { background: none; border: 0; color: var(--accent); padding: 0.2rem 0.4rem; }
 button.link.danger { color: var(--danger); }
 .char-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }

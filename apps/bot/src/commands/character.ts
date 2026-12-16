@@ -138,7 +138,7 @@ export async function handleCharacter(ctx: BotContext, interaction: ChatInputCom
       if (!actor.access?.isGuildMember) throw new PermissionError("Only guild applicants and members can use this.");
       const { keys } = await ctx.run((db) => listCatalog(db));
       if (!keys.length) return reply("No keys yet. Officers add them on the website under Admin > Taxonomy.");
-      const lines = keys.map((k) => `${k.isRaid ? `${RAID} ` : ""}[${k.name}](<${k.wikiUrl}>)`);
+      const lines = keys.map((k) => `${k.isRaid ? `${RAID} ` : ""}[${k.name}](<${k.wikiUrl}>)${k.description ? `: ${k.description}` : ""}`);
       return reply(`**Keys** (${RAID} = raid key)\n${lines.join("\n")}`.slice(0, 2000));
     }
     const name = opt.getString("character", true);

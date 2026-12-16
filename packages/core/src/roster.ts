@@ -63,9 +63,19 @@ function cleanCatalogName(name: string) {
   return clean;
 }
 
+export const MAX_KEY_DESCRIPTION = 300;
+
+function cleanKeyDescription(raw: string | null | undefined): string {
+  const v = (raw ?? "").trim().replace(/\s+/g, " ");
+  if (!v) throw new UserError("A key needs a description.");
+  if (v.length > MAX_KEY_DESCRIPTION) throw new UserError(`Descriptions can be at most ${MAX_KEY_DESCRIPTION} characters.`);
+  return v;
+}
+
 export interface KeyInput {
   name: string;
   wikiUrl: string;
+  description: string;
   isRaid?: boolean;
 }
 
@@ -73,12 +83,13 @@ export async function addKeyEntry(db: Tx, actor: Actor, input: KeyInput) {
   if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change the key list.");
   const name = cleanCatalogName(input.name);
   const wikiUrl = cleanWikiUrl(input.wikiUrl);
+  const description = cleanKeyDescription(input.description);
   const isRaid = input.isRaid ?? false;
   return db.transaction(async (tx) => {
     const [existing] = await tx.select().from(keys).where(sql`lower(${keys.name}) = lower(${name})`);
     if (existing) {
       if (existing.active) throw new UserError(`${name} already exists.`);
-      const [row] = await tx.update(keys).set({ active: true, wikiUrl, isRaid }).where(eq(keys.id, existing.id)).returning();
+      const [row] = await tx.update(keys).set({ active: true, wikiUrl, description, isRaid }).where(eq(keys.id, existing.id)).returning();
       await recordAudit(tx, actor, {
         action: "key.restored",
         summary: `${actor.name} restored key ${existing.name}`,
@@ -88,7 +99,7 @@ export async function addKeyEntry(db: Tx, actor: Actor, input: KeyInput) {
       });
       return row!;
     }
-    const [row] = await tx.insert(keys).values({ name, wikiUrl, isRaid }).returning();
+    const [row] = await tx.insert(keys).values({ name, wikiUrl, description, isRaid }).returning();
     await recordAudit(tx, actor, {
       action: "key.added",
       summary: `${actor.name} added ${isRaid ? "raid key" : "key"} ${name}`,
@@ -103,7 +114,7 @@ export async function addKeyEntry(db: Tx, actor: Actor, input: KeyInput) {
 export async function updateKeyEntry(db: Tx,
   actor: Actor,
   id: number,
-  patch: { name?: string; wikiUrl?: string; isRaid?: boolean; active?: boolean },
+  patch: { name?: string; wikiUrl?: string; description?: string; isRaid?: boolean; active?: boolean },
 ) {
   if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change the key list.");
   return db.transaction(async (tx) => {
@@ -117,6 +128,10 @@ export async function updateKeyEntry(db: Tx,
     if (patch.wikiUrl !== undefined) {
       const wikiUrl = cleanWikiUrl(patch.wikiUrl);
       if (wikiUrl !== existing.wikiUrl) set.wikiUrl = wikiUrl;
+    }
+    if (patch.description !== undefined) {
+      const description = cleanKeyDescription(patch.description);
+      if (description !== existing.description) set.description = description;
     }
     if (patch.isRaid !== undefined && patch.isRaid !== existing.isRaid) set.isRaid = patch.isRaid;
     if (patch.active !== undefined && patch.active !== existing.active) set.active = patch.active;
@@ -345,6 +360,7 @@ export async function listMemberCharacters(db: Tx, memberId: string) {
           keyId: keys.id,
           keyName: keys.name,
           wikiUrl: keys.wikiUrl,
+          description: keys.description,
           isRaid: keys.isRaid,
         })
         .from(characterKeys)

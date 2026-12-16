@@ -232,6 +232,8 @@ export const keys = pgTable(
     guildId: guildId(),
     name: text("name").notNull(),
     wikiUrl: text("wiki_url").notNull(),
+    /** Shown as hover text on the key's wiki link. */
+    description: text("description").notNull().default(""),
     isRaid: boolean("is_raid").notNull().default(false),
     active: boolean("active").notNull().default(true),
     createdAt: createdAt(),
