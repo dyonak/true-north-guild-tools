@@ -18,7 +18,7 @@ export function Landing({ loggedIn }: { loggedIn: boolean }) {
   return (
     <>
       <section className="hero">
-        <h1>Guild tools for Monsters &amp; Memories</h1>
+        <h1>Guild tools for multiplayer games</h1>
         <p className="muted">Roster, Discord bot, events and DKP for your guild, on a site with your guild&apos;s name on it.</p>
         <div className="row" style={{ justifyContent: "center" }}>
           <Link className="button discord" href={loggedIn ? "/account" : "/login"}>{loggedIn ? "Your guilds" : "Log in with Discord"}</Link>
@@ -49,7 +49,7 @@ export function Landing({ loggedIn }: { loggedIn: boolean }) {
           </div>
         ))}
       </div>
-      <p className="muted small center-text">Guild sign-up opens soon. DKPHall is a fan-made tool and is not affiliated with the makers of Monsters &amp; Memories.</p>
+      <p className="muted small center-text">Guild sign-up opens soon. DKPHall is an independent tool and is not affiliated with the makers of any specific multiplayer online game.</p>
     </>
   );
 }
