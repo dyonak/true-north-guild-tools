@@ -224,6 +224,21 @@ export const skills = pgTable(
   (t) => [uniqueIndex("skills_name_lower_uq").on(t.guildId, sql`lower(${t.name})`)],
 );
 
+/** Keys a character can hold (flagging, attunements). Raid keys show crossed swords. */
+export const keys = pgTable(
+  "keys",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    name: text("name").notNull(),
+    wikiUrl: text("wiki_url").notNull(),
+    isRaid: boolean("is_raid").notNull().default(false),
+    active: boolean("active").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("keys_name_lower_uq").on(t.guildId, sql`lower(${t.name})`)],
+);
+
 // ---------------------------------------------------------------------------
 // Characters (Phase 1)
 // ---------------------------------------------------------------------------
@@ -270,6 +285,21 @@ export const characterSkills = pgTable(
     index("character_skills_skill_idx").on(t.skillId, t.value),
     check("character_skills_value_range", sql`${t.value} between 0 and 1000`),
   ],
+);
+
+export const characterKeys = pgTable(
+  "character_keys",
+  {
+    guildId: guildId(),
+    characterId: integer("character_id")
+      .notNull()
+      .references(() => characters.id, { onDelete: "cascade" }),
+    keyId: integer("key_id")
+      .notNull()
+      .references(() => keys.id),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.characterId, t.keyId] }), index("character_keys_key_idx").on(t.keyId)],
 );
 
 // ---------------------------------------------------------------------------
@@ -585,6 +615,8 @@ export const GUILD_TABLES = [
   "skills",
   "characters",
   "character_skills",
+  "keys",
+  "character_keys",
   "audit_log",
   "settings",
   "import_rows",

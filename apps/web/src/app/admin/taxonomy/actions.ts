@@ -1,6 +1,6 @@
 "use server";
 
-import { addCatalogEntry, updateCatalogEntry, UserError, type CatalogKind } from "@tn/core";
+import { addCatalogEntry, addKeyEntry, updateCatalogEntry, updateKeyEntry, UserError, type CatalogKind } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireOfficer } from "@/lib/viewer";
 import { scoped } from "@/lib/site";
@@ -34,6 +34,35 @@ export async function updateEntryAction(_: ActionState, fd: FormData): Promise<A
     await scoped((db) => updateCatalogEntry(db, v.actor, kind(fd), id, {
       name: str(fd, "name"),
       category: category(fd),
+      active: active === undefined ? undefined : active === "1",
+    }));
+    return "Saved.";
+  }, ["/"]);
+}
+
+export async function addKeyEntryAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const row = await scoped((db) => addKeyEntry(db, v.actor, {
+      name: str(fd, "name") ?? "",
+      wikiUrl: str(fd, "wikiUrl") ?? "",
+      isRaid: fd.get("isRaid") === "on",
+    }));
+    return `Added ${row.name}.`;
+  }, ["/"]);
+}
+
+export async function updateKeyEntryAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const id = Number(str(fd, "id"));
+    const active = str(fd, "active");
+    // The edit form always sends "fields"; the retire button sends only "active".
+    const editing = fd.has("fields");
+    await scoped((db) => updateKeyEntry(db, v.actor, id, {
+      name: editing ? str(fd, "name") : undefined,
+      wikiUrl: editing ? str(fd, "wikiUrl") : undefined,
+      isRaid: editing ? fd.get("isRaid") === "on" : undefined,
       active: active === undefined ? undefined : active === "1",
     }));
     return "Saved.";

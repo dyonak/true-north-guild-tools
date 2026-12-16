@@ -29,6 +29,13 @@
       "when": 1797445965245,
       "tag": "0003_login_tickets",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797450513951,
+      "tag": "0004_character_keys",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,10 @@
 import { and, asc, eq, gte, ilike, lte, or, sql, type SQL } from "drizzle-orm";
 import {
+  characterKeys,
   characterSkills,
   characters,
   classes,
+  keys,
   members,
   races,
   skills,
@@ -25,12 +27,117 @@ const catalogTable = { class: classes, race: races, skill: skills } as const;
 export async function listCatalog(db: Tx, { includeInactive = false } = {}) {
   const where = <T extends typeof classes | typeof races | typeof skills>(t: T) =>
     includeInactive ? undefined : eq(t.active, true);
-  const [c, r, s] = await Promise.all([
+  const [c, r, s, k] = await Promise.all([
     db.select().from(classes).where(where(classes)).orderBy(asc(classes.name)),
     db.select().from(races).where(where(races)).orderBy(asc(races.name)),
     db.select().from(skills).where(where(skills)).orderBy(asc(skills.category), asc(skills.name)),
+    db.select().from(keys).where(includeInactive ? undefined : eq(keys.active, true)).orderBy(asc(keys.name)),
   ]);
-  return { classes: c, races: r, skills: s };
+  return { classes: c, races: r, skills: s, keys: k };
+}
+
+// ---------------------------------------------------------------------------
+// Keys catalog
+// ---------------------------------------------------------------------------
+
+/** Trims and checks a wiki link. Only http(s) links are allowed. */
+export function cleanWikiUrl(raw: string | null | undefined): string {
+  const v = raw?.trim() ?? "";
+  if (!v) throw new UserError("A key needs a link to its wiki page.");
+  let url: URL;
+  try {
+    url = new URL(v);
+  } catch {
+    throw new UserError("The wiki link must be a full web address, starting with https://.");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new UserError("The wiki link must start with https:// or http://.");
+  }
+  if (v.length > 500) throw new UserError("The wiki link is too long.");
+  return url.toString();
+}
+
+function cleanCatalogName(name: string) {
+  const clean = name.trim().replace(/\s+/g, " ");
+  if (clean.length < 2 || clean.length > 60) throw new UserError("Names must be 2 to 60 characters.");
+  return clean;
+}
+
+export interface KeyInput {
+  name: string;
+  wikiUrl: string;
+  isRaid?: boolean;
+}
+
+export async function addKeyEntry(db: Tx, actor: Actor, input: KeyInput) {
+  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change the key list.");
+  const name = cleanCatalogName(input.name);
+  const wikiUrl = cleanWikiUrl(input.wikiUrl);
+  const isRaid = input.isRaid ?? false;
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(keys).where(sql`lower(${keys.name}) = lower(${name})`);
+    if (existing) {
+      if (existing.active) throw new UserError(`${name} already exists.`);
+      const [row] = await tx.update(keys).set({ active: true, wikiUrl, isRaid }).where(eq(keys.id, existing.id)).returning();
+      await recordAudit(tx, actor, {
+        action: "key.restored",
+        summary: `${actor.name} restored key ${existing.name}`,
+        entityType: "key",
+        entityId: existing.id,
+        after: row,
+      });
+      return row!;
+    }
+    const [row] = await tx.insert(keys).values({ name, wikiUrl, isRaid }).returning();
+    await recordAudit(tx, actor, {
+      action: "key.added",
+      summary: `${actor.name} added ${isRaid ? "raid key" : "key"} ${name}`,
+      entityType: "key",
+      entityId: row!.id,
+      after: row,
+    });
+    return row!;
+  });
+}
+
+export async function updateKeyEntry(db: Tx,
+  actor: Actor,
+  id: number,
+  patch: { name?: string; wikiUrl?: string; isRaid?: boolean; active?: boolean },
+) {
+  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change the key list.");
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(keys).where(eq(keys.id, id));
+    if (!existing) throw new UserError("That key no longer exists.");
+    const set: Partial<typeof keys.$inferInsert> = {};
+    if (patch.name !== undefined) {
+      const name = cleanCatalogName(patch.name);
+      if (name !== existing.name) set.name = name;
+    }
+    if (patch.wikiUrl !== undefined) {
+      const wikiUrl = cleanWikiUrl(patch.wikiUrl);
+      if (wikiUrl !== existing.wikiUrl) set.wikiUrl = wikiUrl;
+    }
+    if (patch.isRaid !== undefined && patch.isRaid !== existing.isRaid) set.isRaid = patch.isRaid;
+    if (patch.active !== undefined && patch.active !== existing.active) set.active = patch.active;
+    if (Object.keys(set).length === 0) return existing;
+    try {
+      await tx.update(keys).set(set).where(eq(keys.id, id));
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new UserError(`${set.name} already exists.`);
+      throw err;
+    }
+    const verb = set.active === false ? "retired" : set.active === true ? "restored" : "edited";
+    await recordAudit(tx, actor, {
+      action: `key.${verb}`,
+      summary: `${actor.name} ${verb} key ${existing.name}${set.name ? ` → ${set.name}` : ""}`,
+      entityType: "key",
+      entityId: id,
+      before: Object.fromEntries(Object.keys(set).map((k) => [k, (existing as Record<string, unknown>)[k]])),
+      after: set,
+    });
+    return { ...existing, ...set };
+  });
 }
 
 async function findByName<T extends typeof classes | typeof races | typeof skills>(db: Tx, table: T, name: string) {
@@ -231,7 +338,26 @@ export async function listMemberCharacters(db: Tx, memberId: string) {
         .where(eq(characters.memberId, memberId))
         .orderBy(asc(skills.name))
     : [];
-  return rows.map((c) => ({ ...c, skills: skillRows.filter((s) => s.characterId === c.id) }));
+  const keyRows = rows.length
+    ? await db
+        .select({
+          characterId: characterKeys.characterId,
+          keyId: keys.id,
+          keyName: keys.name,
+          wikiUrl: keys.wikiUrl,
+          isRaid: keys.isRaid,
+        })
+        .from(characterKeys)
+        .innerJoin(keys, eq(keys.id, characterKeys.keyId))
+        .innerJoin(characters, eq(characters.id, characterKeys.characterId))
+        .where(eq(characters.memberId, memberId))
+        .orderBy(sql`${keys.isRaid} desc`, asc(keys.name))
+    : [];
+  return rows.map((c) => ({
+    ...c,
+    skills: skillRows.filter((s) => s.characterId === c.id),
+    keys: keyRows.filter((k) => k.characterId === c.id),
+  }));
 }
 
 export interface CharacterInput {
@@ -384,13 +510,14 @@ export async function deleteCharacter(db: Tx, actor: Actor, id: number) {
     if (!current) throw new UserError("That character no longer exists.");
     if (!canManage(actor, current.memberId)) throw new PermissionError("You can only remove your own characters.");
     const skillRows = await tx.select().from(characterSkills).where(eq(characterSkills.characterId, id));
+    const keyRows = await tx.select({ name: keys.name }).from(characterKeys).innerJoin(keys, eq(keys.id, characterKeys.keyId)).where(eq(characterKeys.characterId, id));
     await tx.delete(characters).where(eq(characters.id, id));
     await recordAudit(tx, actor, {
       action: "character.deleted",
       summary: `${actor.name} removed ${describe(current)} (played by ${current.memberName})`,
       entityType: "character",
       entityId: id,
-      before: { ...snapshot(current), skills: skillRows.map((s) => ({ skillId: s.skillId, value: s.value })) },
+      before: { ...snapshot(current), skills: skillRows.map((s) => ({ skillId: s.skillId, value: s.value })), keys: keyRows.map((k) => k.name) },
     });
     return current;
   });
@@ -456,6 +583,61 @@ export async function removeCharacterSkill(db: Tx, actor: Actor, characterId: nu
       before: { [skillRow.name]: removed[0]!.value },
     });
     return { skill: skillRow.name };
+  });
+}
+
+export async function addCharacterKey(db: Tx, actor: Actor, characterId: number, key: string | number) {
+  requireGuildMember(actor);
+  return db.transaction(async (tx) => {
+    const current = await getCharacter(tx, characterId);
+    if (!current) throw new UserError("That character no longer exists.");
+    if (!canManage(actor, current.memberId)) throw new PermissionError("You can only edit your own characters.");
+    const [keyRow] = await tx
+      .select()
+      .from(keys)
+      .where(typeof key === "number" ? eq(keys.id, key) : sql`lower(${keys.name}) = lower(${key.trim()})`);
+    if (!keyRow || !keyRow.active) throw new UserError("Unknown key.");
+    const inserted = await tx
+      .insert(characterKeys)
+      .values({ characterId, keyId: keyRow.id })
+      .onConflictDoNothing()
+      .returning();
+    if (inserted.length === 0) throw new UserError(`${current.name} already has ${keyRow.name}.`);
+    await recordAudit(tx, actor, {
+      action: "character.key_added",
+      summary: `${actor.name} added key ${keyRow.name} to ${current.name}`,
+      entityType: "character",
+      entityId: characterId,
+      after: { key: keyRow.name },
+    });
+    return { key: keyRow.name };
+  });
+}
+
+export async function removeCharacterKey(db: Tx, actor: Actor, characterId: number, key: string | number) {
+  requireGuildMember(actor);
+  return db.transaction(async (tx) => {
+    const current = await getCharacter(tx, characterId);
+    if (!current) throw new UserError("That character no longer exists.");
+    if (!canManage(actor, current.memberId)) throw new PermissionError("You can only edit your own characters.");
+    const [keyRow] = await tx
+      .select()
+      .from(keys)
+      .where(typeof key === "number" ? eq(keys.id, key) : sql`lower(${keys.name}) = lower(${key.trim()})`);
+    if (!keyRow) throw new UserError("Unknown key.");
+    const removed = await tx
+      .delete(characterKeys)
+      .where(and(eq(characterKeys.characterId, characterId), eq(characterKeys.keyId, keyRow.id)))
+      .returning();
+    if (removed.length === 0) throw new UserError(`${current.name} doesn't have ${keyRow.name}.`);
+    await recordAudit(tx, actor, {
+      action: "character.key_removed",
+      summary: `${actor.name} removed key ${keyRow.name} from ${current.name}`,
+      entityType: "character",
+      entityId: characterId,
+      before: { key: keyRow.name },
+    });
+    return { key: keyRow.name };
   });
 }
 

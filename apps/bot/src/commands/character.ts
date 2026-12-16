@@ -7,6 +7,7 @@ import {
   type GuildMember,
 } from "discord.js";
 import {
+  addCharacterKey,
   createCharacter,
   deleteCharacter,
   findCharacterByName,
@@ -15,6 +16,7 @@ import {
   MAX_LEVEL,
   MAX_SKILL,
   PermissionError,
+  removeCharacterKey,
   removeCharacterSkill,
   setCharacterSkill,
   suggestCharacters,
@@ -78,7 +80,29 @@ export const characterCommand = new SlashCommandBuilder()
           .addStringOption((o) => o.setName("character").setDescription("Character").setRequired(true).setAutocomplete(true))
           .addStringOption((o) => o.setName("skill").setDescription("Skill").setRequired(true).setAutocomplete(true)),
       ),
+  )
+  .addSubcommandGroup((g) =>
+    g
+      .setName("key")
+      .setDescription("Character keys")
+      .addSubcommand((s) =>
+        s
+          .setName("add")
+          .setDescription("Add a key a character holds")
+          .addStringOption((o) => o.setName("character").setDescription("Character").setRequired(true).setAutocomplete(true))
+          .addStringOption((o) => o.setName("key").setDescription("Key").setRequired(true).setAutocomplete(true)),
+      )
+      .addSubcommand((s) =>
+        s
+          .setName("remove")
+          .setDescription("Remove a key from a character")
+          .addStringOption((o) => o.setName("character").setDescription("Character").setRequired(true).setAutocomplete(true))
+          .addStringOption((o) => o.setName("key").setDescription("Key").setRequired(true).setAutocomplete(true)),
+      )
+      .addSubcommand((s) => s.setName("list").setDescription("List the guild's keys with wiki links")),
   );
+
+const RAID = "⚔️";
 
 async function characterId(ctx: BotContext, name: string) {
   const c = await ctx.run((db) => findCharacterByName(db, name));
@@ -107,6 +131,25 @@ export async function handleCharacter(ctx: BotContext, interaction: ChatInputCom
     }
     const r = await ctx.run((db) => removeCharacterSkill(db, actor, id, opt.getString("skill", true)));
     return reply(`Removed ${r.skill}.`);
+  }
+
+  if (group === "key") {
+    if (sub === "list") {
+      if (!actor.access?.isGuildMember) throw new PermissionError("Only guild applicants and members can use this.");
+      const { keys } = await ctx.run((db) => listCatalog(db));
+      if (!keys.length) return reply("No keys yet. Officers add them on the website under Admin > Taxonomy.");
+      const lines = keys.map((k) => `${k.isRaid ? `${RAID} ` : ""}[${k.name}](<${k.wikiUrl}>)`);
+      return reply(`**Keys** (${RAID} = raid key)\n${lines.join("\n")}`.slice(0, 2000));
+    }
+    const name = opt.getString("character", true);
+    const c = await ctx.run((db) => findCharacterByName(db, name));
+    if (!c) throw new UserError(`No character named "${name}".`);
+    if (sub === "add") {
+      const r = await ctx.run((db) => addCharacterKey(db, actor, c.id, opt.getString("key", true)));
+      return reply(`Added ${r.key} to **${c.name}**.`);
+    }
+    const r = await ctx.run((db) => removeCharacterKey(db, actor, c.id, opt.getString("key", true)));
+    return reply(`Removed ${r.key} from **${c.name}**.`);
   }
 
   switch (sub) {
@@ -147,8 +190,10 @@ export async function handleCharacter(ctx: BotContext, interaction: ChatInputCom
       }
       const embed = new EmbedBuilder().setTitle(`Characters: ${chars[0]!.memberName}`).setColor(0x2b6cb0);
       for (const c of chars.slice(0, 25)) {
+        const keyText = c.keys.length ? `Keys: ${c.keys.map((k) => `${k.isRaid ? `${RAID} ` : ""}${k.keyName}`).join(", ")}` : null;
         const skillText = c.skills.length ? c.skills.map((s) => `${s.skillName} ${s.value}`).join(", ") : "No skills entered";
-        embed.addFields({ name: [c.name, c.level ? `${c.level}` : null, c.raceName, c.className].filter(Boolean).join(" · "), value: skillText.slice(0, 1024) });
+        const value = [keyText, skillText].filter(Boolean).join("\n");
+        embed.addFields({ name: [c.name, c.level ? `${c.level}` : null, c.raceName, c.className].filter(Boolean).join(" · "), value: value.slice(0, 1024) });
       }
       return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
     }
@@ -172,7 +217,9 @@ export async function autocompleteCharacter(ctx: BotContext, interaction: Autoco
         ? catalog.races.map((r) => r.name)
         : focused.name === "skill"
           ? catalog.skills.map((s) => s.name)
-          : [];
+          : focused.name === "key"
+            ? catalog.keys.map((k) => k.name)
+            : [];
   const starts = list.filter((n) => n.toLowerCase().startsWith(text));
   const contains = list.filter((n) => !n.toLowerCase().startsWith(text) && n.toLowerCase().includes(text));
   return interaction.respond([...starts, ...contains].slice(0, 25).map((n) => ({ name: n, value: n })));
