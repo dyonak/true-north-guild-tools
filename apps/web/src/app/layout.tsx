@@ -19,7 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
   if (site.kind === "guild") {
     return { title: `${site.guild.name} Guild`, description: `Roster, events, and DKP for ${site.guild.name}` };
   }
-  return { title: "DKPHall", description: "Roster, events, and DKP for Monsters & Memories guilds" };
+  return { title: "DKPHall", description: "Roster, events, and DKP for multiplayer game guilds" };
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
