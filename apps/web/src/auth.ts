@@ -13,6 +13,10 @@ declare module "next-auth" {
 
 export const { handlers, auth, signIn, signOut } = NextAuth(() => {
   const config = loadConfig();
+  // Build every Auth.js URL (the OAuth redirect_uri and the redirect after
+  // login) from web.url. Behind a reverse proxy the container sees requests as
+  // http://localhost:3000, which would otherwise end up in those redirects.
+  process.env.AUTH_URL = config.web.url;
   return {
     secret: config.web.authSecret,
     trustHost: true,

@@ -45,7 +45,7 @@ docker compose up -d --build
 docker compose logs -f bot web
 ```
 
-Open the web app on port 3000 (set `WEB_PORT` in `.env` to change it). On first start the bot registers its slash commands in your server and reads every member's roles.
+Open the web app on port 3000 (set `WEB_PORT` in `.env` to change it). Behind a reverse proxy, set `web.url` to the public address exactly as people type it, including `https://`: login redirects are built from it, not from what the container sees. On first start the bot registers its slash commands in your server and reads every member's roles.
 
 ### 4. Import the sign-up sheet
 
