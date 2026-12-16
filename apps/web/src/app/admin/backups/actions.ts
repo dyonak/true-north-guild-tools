@@ -8,7 +8,7 @@ import { backups, getDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireSystem } from "@/lib/viewer";
 
-const PATHS = ["/admin/system"];
+const PATHS = ["/admin/backups"];
 
 export async function backupNowAction(_: ActionState): Promise<ActionState> {
   return runAction(async () => {

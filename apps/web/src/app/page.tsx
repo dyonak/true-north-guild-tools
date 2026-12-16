@@ -33,7 +33,7 @@ export default async function Home() {
         <p className="muted">If you just got a role, log out and back in.</p>
         {viewer.access.canManageSystem ? (
           <p>
-            You&apos;re a Guild Admin: <Link href="/admin/system">open backups and settings</Link>.
+            You&apos;re a Guild Admin: <Link href="/admin/backups">open Admin</Link>.
           </p>
         ) : null}
       </div>
@@ -65,7 +65,7 @@ export default async function Home() {
         <div className="panel">
           <div className="stat">{activeMembers?.n ?? 0}</div>
           <div className="muted">
-            active members · <Link href="/members">browse</Link>
+            active members · <Link href="/roster">roster</Link>
           </div>
         </div>
         <div className="panel">

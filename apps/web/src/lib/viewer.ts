@@ -40,7 +40,7 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
 export async function requireMember(): Promise<Viewer> {
   const v = await getViewer();
   if (!v) redirect("/");
-  if (!v.access.isGuildMember) redirect(v.access.canManageSystem ? "/admin/system" : "/");
+  if (!v.access.isGuildMember) redirect(v.access.canManageSystem ? "/admin/backups" : "/");
   return v;
 }
 

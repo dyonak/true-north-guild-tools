@@ -76,7 +76,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
         </table>
       </div>
       {rows.length === PAGE && last ? (
-        <Link href={`/admin/audit?${new URLSearchParams({ q, source, before: String(last.id) })}`}>Older entries →</Link>
+        <Link href={`/audit?${new URLSearchParams({ q, source, before: String(last.id) })}`}>Older entries →</Link>
       ) : null}
     </>
   );
