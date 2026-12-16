@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/admin/system", destination: "/admin/backups", permanent: false },
       { source: "/admin/catalog", destination: "/admin/taxonomy", permanent: false },
-      { source: "/admin/audit", destination: "/audit", permanent: false },
+      { source: "/audit", destination: "/admin/audit", permanent: false },
     ];
   },
 };
