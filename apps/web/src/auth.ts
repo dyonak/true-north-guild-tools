@@ -23,6 +23,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => {
     session: { strategy: "jwt", maxAge: 30 * 24 * 3600 },
     providers: [
       Discord({
+        // Discord now returns an "iss" parameter on the OAuth callback (RFC 9207).
+        // Auth.js checks it against the provider's issuer, which defaults to a
+        // placeholder, so login fails without this. Value from
+        // https://discord.com/.well-known/openid-configuration
+        issuer: "https://discord.com",
         clientId: config.discord.clientId,
         clientSecret: config.discord.clientSecret,
         // Only what we need: who you are, and your roles in our server.
