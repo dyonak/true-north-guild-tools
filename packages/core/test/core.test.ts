@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { auditLog, members, roleHistory, type Db } from "@tn/db";
 import {
   applyImport,
+  cleanOriginalOwner,
   computeAccess,
   createCharacter,
   deleteCharacter,
@@ -171,6 +172,18 @@ describe("characters", () => {
     expect(await searchRoster(db, {})).toEqual([]);
     const actions = (await db.select().from(auditLog)).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["character.created", "character.updated", "character.skill_set", "character.skill_removed", "character.deleted"]));
+  });
+
+  it("capitalizes names and ignores yes/no answers as original owners", async () => {
+    const alice = actorFor(ALICE, ["member"], "Alice");
+    const c = await createCharacter(db, alice, { name: "  elowen ", level: 1, originalOwner: "yes" });
+    expect(c.name).toBe("Elowen");
+    expect(c.originalOwner).toBeNull();
+    const d = await createCharacter(db, alice, { name: "brakk", originalOwner: "@carl" });
+    expect(d.name).toBe("Brakk");
+    expect(d.originalOwner).toBe("carl");
+    expect(cleanOriginalOwner("No")).toBeNull();
+    expect(cleanOriginalOwner(" ")).toBeNull();
   });
 
   it("blocks visitors and hides departed members from the default roster", async () => {
