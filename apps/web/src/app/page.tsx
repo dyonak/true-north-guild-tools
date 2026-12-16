@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { count, eq, and } from "drizzle-orm";
-import { characters, getDb, members } from "@tn/db";
+import { count, eq, and, isNull } from "drizzle-orm";
+import { characters, classes, getDb, members, races } from "@tn/db";
+import { PieChart } from "@/components/PieChart";
 import { signIn } from "@/auth";
 import { getViewer } from "@/lib/viewer";
 
@@ -41,7 +42,10 @@ export default async function Home() {
   }
 
   const db = getDb();
-  const [[mine], [activeMembers], [allChars]] = await Promise.all([
+  // Characters of active members, the same set the "characters on the roster" count uses.
+  const countActive = () =>
+    db.select({ value: count() }).from(characters).innerJoin(members, eq(members.discordId, characters.memberId));
+  const [[mine], [activeMembers], [allChars], byClass, byRace, [noClass], [noRace]] = await Promise.all([
     db.select({ n: count() }).from(characters).where(eq(characters.memberId, viewer.discordId)),
     db.select({ n: count() }).from(members).where(eq(members.status, "active")),
     db
@@ -49,6 +53,22 @@ export default async function Home() {
       .from(characters)
       .innerJoin(members, eq(members.discordId, characters.memberId))
       .where(and(eq(members.status, "active"))),
+    db
+      .select({ label: classes.name, value: count() })
+      .from(characters)
+      .innerJoin(members, eq(members.discordId, characters.memberId))
+      .innerJoin(classes, eq(classes.id, characters.classId))
+      .where(eq(members.status, "active"))
+      .groupBy(classes.name),
+    db
+      .select({ label: races.name, value: count() })
+      .from(characters)
+      .innerJoin(members, eq(members.discordId, characters.memberId))
+      .innerJoin(races, eq(races.id, characters.raceId))
+      .where(eq(members.status, "active"))
+      .groupBy(races.name),
+    countActive().where(and(eq(members.status, "active"), isNull(characters.classId))),
+    countActive().where(and(eq(members.status, "active"), isNull(characters.raceId))),
   ]);
 
   return (
@@ -73,6 +93,16 @@ export default async function Home() {
           <div className="muted">
             characters on the roster · <Link href="/roster">search</Link>
           </div>
+        </div>
+      </div>
+      <div className="pie-grid">
+        <div className="panel">
+          <PieChart title="Classes" data={byClass} emptyText="No characters have a class yet." />
+          {noClass?.value ? <p className="muted small pie-note">{noClass.value} without a class not shown.</p> : null}
+        </div>
+        <div className="panel">
+          <PieChart title="Races" data={byRace} emptyText="No characters have a race yet." />
+          {noRace?.value ? <p className="muted small pie-note">{noRace.value} without a race not shown.</p> : null}
         </div>
       </div>
       <div className="panel">
