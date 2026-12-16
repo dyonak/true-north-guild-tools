@@ -16,7 +16,6 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
   const sp = await searchParams;
   const db = getDb();
   const filters = {
-    q: s(sp.q) || undefined,
     classId: num(sp.classId),
     raceId: num(sp.raceId),
     minLevel: num(sp.minLevel),
@@ -31,11 +30,7 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
   return (
     <>
       <h1>Roster</h1>
-      <form className="panel row" method="get">
-        <label>
-          Name
-          <input name="q" defaultValue={filters.q ?? ""} placeholder="Character or player" />
-        </label>
+      <form id="roster-filters" className="panel row" method="get">
         <label>
           Class
           <select name="classId" defaultValue={filters.classId ?? ""}>
@@ -81,13 +76,11 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
         <button>Filter</button>
         <Link href="/roster" className="small">Clear</Link>
       </form>
-      <p className="muted small">
-        {rows.length} character{rows.length === 1 ? "" : "s"}
-        {rows.length === 1000 ? " (first 1000 shown)" : ""}
-      </p>
-      <div className="panel" style={{ padding: 0, overflowX: "auto" }}>
         <RosterTable
           skillName={skillName}
+          formId="roster-filters"
+          initialQuery={s(sp.q)}
+          truncated={rows.length === 1000}
           rows={rows.map((r) => {
             const owner = cleanOriginalOwner(r.originalOwner);
             const isCurrentPlayer =
@@ -101,12 +94,12 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
               skillValue: r.skillValue ?? null,
               memberId: r.memberId,
               memberName: r.memberName,
+              memberUsername: r.memberUsername,
               memberDeparted: r.memberStatus === "departed",
               originalOwner: isCurrentPlayer ? null : owner,
             };
           })}
         />
-      </div>
     </>
   );
 }

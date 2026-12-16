@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getViewer } from "@/lib/viewer";
+import { NavLink } from "@/components/NavLink";
+import { adminHome } from "@/components/AdminTabs";
 import { signOut } from "@/auth";
 import "./globals.css";
 
@@ -18,19 +20,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <nav>
             {a?.isGuildMember ? (
               <>
-                <Link href="/characters">My characters</Link>
-                <Link href="/roster">Roster</Link>
-                <Link href="/members">Members</Link>
+                <NavLink href="/characters">My characters</NavLink>
+                <NavLink href="/roster" match={["/roster", "/members"]}>Roster</NavLink>
               </>
             ) : null}
             {a?.isOfficer ? (
-              <>
-                <Link href="/admin/catalog">Classes &amp; skills</Link>
-                <Link href="/admin/import">Import</Link>
-                <Link href="/admin/audit">Audit log</Link>
-              </>
+              <NavLink href="/audit" lock="officer">Audit log</NavLink>
             ) : null}
-            {a?.canManageSystem ? <Link href="/admin/system">Backups &amp; settings</Link> : null}
+            {a && (a.isOfficer || a.canManageSystem) ? (
+              <NavLink href={adminHome(a)} match={["/admin"]} lock={a.isOfficer ? "officer" : "leader"}>Admin</NavLink>
+            ) : null}
           </nav>
           {viewer ? (
             <div className="me">

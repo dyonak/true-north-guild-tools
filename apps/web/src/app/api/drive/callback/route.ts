@@ -9,7 +9,7 @@ import { oauthClient } from "@/lib/drive";
 
 export async function GET(req: Request) {
   const base = loadConfig().web.url.replace(/\/$/, "");
-  const back = (msg: string) => NextResponse.redirect(`${base}/admin/system?drive=${encodeURIComponent(msg)}`);
+  const back = (msg: string) => NextResponse.redirect(`${base}/admin/backups?drive=${encodeURIComponent(msg)}`);
   const v = await getViewer();
   if (!v?.access.canManageSystem) return new NextResponse("Forbidden", { status: 403 });
   const params = new URL(req.url).searchParams;
