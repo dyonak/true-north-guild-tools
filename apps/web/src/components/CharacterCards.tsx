@@ -130,7 +130,7 @@ export function CharacterCards({
               {c.keys.map((k) => (
                 <li key={k.keyId} className={k.isRaid ? "raid" : undefined}>
                   {k.isRaid ? <RaidIcon /> : null}
-                  <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={`${k.keyName} on the wiki`}>
+                  <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={k.description || `${k.keyName} on the wiki`}>
                     {k.keyName}
                   </a>
                   {canEdit ? (
@@ -154,7 +154,7 @@ export function CharacterCards({
                       {catalog.keys
                         .filter((k) => !c.keys.some((h) => h.keyId === k.id))
                         .map((k) => (
-                          <option key={k.id} value={k.id}>{k.isRaid ? `⚔ ${k.name}` : k.name}</option>
+                          <option key={k.id} value={k.id} title={k.description || undefined}>{k.isRaid ? `⚔ ${k.name}` : k.name}</option>
                         ))}
                     </select>
                     <Submit className="secondary">Add</Submit>

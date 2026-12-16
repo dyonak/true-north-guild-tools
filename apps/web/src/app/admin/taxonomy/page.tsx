@@ -1,4 +1,4 @@
-import { listCatalog } from "@tn/core";
+import { listCatalog, MAX_KEY_DESCRIPTION } from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
@@ -8,7 +8,7 @@ import { addEntryAction, addKeyEntryAction, updateEntryAction, updateKeyEntryAct
 const CATS = ["crafting", "gathering", "refining", "utility"] as const;
 
 type Entry = { id: number; name: string; active: boolean; category?: string };
-type KeyEntry = { id: number; name: string; wikiUrl: string; isRaid: boolean; active: boolean };
+type KeyEntry = { id: number; name: string; wikiUrl: string; description: string; isRaid: boolean; active: boolean };
 
 function RetireButton({ action, id, active, kind }: { action: typeof updateEntryAction; id: number; active: boolean; kind?: string }) {
   return (
@@ -99,11 +99,20 @@ function KeyRow({ k }: { k: KeyEntry }) {
             </label>
             <Submit className="secondary small">Save</Submit>
           </div>
+          <input
+            name="description"
+            defaultValue={k.description}
+            aria-label="Description"
+            placeholder="Description (shown when hovering the key)"
+            required
+            maxLength={MAX_KEY_DESCRIPTION}
+            className="key-desc"
+          />
         </ActionForm>
       </td>
       <td className="nowrap">
         {k.isRaid ? <RaidIcon /> : null}{" "}
-        <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer">Wiki</a>
+        <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={k.description || undefined}>{k.name}</a>
       </td>
       <td>
         <RetireButton action={updateKeyEntryAction} id={k.id} active={k.active} />
@@ -130,6 +139,10 @@ function KeysSection({ entries }: { entries: KeyEntry[] }) {
           </label>
           <Submit>Add</Submit>
         </div>
+        <label className="key-desc">
+          Description (shown when hovering the key)
+          <input name="description" required maxLength={MAX_KEY_DESCRIPTION} />
+        </label>
       </ActionForm>
       {entries.length ? (
         <table style={{ marginTop: "0.75rem" }}>

@@ -50,17 +50,19 @@ describe("keys catalog", () => {
     expect(() => cleanWikiUrl("monstersandmemories.wiki/Key")).toThrow(/full web address/);
     expect(() => cleanWikiUrl("javascript:alert(1)")).toThrow(/https/);
 
-    await expect(addKeyEntry(db, alice, { name: "Crypt Key", wikiUrl: WIKI })).rejects.toBeInstanceOf(PermissionError);
-    await expect(addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: "" })).rejects.toBeInstanceOf(UserError);
-    await expect(addKeyEntry(db, officer, { name: "", wikiUrl: WIKI })).rejects.toThrow(/2 to 60/);
+    await expect(addKeyEntry(db, alice, { name: "Crypt Key", wikiUrl: WIKI, description: "Opens the crypt" })).rejects.toBeInstanceOf(PermissionError);
+    await expect(addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: "", description: "d" })).rejects.toBeInstanceOf(UserError);
+    await expect(addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: WIKI, description: "  " })).rejects.toThrow(/description/);
+    await expect(addKeyEntry(db, officer, { name: "", wikiUrl: WIKI, description: "Opens the crypt" })).rejects.toThrow(/2 to 60/);
 
-    const crypt = await addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: WIKI });
+    const crypt = await addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: WIKI, description: "Opens the crypt" });
     expect(crypt.isRaid).toBe(false);
-    const sky = await addKeyEntry(db, officer, { name: "Sky Shard", wikiUrl: "https://example.com/sky", isRaid: true });
-    await expect(addKeyEntry(db, officer, { name: "crypt key", wikiUrl: WIKI })).rejects.toThrow(/already exists/);
+    const sky = await addKeyEntry(db, officer, { name: "Sky Shard", wikiUrl: "https://example.com/sky", description: "Sky raid", isRaid: true });
+    await expect(addKeyEntry(db, officer, { name: "crypt key", wikiUrl: WIKI, description: "Opens the crypt" })).rejects.toThrow(/already exists/);
 
-    const edited = await updateKeyEntry(db, officer, crypt.id, { isRaid: true, wikiUrl: "https://example.com/crypt" });
+    const edited = await updateKeyEntry(db, officer, crypt.id, { isRaid: true, wikiUrl: "https://example.com/crypt", description: " Opens   the crypt door " });
     expect(edited.isRaid).toBe(true);
+    expect(edited.description).toBe("Opens the crypt door");
     await expect(updateKeyEntry(db, officer, crypt.id, { name: "Sky Shard" })).rejects.toThrow(/already exists/);
     await updateKeyEntry(db, officer, sky.id, { active: false });
     expect((await listCatalog(db)).keys.map((k) => k.name)).toEqual(["Crypt Key"]);
@@ -71,8 +73,8 @@ describe("keys catalog", () => {
   });
 
   it("lets owners add and remove keys on their characters", async () => {
-    const crypt = await addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: WIKI });
-    const sky = await addKeyEntry(db, officer, { name: "Sky Shard", wikiUrl: "https://example.com/sky", isRaid: true });
+    const crypt = await addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: WIKI, description: "Opens the crypt" });
+    const sky = await addKeyEntry(db, officer, { name: "Sky Shard", wikiUrl: "https://example.com/sky", description: "Sky raid", isRaid: true });
     const c = await createCharacter(db, alice, { name: "Elowen" });
 
     await addCharacterKey(db, alice, c.id, crypt.id);
@@ -82,9 +84,9 @@ describe("keys catalog", () => {
 
     const [char] = await listMemberCharacters(db, ALICE);
     // Raid keys come first.
-    expect(char!.keys.map((k) => [k.keyName, k.isRaid, k.wikiUrl])).toEqual([
-      ["Sky Shard", true, "https://example.com/sky"],
-      ["Crypt Key", false, WIKI],
+    expect(char!.keys.map((k) => [k.keyName, k.isRaid, k.wikiUrl, k.description])).toEqual([
+      ["Sky Shard", true, "https://example.com/sky", "Sky raid"],
+      ["Crypt Key", false, WIKI, "Opens the crypt"],
     ]);
 
     await removeCharacterKey(db, officer, c.id, "Sky shard");
@@ -102,7 +104,7 @@ describe("keys catalog", () => {
 
   it("keeps keys separate per guild", async () => {
     const g2 = await guildDb(2);
-    const crypt = await addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: WIKI });
+    const crypt = await addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: WIKI, description: "Opens the crypt" });
     expect((await listCatalog(g2)).keys).toEqual([]);
     await join(g2, ALICE, "Alice", [ROLE_IDS.member]);
     const c2 = await createCharacter(g2, alice, { name: "Elowen" });
