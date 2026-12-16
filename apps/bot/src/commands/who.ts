@@ -29,7 +29,7 @@ function requireRole(ctx: BotContext, interaction: { member: unknown }) {
 export async function handleWho(ctx: BotContext, interaction: ChatInputCommandInteraction) {
   requireRole(ctx, interaction);
   const query = interaction.options.getString("name", true);
-  const matches = await findMembers(ctx.db, query);
+  const matches = await ctx.run((db) => findMembers(db, query));
   if (matches.length === 0) {
     return interaction.reply({ content: `Nobody on the roster matches "${query}".`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
   }
@@ -61,10 +61,10 @@ export async function handleWhoSelect(ctx: BotContext, interaction: StringSelect
 }
 
 export async function whoEmbed(ctx: BotContext, discordId: string) {
-  const summary = await memberSummary(ctx.db, discordId);
+  const summary = await ctx.run((db) => memberSummary(db, discordId));
   if (!summary) return new EmbedBuilder().setDescription("That member is no longer on the roster.");
   const { member, characters, guildStart } = summary;
-  const access = computeAccess(member.discordId, member.roles, ctx.config, { inServer: member.inServer });
+  const access = computeAccess(member.discordId, member.roles, ctx.guild.settings, { inServer: member.inServer });
   const badges = [
     access.isGuildLeader ? "👑 Guild Leader" : access.isOfficer ? "🛡️ Officer" : null,
     member.roles.includes("recruiter") ? "Recruiter" : null,
@@ -101,7 +101,7 @@ export async function whoEmbed(ctx: BotContext, discordId: string) {
 export async function autocompleteWho(ctx: BotContext, interaction: AutocompleteInteraction) {
   const text = interaction.options.getFocused();
   if (!text.trim()) return interaction.respond([]);
-  const matches = await findMembers(ctx.db, text, 25);
+  const matches = await ctx.run((db) => findMembers(db, text, 25));
   return interaction.respond(
     matches.map((m) => ({
       name: (m.matchedOn !== m.displayName ? `${m.matchedOn} (${m.displayName})` : m.displayName).slice(0, 100),

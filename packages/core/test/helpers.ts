@@ -1,27 +1,19 @@
-import { sql } from "drizzle-orm";
-import { migrate } from "drizzle-orm/postgres-js/migrator";
-import { createDb, type Db } from "@tn/db";
+import { eq, sql } from "drizzle-orm";
+import { createDb, GUILD_TABLES, guilds, type Db } from "@tn/db";
 import { seedCatalog } from "@tn/db/seed-data";
-import { MIGRATIONS_DIR } from "@tn/db/migrate";
-import type { AppConfig } from "@tn/config";
-import type { AppRole } from "@tn/config";
+import { prepareDatabase } from "@tn/db/migrate";
+import { guildSettingsSchema, type AppRole, type GuildSettings } from "@tn/config";
 import { computeAccess, type Actor } from "../src/index";
 type AppRoleList = AppRole[];
 
 export const TEST_DB_URL = process.env.TEST_DATABASE_URL ?? "postgres://truenorth:devpass@localhost:5432/truenorth_test";
 
-export const testConfig = {
-  discord: {
-    token: "x",
-    clientId: "x",
-    clientSecret: "x",
-    guildId: "100000000000000000",
-    roles: { applicant: "Applicant", member: "Member", recruiter: "Recruiter", officer: "Officer" },
-    guildLeaders: ["900000000000000001"],
-    guildAdmins: ["900000000000000002"],
-    channels: {},
-  },
-} as unknown as AppConfig;
+export const testSettings: GuildSettings = guildSettingsSchema.parse({
+  roles: { applicant: "Applicant", member: "Member", recruiter: "Recruiter", officer: "Officer" },
+  guildLeaders: ["900000000000000001"],
+  guildAdmins: ["900000000000000002"],
+  channels: {},
+});
 
 export const ROLE_IDS = {
   applicant: "200000000000000001",
@@ -30,23 +22,49 @@ export const ROLE_IDS = {
   officer: "200000000000000004",
 };
 
-let handle: { db: Db; client: { end: (o?: object) => Promise<void> } } | undefined;
+type Handle = { db: Db; client: { end: (o?: object) => Promise<void> } };
+let admin: Handle | undefined;
+const guildHandles = new Map<number, Handle>();
 
-export async function setupDb(): Promise<Db> {
-  if (!handle) {
-    handle = createDb(TEST_DB_URL, 3);
-    await migrate(handle.db, { migrationsFolder: MIGRATIONS_DIR });
+/**
+ * A connection pinned to one guild, the way withGuild() runs: the app role
+ * with row-level security, and the guild set for the whole session.
+ */
+export async function guildDb(guildId: number): Promise<Db> {
+  let h = guildHandles.get(guildId);
+  if (!h) {
+    h = createDb(TEST_DB_URL, 1);
+    await h.db.execute(sql.raw(`select set_config('app.guild_id', '${guildId}', false)`));
+    await h.db.execute(sql.raw(`set role tn_app`));
+    guildHandles.set(guildId, h);
   }
-  await handle.db.execute(sql`truncate members, role_history, characters, character_skills, audit_log, import_rows, settings, classes, races, skills, backups, backup_jobs, backup_state restart identity cascade`);
-  await seedCatalog(handle.db, { force: true });
-  return handle.db;
+  return h.db;
+}
+
+/** Fresh database with guild 1 (True North) and guild 2 (Other Guild), returning guild 1's connection. */
+export async function setupDb(): Promise<Db> {
+  if (!admin) {
+    admin = createDb(TEST_DB_URL, 2);
+    await prepareDatabase(admin.db);
+  }
+  await admin.db.execute(sql.raw(`truncate ${GUILD_TABLES.join(", ")}, backups, backup_jobs, backup_state restart identity cascade`));
+  await admin.db.execute(sql`delete from guilds where id > 2`);
+  await admin.db
+    .insert(guilds)
+    .values({ id: 2, slug: "other", name: "Other Guild", discordGuildId: "100000000000000002", settings: testSettings })
+    .onConflictDoNothing();
+  await admin.db.update(guilds).set({ discordGuildId: "100000000000000001", settings: testSettings }).where(eq(guilds.id, 1));
+  for (const id of [1, 2]) await seedCatalog(await guildDb(id), { force: true });
+  return guildDb(1);
 }
 
 export async function teardownDb() {
-  await handle?.client.end({ timeout: 5 });
-  handle = undefined;
+  for (const h of guildHandles.values()) await h.client.end({ timeout: 5 });
+  guildHandles.clear();
+  await admin?.client.end({ timeout: 5 });
+  admin = undefined;
 }
 
 export function actorFor(discordId: string, roles: AppRoleList, name = "Tester"): Actor {
-  return { discordId, name, source: "web", access: computeAccess(discordId, roles, testConfig) };
+  return { discordId, name, source: "web", access: computeAccess(discordId, roles, testSettings) };
 }

@@ -81,7 +81,7 @@ export const characterCommand = new SlashCommandBuilder()
   );
 
 async function characterId(ctx: BotContext, name: string) {
-  const c = await findCharacterByName(ctx.db, name);
+  const c = await ctx.run((db) => findCharacterByName(db, name));
   if (!c) throw new UserError(`No character named "${name}".`);
   return c.id;
 }
@@ -102,46 +102,46 @@ export async function handleCharacter(ctx: BotContext, interaction: ChatInputCom
   if (group === "skill") {
     const id = await characterId(ctx, opt.getString("character", true));
     if (sub === "set") {
-      const r = await setCharacterSkill(ctx.db, actor, id, opt.getString("skill", true), opt.getInteger("value", true));
+      const r = await ctx.run((db) => setCharacterSkill(db, actor, id, opt.getString("skill", true), opt.getInteger("value", true)));
       return reply(`Set ${r.skill} to ${r.value}.`);
     }
-    const r = await removeCharacterSkill(ctx.db, actor, id, opt.getString("skill", true));
+    const r = await ctx.run((db) => removeCharacterSkill(db, actor, id, opt.getString("skill", true)));
     return reply(`Removed ${r.skill}.`);
   }
 
   switch (sub) {
     case "add": {
       const player = opt.getUser("player");
-      const c = await createCharacter(ctx.db, actor, {
+      const c = await ctx.run((db) => createCharacter(db, actor, {
         name: opt.getString("name", true),
         className: opt.getString("class") ?? undefined,
         raceName: opt.getString("race") ?? undefined,
         level: opt.getInteger("level") ?? undefined,
         memberId: player?.id,
-      });
+      }));
       return reply(`Added ${describe(c)}${player && player.id !== member.id ? ` for ${c.memberName}` : ""}.`);
     }
     case "edit": {
       const id = await characterId(ctx, opt.getString("character", true));
       const player = opt.getUser("player");
-      const c = await updateCharacter(ctx.db, actor, id, {
+      const c = await ctx.run((db) => updateCharacter(db, actor, id, {
         name: opt.getString("name") ?? undefined,
         className: opt.getString("class") ?? undefined,
         raceName: opt.getString("race") ?? undefined,
         level: opt.getInteger("level") ?? undefined,
         memberId: player?.id,
-      });
+      }));
       return reply(`Saved ${describe(c)}, played by ${c.memberName}.`);
     }
     case "remove": {
       const id = await characterId(ctx, opt.getString("character", true));
-      const c = await deleteCharacter(ctx.db, actor, id);
+      const c = await ctx.run((db) => deleteCharacter(db, actor, id));
       return reply(`Removed **${c.name}**.`);
     }
     case "list": {
       if (!actor.access?.isGuildMember) throw new PermissionError("Only guild applicants and members can use this.");
       const user = opt.getUser("player") ?? interaction.user;
-      const chars = await listMemberCharacters(ctx.db, user.id);
+      const chars = await ctx.run((db) => listMemberCharacters(db, user.id));
       if (!chars.length) {
         return reply(user.id === interaction.user.id ? "You have no characters yet. Add one with `/character add`." : "No characters on the roster.");
       }
@@ -160,11 +160,11 @@ export async function autocompleteCharacter(ctx: BotContext, interaction: Autoco
   const text = String(focused.value).toLowerCase();
   const member = interaction.member as GuildMember;
   if (focused.name === "character") {
-    const rows = await suggestCharacters(ctx.db, ctx.actorFor(member), text);
+    const rows = await ctx.run((db) => suggestCharacters(db, ctx.actorFor(member), text));
     const isOfficer = ctx.actorFor(member).access?.isOfficer;
     return interaction.respond(rows.map((r) => ({ name: isOfficer ? `${r.name} (${r.memberName})` : r.name, value: r.name })));
   }
-  const catalog = await listCatalog(ctx.db);
+  const catalog = await ctx.run((db) => listCatalog(db));
   const list =
     focused.name === "class"
       ? catalog.classes.map((c) => c.name)

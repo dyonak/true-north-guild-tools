@@ -5,7 +5,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const viewer = await getViewer();
   return (
     <>
-      {viewer ? <AdminTabs access={viewer.access} /> : null}
+      {viewer ? <AdminTabs access={viewer.access} backups={viewer.canManageBackups} /> : null}
       {children}
     </>
   );

@@ -1,22 +1,55 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getViewer } from "@/lib/viewer";
+import { getSite } from "@/lib/site";
 import { NavLink } from "@/components/NavLink";
 import { adminHome } from "@/components/AdminTabs";
 import { signOut } from "@/auth";
 import "./globals.css";
 
-export const metadata: Metadata = { title: "True North Guild", description: "Roster, events, and DKP for True North" };
 export const dynamic = "force-dynamic";
 
+export async function generateMetadata(): Promise<Metadata> {
+  const site = await getSite();
+  if (site.kind === "guild") {
+    return { title: `${site.guild.name} Guild`, description: `Roster, events, and DKP for ${site.guild.name}` };
+  }
+  return { title: "DKPHall", description: "Roster, events, and DKP for Monsters & Memories guilds" };
+}
+
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const site = await getSite();
+  if (site.kind !== "guild") {
+    // The DKPHall landing and account pages arrive in the next phase.
+    return (
+      <html lang="en">
+        <body>
+          <main>
+            <div className="center">
+              {site.kind === "platform" ? (
+                <>
+                  <h1>DKPHall</h1>
+                  <p className="muted">Roster, events, and DKP for Monsters &amp; Memories guilds. Coming soon.</p>
+                </>
+              ) : (
+                <>
+                  <h1>No guild here</h1>
+                  <p className="muted">There is no guild site at {site.host}.</p>
+                </>
+              )}
+            </div>
+          </main>
+        </body>
+      </html>
+    );
+  }
   const viewer = await getViewer();
   const a = viewer?.access;
   return (
     <html lang="en">
       <body>
         <header className="top">
-          <Link href="/" className="brand">True North</Link>
+          <Link href="/" className="brand">{site.guild.name}</Link>
           <nav>
             {a?.isGuildMember ? (
               <>
@@ -24,8 +57,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <NavLink href="/roster" match={["/roster", "/members"]}>Roster</NavLink>
               </>
             ) : null}
-            {a && (a.isOfficer || a.canManageSystem) ? (
-              <NavLink href={adminHome(a)} match={["/admin"]} lock={a.isOfficer ? "officer" : "leader"}>Admin</NavLink>
+            {viewer && a && (a.isOfficer || viewer.canManageBackups) ? (
+              <NavLink href={adminHome(a, viewer.canManageBackups)} match={["/admin"]} lock={a.isOfficer ? "officer" : "leader"}>
+                Admin
+              </NavLink>
             ) : null}
           </nav>
           {viewer ? (

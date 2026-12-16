@@ -1,9 +1,9 @@
 "use server";
 
 import { updateMemberRecord, UserError } from "@tn/core";
-import { getDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireOfficer } from "@/lib/viewer";
+import { scoped } from "@/lib/site";
 
 export async function updateMemberAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
@@ -17,11 +17,11 @@ export async function updateMemberAction(_: ActionState, fd: FormData): Promise<
       if (guildJoinedAt && Number.isNaN(guildJoinedAt.getTime())) throw new UserError("Invalid date.");
     }
     const status = str(fd, "status");
-    await updateMemberRecord(getDb(), v.actor, id, {
+    await scoped((db) => updateMemberRecord(db, v.actor, id, {
       guildJoinedAt,
       notes: str(fd, "notes"),
       status: status === "active" || status === "departed" ? status : undefined,
-    });
+    }));
     return "Member saved.";
   }, ["/"]);
 }

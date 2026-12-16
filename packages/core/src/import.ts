@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, gt, isNull, or, sql } from "drizzle-orm";
-import { characters, importRows, members, type Db } from "@tn/db";
+import { characters, importRows, members, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { cleanOriginalOwner, normalizeCharacterName, resolveCatalog } from "./roster";
@@ -94,7 +94,7 @@ function requireOfficer(actor: Actor) {
  * Discord handle (username or display name). Nothing is written to the roster
  * until applyImport runs.
  */
-export async function stageImport(db: Db, actor: Actor, csv: string, mapping?: Partial<ColumnMap>) {
+export async function stageImport(db: Tx, actor: Actor, csv: string, mapping?: Partial<ColumnMap>) {
   requireOfficer(actor);
   const rows = parseCsv(csv);
   if (rows.length < 2) throw new UserError("The file has no data rows.");
@@ -172,7 +172,7 @@ export async function stageImport(db: Db, actor: Actor, csv: string, mapping?: P
   return { batchId, columns: cols, header, total: values.length };
 }
 
-export async function listImportRows(db: Db, batchId: string) {
+export async function listImportRows(db: Tx, batchId: string) {
   return db
     .select({
       row: importRows,
@@ -184,7 +184,7 @@ export async function listImportRows(db: Db, batchId: string) {
     .orderBy(asc(importRows.rowNumber));
 }
 
-export async function listImportBatches(db: Db) {
+export async function listImportBatches(db: Tx) {
   return db
     .select({
       batchId: importRows.batchId,
@@ -202,7 +202,7 @@ export async function listImportBatches(db: Db) {
 
 /** Officer review: assign a member to a row, or skip it. */
 export async function resolveImportRow(
-  db: Db,
+  db: Tx,
   actor: Actor,
   rowId: number,
   action: { memberId: string } | { skip: true } | { reset: true },
@@ -237,7 +237,7 @@ export async function resolveImportRow(
  * when it differs from the submitter. The submission date becomes the
  * member's earliest known guild date when it is older than what we have.
  */
-export async function applyImport(db: Db, actor: Actor, batchId: string) {
+export async function applyImport(db: Tx, actor: Actor, batchId: string) {
   requireOfficer(actor);
   const rows = await db
     .select()

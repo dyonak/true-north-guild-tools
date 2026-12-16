@@ -1,4 +1,4 @@
-import type { Db } from "./index";
+import type { Tx } from "./index";
 import { eq } from "drizzle-orm";
 import { classes, races, settings, skills } from "./schema";
 
@@ -28,10 +28,11 @@ export const SEED_SKILLS: Record<"crafting" | "gathering" | "refining" | "utilit
 };
 
 /**
- * Seeds the catalog once per seed version. Officers can rename or retire seeded
- * entries afterwards without the seed bringing them back.
+ * Seeds one guild's catalog once per seed version. Officers can rename or
+ * retire seeded entries afterwards without the seed bringing them back.
+ * Run inside withGuild(): rows go to that guild.
  */
-export async function seedCatalog(db: Db, { force = false } = {}) {
+export async function seedCatalog(db: Tx, { force = false } = {}) {
   const [marker] = await db.select().from(settings).where(eq(settings.key, SEED_MARKER));
   if (!force && marker && Number(marker.value) >= SEED_VERSION) return { classes: 0, races: 0, skills: 0 };
   const c = await db
@@ -51,6 +52,6 @@ export async function seedCatalog(db: Db, { force = false } = {}) {
   await db
     .insert(settings)
     .values({ key: SEED_MARKER, value: SEED_VERSION })
-    .onConflictDoUpdate({ target: settings.key, set: { value: SEED_VERSION, updatedAt: new Date() } });
+    .onConflictDoUpdate({ target: [settings.guildId, settings.key], set: { value: SEED_VERSION, updatedAt: new Date() } });
   return { classes: c.length, races: r.length, skills: s.length };
 }

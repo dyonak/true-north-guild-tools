@@ -1,7 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
-import type { AppConfig, AppRole } from "@tn/config";
+import type { AppRole, GuildSettings } from "@tn/config";
 import { APP_ROLES } from "@tn/config";
-import { members, roleHistory, type Db, type Tx } from "@tn/db";
+import { members, roleHistory, type Tx } from "@tn/db";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 
@@ -13,10 +13,10 @@ export type RoleMap = Map<string, AppRole>;
  * the role's exact name (the guild's roles use the names Applicant, Member,
  * Recruiter and Officer).
  */
-export function resolveRoleMap(config: Pick<AppConfig, "discord">, guildRoles: { id: string; name: string }[]): RoleMap {
+export function resolveRoleMap(settings: Pick<GuildSettings, "roles">, guildRoles: { id: string; name: string }[]): RoleMap {
   const map: RoleMap = new Map();
   for (const appRole of APP_ROLES) {
-    const ref = config.discord.roles[appRole];
+    const ref = settings.roles[appRole];
     const match = guildRoles.find((r) => r.id === ref) ?? guildRoles.find((r) => r.name === ref);
     if (match) map.set(match.id, appRole);
   }
@@ -56,7 +56,7 @@ function sortRoles(roles: Iterable<AppRole>): AppRole[] {
  * with no guild role who has never had a record.
  */
 export async function syncMember(
-  db: Db,
+  db: Tx,
   snapshot: MemberSnapshot,
   roleMap: RoleMap,
   source: RoleChangeSource,
@@ -172,7 +172,7 @@ async function writeRoleHistory(
 }
 
 /** Someone left (or was removed from) the Discord server. Their record and history stay. */
-export async function markLeftServer(db: Db, discordId: string, now = new Date()) {
+export async function markLeftServer(db: Tx, discordId: string, now = new Date()) {
   await db.transaction(async (tx) => {
     const [existing] = await tx.select().from(members).where(eq(members.discordId, discordId)).for("update");
     if (!existing || !existing.inServer) return;
@@ -193,7 +193,7 @@ export async function markLeftServer(db: Db, discordId: string, now = new Date()
 }
 
 /** Throttled by the caller; just stamps the time of the member's latest message. */
-export async function touchLastMessage(db: Db, discordId: string, at: Date) {
+export async function touchLastMessage(db: Tx, discordId: string, at: Date) {
   await db.update(members).set({ lastMessageAt: at }).where(eq(members.discordId, discordId));
 }
 
@@ -204,7 +204,7 @@ export interface MemberEdit {
 }
 
 /** Officer edits to a member record. */
-export async function updateMemberRecord(db: Db, actor: Actor, discordId: string, edit: MemberEdit) {
+export async function updateMemberRecord(db: Tx, actor: Actor, discordId: string, edit: MemberEdit) {
   if (!actor.access?.isOfficer) throw new PermissionError("Only officers can edit member records.");
   return db.transaction(async (tx) => {
     const [existing] = await tx.select().from(members).where(eq(members.discordId, discordId)).for("update");

@@ -11,36 +11,77 @@ const optionalSnowflake = z
 /** A Discord role given either as its ID or as its exact name. */
 const roleRef = z.string().min(1);
 
+const channelsSchema = z
+  .object({
+    audit: optionalSnowflake,
+    timers: optionalSnowflake,
+    batphone: optionalSnowflake,
+    raidVoice: optionalSnowflake,
+    eventCategory: optionalSnowflake,
+    archiveCategory: optionalSnowflake,
+  })
+  .prefault({});
+
+const rolesSchema = z
+  .object({
+    applicant: roleRef.default("Applicant"),
+    member: roleRef.default("Member"),
+    recruiter: roleRef.default("Recruiter"),
+    officer: roleRef.default("Officer"),
+  })
+  .prefault({});
+
+/**
+ * A guild's own settings, stored in guilds.settings. Same shape as the old
+ * discord section of config.yml, minus the bot credentials.
+ */
+export const guildSettingsSchema = z.object({
+  roles: rolesSchema,
+  guildLeaders: z.array(snowflake).default([]),
+  guildAdmins: z.array(snowflake).default([]),
+  channels: channelsSchema,
+});
+export type GuildSettings = z.infer<typeof guildSettingsSchema>;
+
+/** Parses stored settings, filling defaults. Never throws: bad values fall back to defaults. */
+export function parseGuildSettings(raw: unknown): GuildSettings {
+  const r = guildSettingsSchema.safeParse(raw ?? {});
+  return r.success ? r.data : guildSettingsSchema.parse({});
+}
+
 export const configSchema = z.object({
+  /** Legacy single-guild setting: copied to guild 1 at every start while present. */
   timezone: z.string().default("America/Chicago"),
+  platform: z
+    .object({
+      /**
+       * The service's own domain, e.g. dkphall.com. Leave unset to run a single
+       * guild: every address then shows guild 1, as before multi-guild support.
+       */
+      baseDomain: z.string().optional(),
+      /** Discord user IDs of the service operators (all-guild backups and tools). */
+      superAdmins: z.array(snowflake).default([]),
+      /** Guild that receives system notices such as backup results. */
+      homeGuildId: z.number().int().default(1),
+      /** Key for encrypting guild bot tokens. Defaults to one derived from web.authSecret. */
+      secretKey: z.string().min(32).optional(),
+    })
+    .prefault({}),
   database: z
     .object({ url: z.string().optional() })
     .prefault({}),
   discord: z.object({
+    /** The shared bot, used by every guild without its own bot. */
     token: z.string().min(1),
     clientId: z.string().min(1),
     clientSecret: z.string().min(1),
-    guildId: snowflake,
-    roles: z
-      .object({
-        applicant: roleRef.default("Applicant"),
-        member: roleRef.default("Member"),
-        recruiter: roleRef.default("Recruiter"),
-        officer: roleRef.default("Officer"),
-      })
-      .prefault({}),
+    // Legacy single-guild settings. While guildId is present, these are copied
+    // to guild 1 at every start, so config.yml keeps working as before.
+    guildId: snowflake.optional(),
+    roles: rolesSchema,
     guildLeaders: z.array(snowflake).default([]),
     guildAdmins: z.array(snowflake).default([]),
-    channels: z
-      .object({
-        audit: optionalSnowflake,
-        timers: optionalSnowflake,
-        batphone: optionalSnowflake,
-        raidVoice: optionalSnowflake,
-        eventCategory: optionalSnowflake,
-        archiveCategory: optionalSnowflake,
-      })
-      .prefault({}),
+    channels: channelsSchema,
   }),
   web: z.object({
     url: z.string().url().default("http://localhost:3000"),

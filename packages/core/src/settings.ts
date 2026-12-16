@@ -13,7 +13,7 @@ export async function setSetting(db: Tx, actor: Actor, key: string, value: unkno
   await db
     .insert(settings)
     .values({ key, value: value as object, updatedBy: actor.discordId })
-    .onConflictDoUpdate({ target: settings.key, set: { value: value as object, updatedBy: actor.discordId, updatedAt: new Date() } });
+    .onConflictDoUpdate({ target: [settings.guildId, settings.key], set: { value: value as object, updatedBy: actor.discordId, updatedAt: new Date() } });
   await recordAudit(db, actor, { action: "settings.changed", summary: `${actor.name} changed setting ${key}`, entityType: "setting", entityId: key });
 }
 
@@ -55,6 +55,8 @@ export function isValidBackupFilename(name: string) {
   return BACKUP_FILE_RE.test(name) && !name.includes("..");
 }
 
+// Backup tables belong to the platform: these take the platform connection, and
+// the caller checks canManageBackups(). guildId says whose audit feed gets the entry.
 function requireSystem(actor: Actor) {
   if (!actor.access?.canManageSystem) throw new PermissionError("Only Guild Leaders and Guild Admins can manage backups.");
 }
@@ -72,18 +74,18 @@ async function activeJob(db: Tx) {
   return job;
 }
 
-export async function requestBackup(db: Tx, actor: Actor) {
+export async function requestBackup(db: Tx, actor: Actor, guildId: number) {
   requireSystem(actor);
   if (await activeJob(db)) throw new UserError("A backup or restore is already in progress.");
   const [job] = await db
     .insert(backupJobs)
     .values({ type: "backup", requestedBy: actor.discordId, requestedByName: actor.name })
     .returning();
-  await recordAudit(db, actor, { action: "backup.requested", summary: `${actor.name} started a backup`, entityType: "backup_job", entityId: job!.id });
+  await recordAudit(db, actor, { action: "backup.requested", summary: `${actor.name} started a backup`, entityType: "backup_job", entityId: job!.id, guildId });
   return job!;
 }
 
-export async function requestRestore(db: Tx, actor: Actor, filename: string, phrase: string) {
+export async function requestRestore(db: Tx, actor: Actor, guildId: number, filename: string, phrase: string) {
   requireSystem(actor);
   if (phrase.trim().toLowerCase() !== RESTORE_PHRASE) throw new UserError(`Type "${RESTORE_PHRASE}" to confirm.`);
   if (!isValidBackupFilename(filename)) throw new UserError("That isn't a backup file.");
@@ -99,6 +101,7 @@ export async function requestRestore(db: Tx, actor: Actor, filename: string, phr
     summary: `${actor.name} started a restore from ${filename}`,
     entityType: "backup_job",
     entityId: job!.id,
+    guildId,
   });
   return job!;
 }

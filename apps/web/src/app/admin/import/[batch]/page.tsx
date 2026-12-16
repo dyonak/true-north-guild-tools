@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { listImportRows, listMembers } from "@tn/core";
-import { getDb } from "@tn/db";
+import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
 import { applyImportAction, resolveRowAction } from "../actions";
@@ -12,8 +12,7 @@ export default async function ImportBatch({ params }: { params: Promise<{ batch:
   await requireOfficer();
   const { batch } = await params;
   if (!/^[0-9a-f-]{36}$/.test(batch)) notFound();
-  const db = getDb();
-  const [rows, memberList] = await Promise.all([listImportRows(db, batch), listMembers(db, { includeDeparted: true })]);
+  const [rows, memberList] = await scoped((db) => Promise.all([listImportRows(db, batch), listMembers(db, { includeDeparted: true })]));
   if (!rows.length) notFound();
   const counts = rows.reduce<Record<string, number>>((acc, r) => ({ ...acc, [r.row.status]: (acc[r.row.status] ?? 0) + 1 }), {});
   const order = { unmatched: 0, pending: 1, skipped: 2, imported: 3 } as const;

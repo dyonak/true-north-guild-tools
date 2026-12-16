@@ -1,15 +1,15 @@
 import Link from "next/link";
 import { and, desc, eq, ilike, lt, type SQL } from "drizzle-orm";
-import { loadConfig } from "@tn/config";
 import { formatDateTime } from "@tn/core";
-import { auditLog, getDb } from "@tn/db";
+import { auditLog } from "@tn/db";
+import { scoped } from "@/lib/site";
 import { requireOfficer } from "@/lib/viewer";
 
 type SP = Record<string, string | string[] | undefined>;
 const PAGE = 100;
 
 export default async function AuditPage({ searchParams }: { searchParams: Promise<SP> }) {
-  await requireOfficer();
+  const viewer = await requireOfficer();
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q : "";
   const source = typeof sp.source === "string" ? sp.source : "";
@@ -18,13 +18,15 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
   if (q) conds.push(ilike(auditLog.summary, `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`));
   if (source === "discord" || source === "web" || source === "system") conds.push(eq(auditLog.source, source));
   if (before) conds.push(lt(auditLog.id, before));
-  const rows = await getDb()
-    .select()
-    .from(auditLog)
-    .where(conds.length ? and(...conds) : undefined)
-    .orderBy(desc(auditLog.id))
-    .limit(PAGE);
-  const tz = loadConfig().timezone;
+  const rows = await scoped((db) =>
+    db
+      .select()
+      .from(auditLog)
+      .where(conds.length ? and(...conds) : undefined)
+      .orderBy(desc(auditLog.id))
+      .limit(PAGE),
+  );
+  const tz = viewer.guild.timezone;
   const last = rows.at(-1);
   return (
     <>

@@ -2,12 +2,15 @@ import NextAuth from "next-auth";
 import Discord from "next-auth/providers/discord";
 import { loadConfig } from "@tn/config";
 import { syncMember } from "@tn/core";
-import { getDb } from "@tn/db";
+import { withGuild } from "@tn/db";
 import { avatarUrl, fetchOwnGuildMember, getRoleMap } from "@/lib/discord";
+import { getGuild } from "@/lib/site";
 
 declare module "next-auth" {
   interface Session {
     discordId: string;
+    /** Guild whose site the session was made on. */
+    guildId?: number;
   }
 }
 
@@ -16,6 +19,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => {
   // Build every Auth.js URL (the OAuth redirect_uri and the redirect after
   // login) from web.url. Behind a reverse proxy the container sees requests as
   // http://localhost:3000, which would otherwise end up in those redirects.
+  // (Logins on several guild domains move to one central login with DKPHall.)
   process.env.AUTH_URL = config.web.url;
   return {
     secret: config.web.authSecret,
@@ -38,32 +42,35 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => {
     callbacks: {
       async signIn({ account, profile }) {
         if (!account?.access_token || !profile?.id) return false;
-        // Roles are read live from Discord at login and stored on the member record.
-        const gm = await fetchOwnGuildMember(account.access_token, config.discord.guildId);
-        if (gm) {
-          const roleMap = await getRoleMap(config);
-          await syncMember(
-            getDb(),
-            {
-              discordId: gm.user.id,
-              username: gm.user.username,
-              displayName: gm.nick ?? gm.user.global_name ?? gm.user.username,
-              avatarUrl: avatarUrl(gm, config.discord.guildId),
-              discordJoinedAt: new Date(gm.joined_at),
-              roleIds: gm.roles,
-            },
-            roleMap,
-            "login",
-          );
+        const guild = await getGuild();
+        if (!guild) return false;
+        // Roles are read live from Discord at login and stored on the guild's member record.
+        const serverId = guild.discordGuildId;
+        const gm = serverId ? await fetchOwnGuildMember(account.access_token, serverId) : null;
+        if (gm && serverId) {
+          const roleMap = await getRoleMap(guild);
+          const snapshot = {
+            discordId: gm.user.id,
+            username: gm.user.username,
+            displayName: gm.nick ?? gm.user.global_name ?? gm.user.username,
+            avatarUrl: avatarUrl(gm, serverId),
+            discordJoinedAt: new Date(gm.joined_at),
+            roleIds: gm.roles,
+          };
+          await withGuild(guild.id, (db) => syncMember(db, snapshot, roleMap, "login"));
         }
         return true;
       },
       async jwt({ token, profile }) {
-        if (profile?.id) token.discordId = String(profile.id);
+        if (profile?.id) {
+          token.discordId = String(profile.id);
+          token.guildId = (await getGuild())?.id;
+        }
         return token;
       },
       async session({ session, token }) {
         session.discordId = String(token.discordId ?? "");
+        if (typeof token.guildId === "number") session.guildId = token.guildId;
         return session;
       },
     },

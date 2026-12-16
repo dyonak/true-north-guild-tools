@@ -1,5 +1,5 @@
 import { listCatalog } from "@tn/core";
-import { getDb } from "@tn/db";
+import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
 import { addEntryAction, updateEntryAction } from "./actions";
@@ -78,7 +78,7 @@ function Section({ title, kind, entries }: { title: string; kind: string; entrie
 
 export default async function CatalogPage() {
   await requireOfficer();
-  const catalog = await listCatalog(getDb(), { includeInactive: true });
+  const catalog = await scoped((db) => listCatalog(db, { includeInactive: true }));
   return (
     <>
       <h1>Classes, races, and skills</h1>

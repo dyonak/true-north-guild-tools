@@ -1,18 +1,28 @@
+import { sql } from "drizzle-orm";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { databaseUrl } from "@tn/config";
 import * as schema from "./schema";
 
 export * from "./schema";
+export * from "./guild";
+export * from "./secrets";
 export { schema };
 export type Db = PostgresJsDatabase<typeof schema>;
 /** A database handle or an open transaction. */
 export type Tx = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];
 
+/** Role the app switches to for guild work. Row-level security applies to it. */
+export const APP_ROLE = "tn_app";
+
 const globalForDb = globalThis as unknown as { __tnDb?: { db: Db; client: postgres.Sql } };
 
-/** One pooled connection per process (survives Next.js hot reloads in dev). */
-export function getDb(): Db {
+/**
+ * The platform connection: sees every guild's rows. Use it only for
+ * platform work (finding a guild, the bot's cross-guild audit feed, backups).
+ * Guild work goes through withGuild().
+ */
+export function platformDb(): Db {
   if (!globalForDb.__tnDb) {
     const client = postgres(databaseUrl(), { max: 10, onnotice: () => {} });
     globalForDb.__tnDb = { db: drizzle(client, { schema }), client };
@@ -30,4 +40,39 @@ export async function closeDb() {
     await globalForDb.__tnDb.client.end({ timeout: 5 });
     globalForDb.__tnDb = undefined;
   }
+}
+
+/**
+ * Runs fn in a transaction that belongs to one guild: inserts are stamped
+ * with that guild and row-level security hides every other guild's rows.
+ */
+export async function withGuild<T>(guildId: number, fn: (tx: Tx) => Promise<T>, db: Db = platformDb()): Promise<T> {
+  if (!Number.isInteger(guildId) || guildId <= 0) throw new Error(`Invalid guild id ${guildId}`);
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.guild_id', ${String(guildId)}, true)`);
+    await tx.execute(sql.raw(`set local role ${APP_ROLE}`));
+    return fn(tx);
+  });
+}
+
+/**
+ * Gives the app role what it needs. Grants are not part of backups
+ * (pg_dump --no-privileges), so this runs after every migration and restore.
+ */
+export async function ensureAppRole(db: Tx) {
+  await db.execute(sql.raw(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${APP_ROLE}') THEN
+        CREATE ROLE ${APP_ROLE} NOLOGIN;
+      END IF;
+    END
+    $$;
+  `));
+  await db.execute(sql.raw(`GRANT ${APP_ROLE} TO CURRENT_USER`));
+  const tables = [...schema.GUILD_TABLES, "items"].map((t) => `"${t}"`).join(", ");
+  await db.execute(sql.raw(`GRANT USAGE ON SCHEMA public TO ${APP_ROLE}`));
+  await db.execute(sql.raw(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${tables} TO ${APP_ROLE}`));
+  await db.execute(sql.raw(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}`));
+  await db.execute(sql.raw(`GRANT EXECUTE ON FUNCTION current_guild_id() TO ${APP_ROLE}`));
 }

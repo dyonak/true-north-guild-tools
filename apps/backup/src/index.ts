@@ -2,13 +2,16 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { Cron } from "croner";
 import { databaseUrl, loadConfig } from "@tn/config";
 import { recordAudit, SYSTEM_ACTOR } from "@tn/core";
-import { backupJobs, closeDb, getDb } from "@tn/db";
+import { backupJobs, closeDb, platformDb } from "@tn/db";
 import { BackupService } from "./backup";
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 
 const config = loadConfig();
-const db = getDb();
+// Backups cover every guild, so the worker uses the platform connection.
+// Its notices go to the home guild's audit feed.
+const db = platformDb();
+const guildId = config.platform.homeGuildId;
 const service = new BackupService(db, config, databaseUrl(config));
 
 async function claimJob() {
@@ -39,6 +42,7 @@ async function processJobs() {
           await recordAudit(db, SYSTEM_ACTOR, {
             action: "backup.created",
             summary: `Backup ${row.filename} created${job.requestedByName ? ` (requested by ${job.requestedByName})` : ""}`,
+            guildId,
           });
         } else {
           const safety = await service.restore(job.filename!, job.requestedBy);
@@ -46,6 +50,7 @@ async function processJobs() {
           await recordAudit(db, SYSTEM_ACTOR, {
             action: "restore.completed",
             summary: `⚠️ Database restored from ${job.filename} by ${job.requestedByName ?? "unknown"}. Safety backup taken first: ${safety.filename}`,
+            guildId,
           });
         }
         // The jobs table is never part of a dump, so this row survives a restore.
@@ -55,7 +60,7 @@ async function processJobs() {
         const message = (err as Error).message.slice(0, 1000);
         log(`Job ${job.id} failed: ${message}`);
         await db.update(backupJobs).set({ status: "failed", error: message, finishedAt: new Date() }).where(eq(backupJobs.id, job.id));
-        await recordAudit(db, SYSTEM_ACTOR, { action: `${job.type}.failed`, summary: `⚠️ ${job.type === "backup" ? "Backup" : "Restore"} job failed: ${message.slice(0, 300)}` });
+        await recordAudit(db, SYSTEM_ACTOR, { action: `${job.type}.failed`, summary: `⚠️ ${job.type === "backup" ? "Backup" : "Restore"} job failed: ${message.slice(0, 300)}`, guildId });
       }
     }
   } catch (err) {

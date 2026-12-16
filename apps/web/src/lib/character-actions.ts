@@ -8,9 +8,9 @@ import {
   updateCharacter,
   UserError,
 } from "@tn/core";
-import { getDb } from "@tn/db";
 import { optInt, runAction, str, type ActionState } from "@/lib/action";
 import { requireMember } from "@/lib/viewer";
+import { scoped } from "@/lib/site";
 
 const PATHS = ["/"];
 
@@ -39,14 +39,14 @@ export async function createCharacterAction(_: ActionState, fd: FormData): Promi
     const isOriginalOwner = fd.get("isOriginalOwner") === "on";
     const originalOwner = isOriginalOwner ? null : str(fd, "originalOwner");
     if (!isOriginalOwner && !originalOwner) throw new UserError("Enter the original owner's Discord handle.");
-    const c = await createCharacter(getDb(), v.actor, {
+    const c = await scoped((db) => createCharacter(db, v.actor, {
       name: str(fd, "name") ?? "",
       level,
       classId,
       raceId,
       memberId: str(fd, "memberId") || undefined,
       originalOwner,
-    });
+    }));
     return `Added ${c.name}.`;
   }, PATHS);
 }
@@ -56,13 +56,13 @@ export async function updateCharacterAction(_: ActionState, fd: FormData): Promi
     const v = await requireMember();
     // Only the fields sent are changed, so the card can save one field at a time.
     // Names can't be changed from the web.
-    const c = await updateCharacter(getDb(), v.actor, id(fd), {
+    const c = await scoped((db) => updateCharacter(db, v.actor, id(fd), {
       level: requiredInt(fd, "level", "Level"),
       classId: requiredInt(fd, "classId", "Class"),
       raceId: requiredInt(fd, "raceId", "Race"),
       memberId: str(fd, "memberId") || undefined,
       originalOwner: fd.has("originalOwner") ? str(fd, "originalOwner") || null : undefined,
-    });
+    }));
     return `Saved ${c.name}.`;
   }, PATHS);
 }
@@ -70,7 +70,7 @@ export async function updateCharacterAction(_: ActionState, fd: FormData): Promi
 export async function deleteCharacterAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireMember();
-    const c = await deleteCharacter(getDb(), v.actor, id(fd));
+    const c = await scoped((db) => deleteCharacter(db, v.actor, id(fd)));
     return `Removed ${c.name}.`;
   }, PATHS);
 }
@@ -82,7 +82,7 @@ export async function setSkillAction(_: ActionState, fd: FormData): Promise<Acti
     const value = optInt(fd, "value");
     if (!skillId) throw new UserError("Pick a skill.");
     if (value === null || value === undefined) throw new UserError("Enter a value.");
-    const r = await setCharacterSkill(getDb(), v.actor, id(fd), skillId, value);
+    const r = await scoped((db) => setCharacterSkill(db, v.actor, id(fd), skillId, value));
     return `${r.skill} set to ${r.value}.`;
   }, PATHS);
 }
@@ -92,7 +92,7 @@ export async function removeSkillAction(_: ActionState, fd: FormData): Promise<A
     const v = await requireMember();
     const skillId = optInt(fd, "skillId");
     if (!skillId) throw new UserError("Pick a skill.");
-    const r = await removeCharacterSkill(getDb(), v.actor, id(fd), skillId);
+    const r = await scoped((db) => removeCharacterSkill(db, v.actor, id(fd), skillId));
     return `Removed ${r.skill}.`;
   }, PATHS);
 }

@@ -1,17 +1,19 @@
 import Link from "next/link";
 import { count, eq, and, isNull } from "drizzle-orm";
-import { characters, classes, getDb, members, races } from "@tn/db";
+import { characters, classes, members, races } from "@tn/db";
 import { PieChart } from "@/components/PieChart";
 import { signIn } from "@/auth";
-import { getViewer } from "@/lib/viewer";
+import { getViewer, systemHome } from "@/lib/viewer";
+import { requireGuild, scoped } from "@/lib/site";
 
 export default async function Home() {
+  const guild = await requireGuild();
   const viewer = await getViewer();
   if (!viewer) {
     return (
       <div className="center">
-        <h1>True North Guild Tools</h1>
-        <p className="muted">Roster, events, and DKP for True North in Monsters &amp; Memories.</p>
+        <h1>{guild.name} Guild Tools</h1>
+        <p className="muted">Roster, events, and DKP for {guild.name} in Monsters &amp; Memories.</p>
         <form
           action={async () => {
             "use server";
@@ -28,24 +30,24 @@ export default async function Home() {
       <div className="center">
         <h1>Not a guild member</h1>
         <p className="muted">
-          You&apos;re logged in as {viewer.name}, but you don&apos;t have the Applicant or Member role in the True North
+          You&apos;re logged in as {viewer.name}, but you don&apos;t have the Applicant or Member role in the {guild.name}{" "}
           Discord server.
         </p>
         <p className="muted">If you just got a role, log out and back in.</p>
-        {viewer.access.canManageSystem ? (
+        {viewer.canManageBackups ? (
           <p>
-            You&apos;re a Guild Admin: <Link href="/admin/backups">open Admin</Link>.
+            You&apos;re a Guild Admin: <Link href={systemHome(viewer)}>open Admin</Link>.
           </p>
         ) : null}
       </div>
     );
   }
 
-  const db = getDb();
   // Characters of active members, the same set the "characters on the roster" count uses.
+  const [[mine], [activeMembers], [allChars], byClass, byRace, [noClass], [noRace]] = await scoped(async (db) => {
   const countActive = () =>
     db.select({ value: count() }).from(characters).innerJoin(members, eq(members.discordId, characters.memberId));
-  const [[mine], [activeMembers], [allChars], byClass, byRace, [noClass], [noRace]] = await Promise.all([
+  return Promise.all([
     db.select({ n: count() }).from(characters).where(eq(characters.memberId, viewer.discordId)),
     db.select({ n: count() }).from(members).where(eq(members.status, "active")),
     db
@@ -70,6 +72,7 @@ export default async function Home() {
     countActive().where(and(eq(members.status, "active"), isNull(characters.classId))),
     countActive().where(and(eq(members.status, "active"), isNull(characters.raceId))),
   ]);
+  });
 
   return (
     <>

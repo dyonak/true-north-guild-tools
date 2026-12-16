@@ -1,30 +1,41 @@
 import type { Client, Guild, GuildMember } from "discord.js";
-import type { AppConfig } from "@tn/config";
+import type { AppConfig, AppRole } from "@tn/config";
 import { computeAccess, resolveRoleMap, missingRoles, type Actor, type RoleMap } from "@tn/core";
-import type { AppRole } from "@tn/config";
-import type { Db } from "@tn/db";
+import { withGuild, type GuildContext, type Tx } from "@tn/db";
 import { log } from "./log";
 
-/** Shared state for the running bot. */
+/**
+ * One guild as the bot sees it: the guild's settings, the Discord connection
+ * that serves it (the shared bot or the guild's own), and its role map.
+ */
 export class BotContext {
   roleMap: RoleMap = new Map();
 
   constructor(
     readonly client: Client,
     readonly config: AppConfig,
-    readonly db: Db,
+    public guild: GuildContext,
   ) {}
 
-  async guild(): Promise<Guild> {
-    return this.client.guilds.cache.get(this.config.discord.guildId) ?? (await this.client.guilds.fetch(this.config.discord.guildId));
+  /** Database work for this guild (row-level security on). */
+  run<T>(fn: (db: Tx) => Promise<T>): Promise<T> {
+    return withGuild(this.guild.id, fn);
+  }
+
+  get serverId(): string {
+    return this.guild.discordGuildId!;
+  }
+
+  async discordGuild(): Promise<Guild> {
+    return this.client.guilds.cache.get(this.serverId) ?? (await this.client.guilds.fetch(this.serverId));
   }
 
   async refreshRoleMap() {
-    const guild = await this.guild();
+    const guild = await this.discordGuild();
     const roles = await guild.roles.fetch();
-    this.roleMap = resolveRoleMap(this.config, [...roles.values()].map((r) => ({ id: r.id, name: r.name })));
+    this.roleMap = resolveRoleMap(this.guild.settings, [...roles.values()].map((r) => ({ id: r.id, name: r.name })));
     const missing = missingRoles(this.roleMap);
-    if (missing.length) log.warn(`Discord roles not found for: ${missing.join(", ")}. Check discord.roles in config.yml.`);
+    if (missing.length) log.warn(`[${this.guild.slug}] Discord roles not found for: ${missing.join(", ")}. Check the guild's role settings.`);
   }
 
   appRoles(member: GuildMember): AppRole[] {
@@ -36,7 +47,9 @@ export class BotContext {
       discordId: member.id,
       name: member.displayName,
       source: "discord",
-      access: computeAccess(member.id, this.appRoles(member), this.config),
+      access: computeAccess(member.id, this.appRoles(member), this.guild.settings, {
+        superAdmin: this.config.platform.superAdmins.includes(member.id),
+      }),
     };
   }
 }

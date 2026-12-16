@@ -1,6 +1,6 @@
-import { and, asc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { ChannelType, type TextChannel } from "discord.js";
-import { auditLog } from "@tn/db";
+import { auditLog, type Db } from "@tn/db";
 import type { BotContext } from "./context";
 import { log } from "./log";
 
@@ -9,47 +9,66 @@ const MAX_ATTEMPTS = 5;
 const SOURCE_ICON: Record<string, string> = { discord: "💬", web: "🌐", system: "⚙️" };
 
 /**
- * Posts every new audit log row to the private audit channel. Web actions are
- * written to the same table, so the channel is one complete feed.
+ * Posts every new audit log row to its guild's private audit channel. Web
+ * actions are written to the same table, so each channel is one complete feed.
+ * Reads across guilds on the platform connection; each row goes only to the
+ * channel of the guild it belongs to.
  */
-export function startAuditFeed(ctx: BotContext) {
-  const channelId = ctx.config.discord.channels.audit;
-  if (!channelId) {
-    log.warn("No audit channel configured (discord.channels.audit); audit entries are stored but not posted.");
-    return;
-  }
+export function startAuditFeed(db: Db, guilds: () => BotContext[]) {
   let running = false;
-  let channel: TextChannel | undefined;
+  const channels = new Map<string, TextChannel>();
+  const warned = new Set<number>();
+
+  const channelFor = async (ctx: BotContext): Promise<TextChannel | undefined> => {
+    const id = ctx.guild.settings.channels.audit;
+    if (!id) {
+      if (!warned.has(ctx.guild.id)) log.warn(`[${ctx.guild.slug}] No audit channel set; audit entries are stored but not posted.`);
+      warned.add(ctx.guild.id);
+      return undefined;
+    }
+    const cached = channels.get(id);
+    if (cached) return cached;
+    const fetched = await ctx.client.channels.fetch(id);
+    if (!fetched || fetched.type !== ChannelType.GuildText || fetched.guildId !== ctx.serverId) {
+      log.error(`[${ctx.guild.slug}] Audit channel ${id} is missing, not a text channel, or in another server.`);
+      return undefined;
+    }
+    channels.set(id, fetched);
+    return fetched;
+  };
 
   const tick = async () => {
     if (running) return;
     running = true;
     try {
-      if (!channel) {
-        const fetched = await ctx.client.channels.fetch(channelId);
-        if (!fetched || fetched.type !== ChannelType.GuildText) {
-          log.error(`Audit channel ${channelId} is missing or not a text channel.`);
-          return;
-        }
-        channel = fetched;
+      const ready = new Map<number, TextChannel>();
+      for (const ctx of guilds()) {
+        const channel = await channelFor(ctx).catch((e) => {
+          log.error(`[${ctx.guild.slug}] Audit channel lookup failed`, e);
+          return undefined;
+        });
+        if (channel) ready.set(ctx.guild.id, channel);
       }
-      const rows = await ctx.db
+      if (!ready.size) return;
+      const rows = await db
         .select()
         .from(auditLog)
-        .where(and(isNull(auditLog.postedAt), lt(auditLog.postAttempts, MAX_ATTEMPTS)))
+        .where(and(isNull(auditLog.postedAt), lt(auditLog.postAttempts, MAX_ATTEMPTS), inArray(auditLog.guildId, [...ready.keys()])))
         .orderBy(asc(auditLog.id))
-        .limit(10);
+        .limit(20);
+      const failed = new Set<number>();
       for (const row of rows) {
+        if (failed.has(row.guildId)) continue; // keep each guild's feed in order
         try {
-          await channel.send({ content: formatAudit(row), allowedMentions: { parse: [] } });
-          await ctx.db.update(auditLog).set({ postedAt: new Date() }).where(eq(auditLog.id, row.id));
+          await ready.get(row.guildId)!.send({ content: formatAudit(row), allowedMentions: { parse: [] } });
+          await db.update(auditLog).set({ postedAt: new Date() }).where(eq(auditLog.id, row.id));
         } catch (err) {
           log.error(`Posting audit entry ${row.id} failed`, err);
-          await ctx.db
+          failed.add(row.guildId);
+          await db
             .update(auditLog)
             .set({ postAttempts: sql`${auditLog.postAttempts} + 1` })
             .where(eq(auditLog.id, row.id));
-          break;
         }
       }
     } catch (err) {

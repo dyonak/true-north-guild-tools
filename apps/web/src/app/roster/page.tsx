@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { cleanOriginalOwner, listCatalog, searchRoster } from "@tn/core";
 import { RosterTable } from "@/components/RosterTable";
-import { getDb } from "@tn/db";
+import { scoped } from "@/lib/site";
 import { requireMember } from "@/lib/viewer";
 
 type SP = Record<string, string | string[] | undefined>;
@@ -14,7 +14,6 @@ const s = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ??
 export default async function Roster({ searchParams }: { searchParams: Promise<SP> }) {
   await requireMember();
   const sp = await searchParams;
-  const db = getDb();
   const filters = {
     classId: num(sp.classId),
     raceId: num(sp.raceId),
@@ -24,7 +23,7 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
     minSkill: num(sp.minSkill),
     includeDeparted: s(sp.departed) === "1",
   };
-  const [catalog, rows] = await Promise.all([listCatalog(db), searchRoster(db, filters)]);
+  const [catalog, rows] = await scoped((db) => Promise.all([listCatalog(db), searchRoster(db, filters)]));
   const skillName = filters.skillId ? catalog.skills.find((x) => x.id === filters.skillId)?.name : undefined;
 
   return (
