@@ -40,17 +40,46 @@ export async function closeDb() {
     await globalForDb.__tnDb.client.end({ timeout: 5 });
     globalForDb.__tnDb = undefined;
   }
+  for (const pool of globalForGuilds.__tnGuildPools?.values() ?? []) await pool.client.end({ timeout: 5 });
+  globalForGuilds.__tnGuildPools?.clear();
+}
+
+const globalForGuilds = globalThis as unknown as { __tnGuildPools?: Map<number, { db: Db; client: postgres.Sql }> };
+
+/**
+ * A small connection pool for one guild. Its connections log in already as
+ * the app role with the guild set (startup options), so queries need no
+ * per-request transaction or setup and can run in parallel.
+ */
+function guildPool(guildId: number): Db {
+  const pools = (globalForGuilds.__tnGuildPools ??= new Map());
+  let pool = pools.get(guildId);
+  if (!pool) {
+    const client = postgres(databaseUrl(), {
+      max: 4,
+      idle_timeout: 60,
+      onnotice: () => {},
+      connection: { options: `-c app.guild_id=${guildId} -c role=${APP_ROLE}` },
+    });
+    pool = { db: drizzle(client, { schema }), client };
+    pools.set(guildId, pool);
+  }
+  return pool.db;
 }
 
 /**
- * Runs fn in a transaction that belongs to one guild: inserts are stamped
- * with that guild and row-level security hides every other guild's rows.
+ * Runs fn as one guild: inserts are stamped with that guild and row-level
+ * security hides every other guild's rows. Writes that must be atomic open
+ * their own transaction, as core functions do.
+ *
+ * With an explicit db (migrations, tests) it runs in a transaction on that
+ * connection instead, setting the guild and role for the transaction.
  */
-export async function withGuild<T>(guildId: number, fn: (tx: Tx) => Promise<T>, db: Db = platformDb()): Promise<T> {
+export async function withGuild<T>(guildId: number, fn: (tx: Tx) => Promise<T>, db?: Db): Promise<T> {
   if (!Number.isInteger(guildId) || guildId <= 0) throw new Error(`Invalid guild id ${guildId}`);
+  if (!db) return fn(guildPool(guildId));
   return db.transaction(async (tx) => {
-    await tx.execute(sql`select set_config('app.guild_id', ${String(guildId)}, true)`);
-    await tx.execute(sql.raw(`set local role ${APP_ROLE}`));
+    await tx.execute(sql`select set_config('app.guild_id', ${String(guildId)}, true), set_config('role', ${APP_ROLE}, true)`);
     return fn(tx);
   });
 }
