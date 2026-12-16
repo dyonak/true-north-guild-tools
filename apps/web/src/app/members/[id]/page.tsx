@@ -74,7 +74,7 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
       </div>
 
       <h2>Characters</h2>
-      {isOfficer && viewer.discordId !== id ? <AddCharacterForm catalog={catalog} memberId={member.discordId} /> : null}
+      {isOfficer && viewer.discordId !== id ? <AddCharacterForm catalog={catalog} memberId={member.discordId} memberName={member.displayName} /> : null}
       <CharacterCards
         characters={characters}
         catalog={catalog}

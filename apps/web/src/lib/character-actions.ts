@@ -20,16 +20,32 @@ function id(fd: FormData, key = "id") {
   return n;
 }
 
+/** Reads a field the character form requires. Returns undefined when the field wasn't sent. */
+function requiredInt(fd: FormData, key: string, label: string): number | undefined {
+  const n = optInt(fd, key);
+  if (n === null) throw new UserError(`${label} is required.`);
+  return n;
+}
+
 export async function createCharacterAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireMember();
+    const level = requiredInt(fd, "level", "Level");
+    const classId = requiredInt(fd, "classId", "Class");
+    const raceId = requiredInt(fd, "raceId", "Race");
+    if (level === undefined) throw new UserError("Level is required.");
+    if (classId === undefined) throw new UserError("Class is required.");
+    if (raceId === undefined) throw new UserError("Race is required.");
+    const isOriginalOwner = fd.get("isOriginalOwner") === "on";
+    const originalOwner = isOriginalOwner ? null : str(fd, "originalOwner");
+    if (!isOriginalOwner && !originalOwner) throw new UserError("Enter the original owner's Discord handle.");
     const c = await createCharacter(getDb(), v.actor, {
       name: str(fd, "name") ?? "",
-      level: optInt(fd, "level") ?? null,
-      classId: optInt(fd, "classId") ?? null,
-      raceId: optInt(fd, "raceId") ?? null,
+      level,
+      classId,
+      raceId,
       memberId: str(fd, "memberId") || undefined,
-      originalOwner: str(fd, "originalOwner") || null,
+      originalOwner,
     });
     return `Added ${c.name}.`;
   }, PATHS);
@@ -38,11 +54,12 @@ export async function createCharacterAction(_: ActionState, fd: FormData): Promi
 export async function updateCharacterAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireMember();
+    // Only the fields sent are changed, so the card can save one field at a time.
+    // Names can't be changed from the web.
     const c = await updateCharacter(getDb(), v.actor, id(fd), {
-      name: str(fd, "name"),
-      level: optInt(fd, "level"),
-      classId: optInt(fd, "classId"),
-      raceId: optInt(fd, "raceId"),
+      level: requiredInt(fd, "level", "Level"),
+      classId: requiredInt(fd, "classId", "Class"),
+      raceId: requiredInt(fd, "raceId", "Race"),
       memberId: str(fd, "memberId") || undefined,
       originalOwner: fd.has("originalOwner") ? str(fd, "originalOwner") || null : undefined,
     });

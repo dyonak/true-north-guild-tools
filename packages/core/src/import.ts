@@ -3,7 +3,7 @@ import { and, asc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { characters, importRows, members, type Db } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import { normalizeCharacterName, resolveCatalog } from "./roster";
+import { cleanOriginalOwner, normalizeCharacterName, resolveCatalog } from "./roster";
 
 /** Minimal RFC 4180 CSV parser (quoted fields, escaped quotes, CRLF). */
 export function parseCsv(text: string): string[][] {
@@ -260,7 +260,7 @@ export async function applyImport(db: Db, actor: Actor, batchId: string) {
             note = `Unknown class "${row.className}" left blank`;
           }
         }
-        const owner = row.originalOwner?.trim();
+        const owner = cleanOriginalOwner(row.originalOwner);
         const originalOwner = owner && normalizeHandle(owner) !== normalizeHandle(row.discordHandle) ? owner : null;
         const [character] = await tx
           .insert(characters)

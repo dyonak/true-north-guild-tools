@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { listCatalog, searchRoster } from "@tn/core";
+import { cleanOriginalOwner, listCatalog, searchRoster } from "@tn/core";
+import { RosterTable } from "@/components/RosterTable";
 import { getDb } from "@tn/db";
 import { requireMember } from "@/lib/viewer";
 
@@ -85,36 +86,26 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
         {rows.length === 1000 ? " (first 1000 shown)" : ""}
       </p>
       <div className="panel" style={{ padding: 0, overflowX: "auto" }}>
-        <table>
-          <thead>
-            <tr>
-              <th>Character</th>
-              <th>Level</th>
-              <th>Class</th>
-              <th>Race</th>
-              {skillName ? <th>{skillName}</th> : null}
-              <th>Player</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  {r.name}
-                  {r.originalOwner ? <span className="muted small"> · orig. {r.originalOwner}</span> : null}
-                </td>
-                <td>{r.level ?? "—"}</td>
-                <td>{r.className ?? "—"}</td>
-                <td>{r.raceName ?? "—"}</td>
-                {skillName ? <td>{r.skillValue ?? "—"}</td> : null}
-                <td>
-                  <Link href={`/members/${r.memberId}`}>{r.memberName}</Link>
-                  {r.memberStatus === "departed" ? <span className="badge departed">departed</span> : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <RosterTable
+          skillName={skillName}
+          rows={rows.map((r) => {
+            const owner = cleanOriginalOwner(r.originalOwner);
+            const isCurrentPlayer =
+              !!owner && [r.memberUsername, r.memberName].some((n) => n?.toLowerCase() === owner.toLowerCase());
+            return {
+              id: r.id,
+              name: r.name,
+              level: r.level,
+              className: r.className,
+              raceName: r.raceName,
+              skillValue: r.skillValue ?? null,
+              memberId: r.memberId,
+              memberName: r.memberName,
+              memberDeparted: r.memberStatus === "departed",
+              originalOwner: isCurrentPlayer ? null : owner,
+            };
+          })}
+        />
       </div>
     </>
   );

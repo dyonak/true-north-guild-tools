@@ -132,11 +132,25 @@ export async function updateCatalogEntry(
 // ---------------------------------------------------------------------------
 
 export function normalizeCharacterName(raw: string): string {
-  const name = raw.trim().replace(/\s+/g, " ");
+  const trimmed = raw.trim().replace(/\s+/g, " ");
+  // The game requires names to start with a capital letter.
+  const name = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
   if (!NAME_RE.test(name)) {
     throw new UserError("Character names must be 3 to 32 letters (apostrophes, hyphens, and spaces allowed inside).");
   }
   return name;
+}
+
+const NOT_AN_OWNER = new Set(["yes", "no", "y", "n", "true", "false", "me", "self", "myself", "n/a", "na", "none", "-"]);
+
+/**
+ * Returns the original owner's handle, or null when the value isn't a real
+ * handle (blank, or a yes/no answer such as the sign-up sheet's "yes").
+ */
+export function cleanOriginalOwner(raw: string | null | undefined): string | null {
+  const v = raw?.trim().replace(/^@/, "");
+  if (!v || NOT_AN_OWNER.has(v.toLowerCase())) return null;
+  return v;
 }
 
 function checkLevel(level: number | null | undefined) {
@@ -272,7 +286,7 @@ export async function createCharacter(db: Db, actor: Actor, input: CharacterInpu
           classId: refs.classId ?? null,
           raceId: refs.raceId ?? null,
           memberId,
-          originalOwner: input.originalOwner?.trim() || null,
+          originalOwner: cleanOriginalOwner(input.originalOwner),
         })
         .returning();
     } catch (err) {
@@ -302,7 +316,7 @@ export async function updateCharacter(db: Db, actor: Actor, id: number, patch: C
     if ((patch.memberId !== undefined && patch.memberId !== current.memberId) && !actor.access?.isOfficer) {
       throw new PermissionError("Only officers can change who plays a character.");
     }
-    if (patch.originalOwner !== undefined && (patch.originalOwner || null) !== current.originalOwner && !actor.access?.isOfficer) {
+    if (patch.originalOwner !== undefined && cleanOriginalOwner(patch.originalOwner) !== current.originalOwner && !actor.access?.isOfficer) {
       throw new PermissionError("Only officers can change the original owner.");
     }
     const set: Partial<typeof characters.$inferInsert> = {};
@@ -322,8 +336,8 @@ export async function updateCharacter(db: Db, actor: Actor, id: number, patch: C
       if (!owner) throw new UserError("That person isn't on the roster yet.");
       set.memberId = patch.memberId;
     }
-    if (patch.originalOwner !== undefined && (patch.originalOwner?.trim() || null) !== current.originalOwner) {
-      set.originalOwner = patch.originalOwner?.trim() || null;
+    if (patch.originalOwner !== undefined && cleanOriginalOwner(patch.originalOwner) !== current.originalOwner) {
+      set.originalOwner = cleanOriginalOwner(patch.originalOwner);
     }
     if (Object.keys(set).length === 0) return current;
     try {
