@@ -512,6 +512,8 @@ export const eventTemplates = pgTable(
     categoryId: integer("category_id").references(() => eventCategories.id),
     mobId: integer("mob_id").references(() => mobs.id),
     description: text("description"),
+    /** Events of this type must name a mob (e.g. a triggered boss raid). */
+    requiresMob: boolean("requires_mob").notNull().default(false),
     /** Default role slots: [{ groupId, required, allowed }] (allowed null = no limit). */
     roleSlots: jsonb("role_slots").notNull().default([]),
     /** Optional limit on Going signups. */

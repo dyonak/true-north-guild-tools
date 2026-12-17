@@ -78,6 +78,7 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
   if (title.length < 2 || title.length > 80) throw new UserError("Give the event a title (2 to 80 characters) or pick an event type.");
   const mobId = input.mobId ?? null;
   if (mobId !== null && !(await getMob(db, mobId))) throw new UserError("Mob not found.");
+  if (type?.requiresMob && mobId === null) throw new UserError(`${type.name} events need a mob. Pick one.`);
   if (typeof input.imageId === "number" && !(await db.select({ id: eventImages.id }).from(eventImages).where(eq(eventImages.id, input.imageId))).length) throw new UserError("Image not found.");
   if (input.voiceChannelId && !/^\d{17,20}$/.test(input.voiceChannelId)) throw new UserError("Pick a voice channel from the list.");
   const groups = new Set((await listClassGroups(db)).map((g) => g.id));

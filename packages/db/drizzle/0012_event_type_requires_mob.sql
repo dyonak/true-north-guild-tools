@@ -1,0 +1,1 @@
+ALTER TABLE "event_templates" ADD COLUMN "requires_mob" boolean DEFAULT false NOT NULL;
