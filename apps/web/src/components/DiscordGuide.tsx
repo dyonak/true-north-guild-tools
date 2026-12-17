@@ -1,0 +1,126 @@
+type GuideCommand = { command: string; what: string; example: string; note?: string };
+type GuideSection = { title: string; commands: GuideCommand[] };
+
+/** Every slash command the bot registers, with a usage example. Keep in sync with apps/bot/src/commands. */
+const GUIDE: GuideSection[] = [
+  {
+    title: "Characters",
+    commands: [
+      {
+        command: "/character add",
+        what: "Add a character. Class, race, and level are optional.",
+        example: "/character add name:Thorin class:Fighter race:Dwarf level:12",
+        note: "Officers can add player:@someone to add a character for another member.",
+      },
+      {
+        command: "/character edit",
+        what: "Change a character's name, class, race, or level. Only the fields you fill in change.",
+        example: "/character edit character:Thorin level:15",
+        note: "Officers can add player:@someone to move the character to another member.",
+      },
+      {
+        command: "/character remove",
+        what: "Remove one of your characters from the roster.",
+        example: "/character remove character:Thorin",
+      },
+      {
+        command: "/character list",
+        what: "List characters with their keys and skills. Shows yours unless you pick a player.",
+        example: "/character list player:@Kaela",
+      },
+    ],
+  },
+  {
+    title: "Skills",
+    commands: [
+      {
+        command: "/character skill set",
+        what: "Set a tradeskill value on a character. Setting it again overwrites the old value.",
+        example: "/character skill set character:Thorin skill:Carpentry value:186",
+      },
+      {
+        command: "/character skill remove",
+        what: "Remove a skill from a character.",
+        example: "/character skill remove character:Thorin skill:Carpentry",
+      },
+    ],
+  },
+  {
+    title: "Keys",
+    commands: [
+      {
+        command: "/character key add",
+        what: "Mark that a character holds a key.",
+        example: "/character key add character:Thorin key:Crypt Key",
+      },
+      {
+        command: "/character key remove",
+        what: "Remove a key from a character.",
+        example: "/character key remove character:Thorin key:Crypt Key",
+      },
+      {
+        command: "/character key list",
+        what: "List the guild's keys with their wiki links. Raid keys are marked with crossed swords.",
+        example: "/character key list",
+        note: "Officers add and edit the key list on the website under Admin > Taxonomy.",
+      },
+    ],
+  },
+  {
+    title: "Lookup",
+    commands: [
+      {
+        command: "/who",
+        what: "Look up a guild member by Discord name or by any of their character names.",
+        example: "/who name:Thorin",
+      },
+    ],
+  },
+];
+
+export function DiscordGuide() {
+  return (
+    <div className="panel">
+      <h2 style={{ marginTop: 0 }}>Discord guide</h2>
+      <p className="muted">
+        These commands work in any channel, and only you see the bot&apos;s reply. Start typing a command and Discord
+        suggests the options; character, class, race, skill, and key names autocomplete as you type. You can change your own characters; officers can change anyone&apos;s.
+      </p>
+      {GUIDE.map((section) => (
+        <section key={section.title} className="guide-section">
+          <h3>{section.title}</h3>
+          <table className="guide-table">
+            <colgroup>
+              <col style={{ width: "22%" }} />
+              <col style={{ width: "40%" }} />
+              <col />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Command</th>
+                <th>What it does</th>
+                <th>Example</th>
+              </tr>
+            </thead>
+            <tbody>
+              {section.commands.map((c) => (
+                <tr key={c.command}>
+                  <td className="nowrap">
+                    <code>{c.command}</code>
+                  </td>
+                  <td>
+                    {c.what}
+                    {c.note ? <div className="muted small">{c.note}</div> : null}
+                  </td>
+                  <td>
+                    <code>{c.example}</code>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ))}
+    </div>
+  );
+}

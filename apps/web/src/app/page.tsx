@@ -2,6 +2,7 @@ import Link from "next/link";
 import { count, eq, and, isNull } from "drizzle-orm";
 import { characters, classes, members, races } from "@tn/db";
 import { PieChart } from "@/components/PieChart";
+import { DiscordGuide } from "@/components/DiscordGuide";
 import { signIn } from "@/auth";
 import { headers } from "next/headers";
 import { loadConfig } from "@tn/config";
@@ -129,13 +130,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<SP>
           {noRace?.value ? <p className="muted small pie-note">{noRace.value} without a race not shown.</p> : null}
         </div>
       </div>
-      <div className="panel">
-        <h2 style={{ marginTop: 0 }}>In Discord</h2>
-        <p className="muted">
-          <code>/character add</code>, <code>/character edit</code>, <code>/character skill set</code>, and{" "}
-          <code>/who name</code> work in any channel.
-        </p>
-      </div>
+      <DiscordGuide />
     </>
   );
 }
