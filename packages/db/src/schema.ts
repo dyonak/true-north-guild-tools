@@ -482,7 +482,15 @@ export const mobs = pgTable(
     id: serial("id").primaryKey(),
     guildId: guildId(),
     name: text("name").notNull(),
-    respawnMinutes: integer("respawn_minutes").notNull(),
+    /** Page on monstersandmemories.wiki or the Miraheze wiki; loot is read from it. */
+    wikiUrl: text("wiki_url"),
+    /** Loot read from the wiki page: [{ name, url, section }]. */
+    loot: jsonb("loot").notNull().default([]),
+    lootFetchedAt: ts("loot_fetched_at"),
+    /** Why the last loot lookup failed (null when it worked). */
+    lootError: text("loot_error"),
+    /** Respawn timing, for mob timers later. */
+    respawnMinutes: integer("respawn_minutes"),
     varianceMinutes: integer("variance_minutes").notNull().default(0),
     lastDeathAt: ts("last_death_at"),
     lastDeathBy: discordId("last_death_by"),
@@ -545,6 +553,8 @@ export const events = pgTable("events", {
   title: text("title").notNull(),
   templateId: integer("template_id").references(() => eventTemplates.id),
   seriesId: integer("series_id").references(() => eventSeries.id),
+  /** Optional mob this event is for. */
+  mobId: integer("mob_id").references(() => mobs.id),
   description: text("description"),
   /** Payout rule copied at creation; null until DKP arrives. */
   payoutMode: payoutModeEnum("payout_mode"),

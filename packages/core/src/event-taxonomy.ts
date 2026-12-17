@@ -1,5 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import { classes, classGroups, eventTemplates, type Tx } from "@tn/db";
+import { classes, classGroups, eventTemplates, mobs, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
 
@@ -154,13 +154,18 @@ export interface EventTypeInput {
   description?: string | null;
   roleSlots: RoleSlot[];
   signupCap: number | null;
+  /** Optional mob events of this type are for. */
+  mobId?: number | null;
   active?: boolean;
 }
 
 export async function saveEventType(db: Tx, actor: Actor, id: number | null, input: EventTypeInput) {
   requireOfficer(actor);
+  const mobId = input.mobId ?? null;
+  if (mobId !== null && !(await db.select({ id: mobs.id }).from(mobs).where(eq(mobs.id, mobId))).length) throw new UserError("Mob not found.");
   const values = {
     name: cleanName(input.name, "Event type"),
+    mobId,
     description: input.description?.trim().slice(0, 1000) || null,
     roleSlots: await cleanRoleSlots(db, input.roleSlots),
     signupCap: cleanCap(input.signupCap),
@@ -183,7 +188,7 @@ export async function saveEventType(db: Tx, actor: Actor, id: number | null, inp
       summary: `${actor.name} ${verb} the event type ${values.name}`,
       entityType: "event_type",
       entityId: id,
-      before: { name: before.name, description: before.description, roleSlots: before.roleSlots, signupCap: before.signupCap, active: before.active },
+      before: { name: before.name, mobId: before.mobId, description: before.description, roleSlots: before.roleSlots, signupCap: before.signupCap, active: before.active },
       after: values,
     });
     return row!;

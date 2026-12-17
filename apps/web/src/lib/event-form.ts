@@ -22,6 +22,12 @@ export function readRoleSlots(fd: FormData): RoleSlot[] {
   return [...out.values()];
 }
 
+/** Reads the optional mobId field (blank = no mob). */
+export function readMobId(fd: FormData): number | null {
+  const v = str(fd, "mobId");
+  return v ? Number(v) : null;
+}
+
 export function readCap(fd: FormData): number | null {
   const v = str(fd, "signupCap");
   if (!v) return null;

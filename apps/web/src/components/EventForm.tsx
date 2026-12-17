@@ -1,10 +1,11 @@
-import type { ClassGroup, EventType, RoleSlot } from "@tn/core";
+import type { ClassGroup, EventType, Mob, RoleSlot } from "@tn/core";
 import { ActionForm, Submit, type ActionState } from "./ActionForm";
 import { RoleSlotsFields } from "./RoleSlotsFields";
 
 export interface EventFormValues {
   id?: number;
   typeId: number | null;
+  mobId: number | null;
   title: string;
   description: string;
   date: string;
@@ -20,6 +21,7 @@ export function EventForm({
   action,
   values,
   types,
+  mobs,
   groups,
   classList,
   voiceChannels,
@@ -31,6 +33,7 @@ export function EventForm({
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   values: EventFormValues;
   types: EventType[];
+  mobs: Pick<Mob, "id" | "name" | "active">[];
   groups: ClassGroup[];
   classList: { id: number; name: string }[];
   voiceChannels: { id: string; name: string }[] | null;
@@ -49,6 +52,19 @@ export function EventForm({
           <label className="grow">
             Title
             <input name="title" defaultValue={values.title} required maxLength={80} />
+          </label>
+          <label>
+            Mob (optional)
+            <select name="mobId" defaultValue={values.mobId ?? ""}>
+              <option value="">(none)</option>
+              {mobs
+                .filter((m) => m.active || m.id === values.mobId)
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+            </select>
           </label>
           {values.typeId ? <span className="muted small">Type: {types.find((t) => t.id === values.typeId)?.name ?? "retired type"}</span> : null}
         </div>

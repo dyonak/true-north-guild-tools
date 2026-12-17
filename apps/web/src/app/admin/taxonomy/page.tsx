@@ -1,4 +1,5 @@
-import { featureEnabled, listCatalog, listClassGroups, listEventTypes, MAX_KEY_DESCRIPTION, type ClassGroup, type EventType } from "@tn/core";
+import Link from "next/link";
+import { featureEnabled, listCatalog, listClassGroups, listEventTypes, listMobs, MAX_KEY_DESCRIPTION, type ClassGroup, type EventType, type LootItem, type Mob } from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
@@ -8,11 +9,14 @@ import {
   addClassGroupAction,
   addEntryAction,
   addKeyEntryAction,
+  addMobAction,
+  refreshMobLootAction,
   saveEventTypeAction,
   setClassGroupAction,
   updateClassGroupAction,
   updateEntryAction,
   updateKeyEntryAction,
+  updateMobAction,
 } from "./actions";
 
 const CATS = ["crafting", "gathering", "refining", "utility"] as const;
@@ -187,7 +191,7 @@ function EventRolesSection({ groups, classList }: { groups: ClassGroup[]; classL
   const active = groups.filter((g) => g.active);
   const fallback = groups.find((g) => g.isDefault);
   return (
-    <div className="grid">
+    <div className="grid-2">
       <div className="panel">
         <h3 style={{ marginTop: 0 }}>Roles</h3>
         <ActionForm action={addClassGroupAction} resetOnSuccess>
@@ -263,7 +267,27 @@ function EventRolesSection({ groups, classList }: { groups: ClassGroup[]; classL
   );
 }
 
-function EventTypeForm({ type, groups }: { type?: EventType; groups: ClassGroup[] }) {
+type MobOption = Pick<Mob, "id" | "name" | "active">;
+
+function MobSelect({ mobs, value }: { mobs: MobOption[]; value: number | null }) {
+  return (
+    <label>
+      Mob (optional)
+      <select name="mobId" defaultValue={value ?? ""}>
+        <option value="">(none)</option>
+        {mobs
+          .filter((m) => m.active || m.id === value)
+          .map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+      </select>
+    </label>
+  );
+}
+
+function EventTypeForm({ type, groups, mobs }: { type?: EventType; groups: ClassGroup[]; mobs: MobOption[] }) {
   return (
     <ActionForm action={saveEventTypeAction} resetOnSuccess={!type}>
       {type ? <input type="hidden" name="id" value={type.id} /> : null}
@@ -272,6 +296,7 @@ function EventTypeForm({ type, groups }: { type?: EventType; groups: ClassGroup[
           Name
           <input name="name" defaultValue={type?.name ?? ""} required maxLength={40} />
         </label>
+        <MobSelect mobs={mobs} value={type?.mobId ?? null} />
         <label>
           Signup cap
           <input name="signupCap" type="number" min={1} max={500} defaultValue={type?.signupCap ?? ""} placeholder="none" />
@@ -287,12 +312,12 @@ function EventTypeForm({ type, groups }: { type?: EventType; groups: ClassGroup[
   );
 }
 
-function EventTypesSection({ types, groups }: { types: EventType[]; groups: ClassGroup[] }) {
+function EventTypesSection({ types, groups, mobs }: { types: EventType[]; groups: ClassGroup[]; mobs: MobOption[] }) {
   return (
     <>
       <div className="panel">
         <h3 style={{ marginTop: 0 }}>New event type</h3>
-        <EventTypeForm groups={groups} />
+        <EventTypeForm groups={groups} mobs={mobs} />
         <p className="muted small">
           An event type is a starting point: creating an event from it copies its roles and cap, which can then be changed for
           that event. Leave Allowed blank for no limit.
@@ -303,9 +328,10 @@ function EventTypesSection({ types, groups }: { types: EventType[]; groups: Clas
           <summary>
             <strong>{t.name}</strong>
             {!t.active ? <span className="badge">retired</span> : null}
+            {t.mobId ? <span className="muted small"> · {mobs.find((m) => m.id === t.mobId)?.name ?? "?"}</span> : null}
             <span className="muted small"> · {t.roleSlots.length ? t.roleSlots.map((s) => `${groups.find((g) => g.id === s.groupId)?.name ?? "?"} ${s.required}${s.allowed !== null ? `-${s.allowed}` : "+"}`).join(", ") : "no role slots"}{t.signupCap ? ` · cap ${t.signupCap}` : ""}</span>
           </summary>
-          <EventTypeForm type={t} groups={groups} />
+          <EventTypeForm type={t} groups={groups} mobs={mobs} />
           <ActionForm action={saveEventTypeAction}>
             <input type="hidden" name="id" value={t.id} />
             <input type="hidden" name="op" value={t.active ? "retire" : "restore"} />
@@ -317,33 +343,181 @@ function EventTypesSection({ types, groups }: { types: EventType[]; groups: Clas
   );
 }
 
-export default async function CatalogPage() {
+function LootList({ loot }: { loot: LootItem[] }) {
+  const bySection = new Map<string, LootItem[]>();
+  for (const l of loot) bySection.set(l.section, [...(bySection.get(l.section) ?? []), l]);
+  return (
+    <>
+      {[...bySection.entries()].map(([section, items]) => (
+        <div key={section} className="loot-group">
+          <span className="muted small">{section}</span>
+          <ul className="skills">
+            {items.map((l) => (
+              <li key={l.url}>
+                <a href={l.url} target="_blank" rel="noopener noreferrer">
+                  {l.name}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function MobCard({ mob }: { mob: Mob }) {
+  return (
+    <div className="panel mob">
+      <div className="row" style={{ alignItems: "center" }}>
+        <strong>
+          {mob.wikiUrl ? (
+            <a href={mob.wikiUrl} target="_blank" rel="noopener noreferrer">
+              {mob.name}
+            </a>
+          ) : (
+            mob.name
+          )}
+        </strong>
+        {!mob.active ? <span className="badge">retired</span> : null}
+        <span className="muted small">
+          {mob.wikiUrl ? (mob.lootFetchedAt ? `${mob.loot.length} loot item${mob.loot.length === 1 ? "" : "s"} from the wiki` : "loot not read yet") : "no wiki link"}
+        </span>
+      </div>
+      {mob.lootError ? <p className="msg error small">Couldn&apos;t read loot: {mob.lootError}</p> : null}
+      {mob.loot.length ? <LootList loot={mob.loot} /> : mob.wikiUrl && mob.lootFetchedAt ? <p className="muted small">The wiki page lists no loot.</p> : null}
+      <details>
+        <summary>Edit</summary>
+        <ActionForm action={updateMobAction}>
+          <input type="hidden" name="id" value={mob.id} />
+          <input type="hidden" name="fields" value="1" />
+          <div className="row">
+            <input name="name" defaultValue={mob.name} aria-label="Mob name" required maxLength={80} />
+            <input name="wikiUrl" type="url" defaultValue={mob.wikiUrl ?? ""} aria-label="Wiki link" placeholder="Wiki link (optional)" className="wiki-url" />
+            <Submit className="secondary small">Save</Submit>
+          </div>
+        </ActionForm>
+        <div className="row" style={{ marginTop: "0.5rem" }}>
+          {mob.wikiUrl ? (
+            <ActionForm action={refreshMobLootAction}>
+              <input type="hidden" name="id" value={mob.id} />
+              <Submit className="secondary small">Refresh loot</Submit>
+            </ActionForm>
+          ) : null}
+          <ActionForm action={updateMobAction}>
+            <input type="hidden" name="id" value={mob.id} />
+            <input type="hidden" name="active" value={mob.active ? "0" : "1"} />
+            {mob.active ? <Submit className="secondary small">Retire</Submit> : <Submit className="small">Restore</Submit>}
+          </ActionForm>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function MobsSection({ mobs }: { mobs: Mob[] }) {
+  return (
+    <>
+      <div className="panel">
+        <ActionForm action={addMobAction} resetOnSuccess>
+          <div className="row">
+            <label>
+              New mob
+              <input name="name" required maxLength={80} />
+            </label>
+            <label className="grow">
+              Wiki link (optional)
+              <input name="wikiUrl" type="url" placeholder="https://monstersandmemories.wiki/npcs/..." />
+            </label>
+            <Submit>Add</Submit>
+          </div>
+        </ActionForm>
+        <p className="muted small">
+          Link a mob&apos;s page on monstersandmemories.wiki or monstersandmemories.miraheze.org and its loot is read from the
+          page when you save. Use Refresh loot after the wiki changes. Events and event types can be tied to a mob.
+        </p>
+      </div>
+      {mobs.length ? mobs.map((m) => <MobCard key={m.id} mob={m} />) : <p className="muted">No mobs yet.</p>}
+    </>
+  );
+}
+
+/** A collapsible Taxonomy section, closed until opened. */
+function Fold({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
+  return (
+    <details className="fold">
+      <summary>
+        <h2>
+          {title}
+          {count !== undefined ? <span className="muted small"> ({count})</span> : null}
+        </h2>
+      </summary>
+      <div className="fold-body">{children}</div>
+    </details>
+  );
+}
+
+type Tab = "raids" | "general";
+
+export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const viewer = await requireOfficer();
+  const sp = await searchParams;
+  const tab: Tab = sp.tab === "general" ? "general" : "raids";
   const events = featureEnabled(viewer.guild.settings, "events", viewer.access);
-  const [catalog, groups, types] = await scoped((db) =>
-    Promise.all([listCatalog(db, { includeInactive: true }), listClassGroups(db, { includeInactive: true }), listEventTypes(db, { includeInactive: true })]),
+  const [catalog, groups, types, mobs] = await scoped((db) =>
+    Promise.all([
+      listCatalog(db, { includeInactive: true }),
+      listClassGroups(db, { includeInactive: true }),
+      listEventTypes(db, { includeInactive: true }),
+      listMobs(db, { includeInactive: true }),
+    ]),
   );
   const activeGroups = groups.filter((g) => g.active);
   return (
     <>
       <h1>Taxonomy</h1>
-      <h2>Keys</h2>
-      <KeysSection entries={catalog.keys} />
-      {events ? (
+      <nav className="subtabs inner" aria-label="Taxonomy">
+        <Link href="/admin/taxonomy?tab=raids" className={tab === "raids" ? "active" : undefined} aria-current={tab === "raids" ? "page" : undefined}>
+          Raids &amp; Events
+        </Link>
+        <Link href="/admin/taxonomy?tab=general" className={tab === "general" ? "active" : undefined} aria-current={tab === "general" ? "page" : undefined}>
+          General
+        </Link>
+      </nav>
+      {tab === "raids" ? (
         <>
-          <h2>Event roles</h2>
-          <EventRolesSection groups={groups} classList={catalog.classes} />
-          <h2>Event types</h2>
-          <EventTypesSection types={types} groups={activeGroups} />
+          <Fold title="Mobs" count={mobs.filter((m) => m.active).length}>
+            <MobsSection mobs={mobs} />
+          </Fold>
+          {events ? (
+            <>
+              <Fold title="Event types" count={types.filter((t) => t.active).length}>
+                <EventTypesSection types={types} groups={activeGroups} mobs={mobs} />
+              </Fold>
+              <Fold title="Event roles">
+                <EventRolesSection groups={groups} classList={catalog.classes} />
+              </Fold>
+            </>
+          ) : (
+            <p className="muted small">Event types and event roles show here once events are turned on for you in Settings.</p>
+          )}
         </>
-      ) : null}
-      <h2>Classes &amp; races</h2>
-      <div className="grid">
-        <Section title="Classes" kind="class" entries={catalog.classes} />
-        <Section title="Races" kind="race" entries={catalog.races} />
-      </div>
-      <h2>Tradeskills</h2>
-      <Section kind="skill" entries={catalog.skills} />
+      ) : (
+        <>
+          <Fold title="Classes & races">
+            <div className="grid-2">
+              <Section title="Classes" kind="class" entries={catalog.classes} />
+              <Section title="Races" kind="race" entries={catalog.races} />
+            </div>
+          </Fold>
+          <Fold title="Keys" count={catalog.keys.filter((k) => k.active).length}>
+            <KeysSection entries={catalog.keys} />
+          </Fold>
+          <Fold title="Tradeskills">
+            <Section kind="skill" entries={catalog.skills} />
+          </Fold>
+        </>
+      )}
     </>
   );
 }

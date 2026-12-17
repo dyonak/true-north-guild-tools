@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { listCatalog, listClassGroups, listEventTypes, toZonedInputs } from "@tn/core";
+import { listCatalog, listClassGroups, listEventTypes, listMobs, toZonedInputs } from "@tn/core";
 import { EventForm } from "@/components/EventForm";
 import { discordServerInfo } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
@@ -10,8 +10,9 @@ export default async function NewEventPage({ searchParams }: { searchParams: Pro
   const viewer = await requireEventCreator();
   const { guild } = viewer;
   const sp = await searchParams;
-  const [types, groups, catalog, discord] = await Promise.all([
+  const [types, mobs, groups, catalog, discord] = await Promise.all([
     scoped((db) => listEventTypes(db)),
+    scoped((db) => listMobs(db)),
     scoped((db) => listClassGroups(db)),
     scoped((db) => listCatalog(db)),
     discordServerInfo(guild),
@@ -46,11 +47,13 @@ export default async function NewEventPage({ searchParams }: { searchParams: Pro
         mode="create"
         timezone={guild.timezone}
         types={types}
+        mobs={mobs}
         groups={groups}
         classList={catalog.classes}
         voiceChannels={discord ? discord.channels.filter((c) => c.type === 2 || c.type === 13) : null}
         values={{
           typeId: type?.id ?? null,
+          mobId: type?.mobId ?? null,
           title: type?.name ?? "",
           description: type?.description ?? "",
           date: tomorrow.date,

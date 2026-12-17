@@ -4,16 +4,21 @@ import {
   addCatalogEntry,
   addClassGroup,
   addKeyEntry,
+  addMob,
+  getMob,
+  lookupMobLoot,
   saveEventType,
+  saveMobLoot,
   setClassGroup,
   setEventTypeActive,
   updateCatalogEntry,
   updateClassGroup,
   updateKeyEntry,
+  updateMob,
   UserError,
   type CatalogKind,
 } from "@tn/core";
-import { readCap, readRoleSlots } from "@/lib/event-form";
+import { readCap, readMobId, readRoleSlots } from "@/lib/event-form";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireOfficer } from "@/lib/viewer";
 import { scoped } from "@/lib/site";
@@ -132,8 +137,60 @@ export async function saveEventTypeAction(_: ActionState, fd: FormData): Promise
         description: str(fd, "description"),
         roleSlots: readRoleSlots(fd),
         signupCap: readCap(fd),
+        mobId: readMobId(fd),
       }),
     );
     return id ? `Saved ${row.name}.` : `Added ${row.name}.`;
+  }, ["/"]);
+}
+
+// ---------------------------------------------------------------------------
+// Mobs
+// ---------------------------------------------------------------------------
+
+/** Reads loot from the wiki and stores it; returns a sentence for the officer. */
+async function readLoot(actor: Parameters<typeof saveMobLoot>[1], id: number, name: string, wikiUrl: string) {
+  const result = await lookupMobLoot(wikiUrl);
+  await scoped((db) => saveMobLoot(db, actor, id, result));
+  if ("error" in result) return `Saved ${name}, but its loot couldn't be read: ${result.error}`;
+  return `Saved ${name} with ${result.loot.length} loot item${result.loot.length === 1 ? "" : "s"} from the wiki.`;
+}
+
+export async function addMobAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const mob = await scoped((db) => addMob(db, v.actor, { name: str(fd, "name") ?? "", wikiUrl: str(fd, "wikiUrl") ?? null }));
+    if (!mob.wikiUrl) return `Added ${mob.name}.`;
+    return readLoot(v.actor, mob.id, mob.name, mob.wikiUrl);
+  }, ["/"]);
+}
+
+export async function updateMobAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const id = Number(str(fd, "id"));
+    const active = str(fd, "active");
+    // The edit form always sends "fields"; the retire button sends only "active".
+    const editing = fd.has("fields");
+    const { mob, linkChanged } = await scoped((db) =>
+      updateMob(db, v.actor, id, {
+        name: editing ? (str(fd, "name") ?? "") : undefined,
+        wikiUrl: editing ? (str(fd, "wikiUrl") ?? null) : undefined,
+        active: active === undefined ? undefined : active === "1",
+      }),
+    );
+    // Saving re-reads loot when the link changed or loot was never read.
+    if (editing && mob.wikiUrl && (linkChanged || !mob.lootFetchedAt || mob.lootError)) return readLoot(v.actor, mob.id, mob.name, mob.wikiUrl);
+    return "Saved.";
+  }, ["/"]);
+}
+
+export async function refreshMobLootAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const mob = await scoped((db) => getMob(db, Number(str(fd, "id"))));
+    if (!mob) throw new UserError("That mob no longer exists.");
+    if (!mob.wikiUrl) throw new UserError(`${mob.name} has no wiki link.`);
+    return readLoot(v.actor, mob.id, mob.name, mob.wikiUrl);
   }, ["/"]);
 }
