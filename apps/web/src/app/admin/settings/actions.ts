@@ -52,6 +52,8 @@ export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<
       events: {
         archiveDays: int(fd, "events.archiveDays", "Days before archiving"),
         reminderMinutes: int(fd, "events.reminderMinutes", "Reminder lead time"),
+        discordEvents: fd.get("events.discordEvents") === "on",
+        discordEventsForTests: fd.get("events.discordEventsForTests") === "on",
       },
       guildLeaders: leaders === undefined ? current.guildLeaders : parseIdList(leaders),
       guildAdmins: admins === undefined ? current.guildAdmins : parseIdList(admins),

@@ -55,6 +55,10 @@ const eventOptionsSchema = z
     archiveDays: z.number().int().min(1).max(45).default(14),
     /** Minutes before start to ping members marked Going or Tentative (0 = off). */
     reminderMinutes: z.number().int().min(0).max(240).default(15),
+    /** Also create a Discord event (the server's Events list) for each event. */
+    discordEvents: z.boolean().default(true),
+    /** Create Discord events for test events too. Everyone in the server can see Discord events. */
+    discordEventsForTests: z.boolean().default(false),
   })
   .prefault({});
 

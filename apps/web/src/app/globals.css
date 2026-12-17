@@ -171,6 +171,13 @@ details.fold > .fold-body { padding: 0.25rem 0 1rem; }
 .loot-group { margin-top: 0.35rem; }
 .loot-group .skills { margin: 0.2rem 0 0; }
 .loot-group .skills li { padding: 0.1rem 0.5rem; }
+
+.event-image {
+  max-width: 240px;
+  max-height: 96px;
+  border-radius: 6px;
+  object-fit: cover;
+}
 .items td { vertical-align: top; }
 /* Item hover card */
 .item-link { position: relative; display: inline-block; }

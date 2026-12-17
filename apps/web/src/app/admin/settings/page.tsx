@@ -225,6 +225,20 @@ export default async function SettingsPage() {
               <input name="events.reminderMinutes" type="number" min={0} max={240} defaultValue={s.events.reminderMinutes} required />
             </label>
           </div>
+          <div className="row">
+            <label className="check">
+              <input type="checkbox" name="events.discordEvents" defaultChecked={s.events.discordEvents} /> Also add each event to
+              Discord&apos;s Events list
+            </label>
+            <label className="check">
+              <input type="checkbox" name="events.discordEventsForTests" defaultChecked={s.events.discordEventsForTests} /> Do it for
+              test events too (everyone in the server sees Discord events)
+            </label>
+          </div>
+          <p className="small muted">
+            The Discord event links to the event channel for signups. Discord can&apos;t turn off its Interested button, so anyone
+            who clicks it without signing up gets a DM pointing them to the channel.
+          </p>
           <p className="small muted">
             Archiving posts a summary to the archive channel, then deletes the event channel. If no archive channel is set, the bot
             creates one in the event category.

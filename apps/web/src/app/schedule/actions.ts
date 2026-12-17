@@ -7,6 +7,7 @@ import {
   createEvent,
   officerUpdateSignup,
   parseZonedDateTime,
+  saveEventImage,
   setTickAttendance,
   stopRepeat,
   updateEvent,
@@ -36,11 +37,23 @@ function readEvent(fd: FormData, timezone: string): EventInput {
   };
 }
 
+/** The uploaded image: a new image id, null to remove it, or undefined to keep the current one. */
+async function readImage(fd: FormData, actor: Parameters<typeof saveEventImage>[1]): Promise<number | null | undefined> {
+  const file = fd.get("image");
+  if (file instanceof File && file.size > 0) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return scoped((db) => saveEventImage(db, actor, { contentType: file.type, bytes }));
+  }
+  return fd.get("removeImage") === "on" ? null : undefined;
+}
+
 export async function createEventAction(_: ActionState, fd: FormData): Promise<ActionState> {
   let id: number | undefined;
   const result = await runAction(async () => {
     const v = await requireEventCreator();
-    const ev = await scoped((db) => createEvent(db, v.actor, v.guild, readEvent(fd, v.guild.timezone)));
+    const input = readEvent(fd, v.guild.timezone);
+    const imageId = (await readImage(fd, v.actor)) ?? null;
+    const ev = await scoped((db) => createEvent(db, v.actor, v.guild, { ...input, imageId }));
     id = ev.id;
     return "Event created.";
   }, ["/schedule"]);
@@ -52,7 +65,9 @@ export async function updateEventAction(_: ActionState, fd: FormData): Promise<A
   return runAction(async () => {
     const v = await requireEventCreator();
     const id = Number(str(fd, "id"));
-    await scoped((db) => updateEvent(db, v.actor, v.guild, id, readEvent(fd, v.guild.timezone), fd.get("applyToSeries") === "on"));
+    const input = readEvent(fd, v.guild.timezone);
+    const imageId = await readImage(fd, v.actor);
+    await scoped((db) => updateEvent(db, v.actor, v.guild, id, { ...input, imageId }, fd.get("applyToSeries") === "on"));
     return "Saved. The Discord panel updates within a minute.";
   }, ["/schedule"]);
 }

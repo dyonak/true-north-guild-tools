@@ -45,6 +45,7 @@ export default async function NewEventPage() {
           roleSlots: [],
           signupCap: null,
           groupOverrides: {},
+          imageId: null,
         }}
       />
     </>
