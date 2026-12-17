@@ -18,7 +18,6 @@ import {
   UserError,
   type CatalogKind,
 } from "@tn/core";
-import { readCap, readMobId, readRoleSlots } from "@/lib/event-form";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireOfficer } from "@/lib/viewer";
 import { scoped } from "@/lib/site";
@@ -135,9 +134,6 @@ export async function saveEventTypeAction(_: ActionState, fd: FormData): Promise
       saveEventType(db, v.actor, id ? Number(id) : null, {
         name: str(fd, "name") ?? "",
         description: str(fd, "description"),
-        roleSlots: readRoleSlots(fd),
-        signupCap: readCap(fd),
-        mobId: readMobId(fd),
       }),
     );
     return id ? `Saved ${row.name}.` : `Added ${row.name}.`;

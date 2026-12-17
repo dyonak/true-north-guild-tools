@@ -69,9 +69,11 @@ export interface EventInput extends EventConfig {
 }
 
 async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
-  const title = input.title.trim().replace(/\s+/g, " ");
-  if (title.length < 2 || title.length > 80) throw new UserError("Event titles are 2 to 80 characters.");
-  if (input.typeId !== null && !(await getEventType(db, input.typeId))) throw new UserError("Event type not found.");
+  const type = input.typeId !== null ? await getEventType(db, input.typeId) : null;
+  if (input.typeId !== null && !type) throw new UserError("Event type not found.");
+  // A blank title takes the event type's name.
+  const title = (input.title.trim() || type?.name || "").replace(/\s+/g, " ");
+  if (title.length < 2 || title.length > 80) throw new UserError("Give the event a title (2 to 80 characters) or pick an event type.");
   const mobId = input.mobId ?? null;
   if (mobId !== null && !(await getMob(db, mobId))) throw new UserError("Mob not found.");
   if (input.voiceChannelId && !/^\d{17,20}$/.test(input.voiceChannelId)) throw new UserError("Pick a voice channel from the list.");

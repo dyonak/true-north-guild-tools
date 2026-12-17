@@ -46,12 +46,24 @@ export function EventForm({
   return (
     <ActionForm action={action} keepValues>
       {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
-      <input type="hidden" name="typeId" value={values.typeId ?? ""} />
       <div className="panel">
         <div className="row">
+          <label>
+            Event type
+            <select name="typeId" defaultValue={values.typeId ?? ""}>
+              <option value="">(none)</option>
+              {types
+                .filter((t) => t.active || t.id === values.typeId)
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+            </select>
+          </label>
           <label className="grow">
             Title
-            <input name="title" defaultValue={values.title} required maxLength={80} />
+            <input name="title" defaultValue={values.title} maxLength={80} placeholder="Blank = the event type's name" />
           </label>
           <label>
             Mob (optional)
@@ -66,7 +78,6 @@ export function EventForm({
                 ))}
             </select>
           </label>
-          {values.typeId ? <span className="muted small">Type: {types.find((t) => t.id === values.typeId)?.name ?? "retired type"}</span> : null}
         </div>
         <div className="row">
           <label>
