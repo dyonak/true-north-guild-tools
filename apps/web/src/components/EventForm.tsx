@@ -36,7 +36,7 @@ export function EventForm({
   types: EventType[];
   mobs: Pick<Mob, "id" | "name" | "active">[];
   groups: ClassGroup[];
-  classList: { id: number; name: string }[];
+  classList: { id: number; name: string; groupId?: number | null }[];
   voiceChannels: { id: string; name: string }[] | null;
   timezone: string;
   mode: "create" | "edit";
@@ -44,6 +44,10 @@ export function EventForm({
   started?: boolean;
 }) {
   const overridden = Object.keys(values.groupOverrides).length > 0;
+  // The role a class fills when not overridden: its Taxonomy group, or the default group if it has none.
+  const fallback = groups.find((g) => g.isDefault);
+  const defaultGroupName = (groupId: number | null | undefined) =>
+    (groups.find((g) => g.id === groupId) ?? fallback)?.name ?? "No role";
   return (
     <ActionForm action={action} keepValues>
       {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
@@ -154,7 +158,7 @@ export function EventForm({
               <label key={c.id} className="row nowrap">
                 <span style={{ minWidth: "8rem" }}>{c.name}</span>
                 <select name={`override.${c.id}`} defaultValue={values.groupOverrides[String(c.id)] ?? ""}>
-                  <option value="">(as in Taxonomy)</option>
+                  <option value="">{defaultGroupName(c.groupId)} (default)</option>
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.name}
