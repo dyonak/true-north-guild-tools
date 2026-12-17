@@ -4,7 +4,6 @@ import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
 import { RaidIcon } from "@/components/RaidIcon";
-import { RoleSlotsFields } from "@/components/RoleSlotsFields";
 import {
   addClassGroupAction,
   addEntryAction,
@@ -267,27 +266,8 @@ function EventRolesSection({ groups, classList }: { groups: ClassGroup[]; classL
   );
 }
 
-type MobOption = Pick<Mob, "id" | "name" | "active">;
 
-function MobSelect({ mobs, value }: { mobs: MobOption[]; value: number | null }) {
-  return (
-    <label>
-      Mob (optional)
-      <select name="mobId" defaultValue={value ?? ""}>
-        <option value="">(none)</option>
-        {mobs
-          .filter((m) => m.active || m.id === value)
-          .map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-      </select>
-    </label>
-  );
-}
-
-function EventTypeForm({ type, groups, mobs }: { type?: EventType; groups: ClassGroup[]; mobs: MobOption[] }) {
+function EventTypeForm({ type }: { type?: EventType }) {
   return (
     <ActionForm action={saveEventTypeAction} resetOnSuccess={!type}>
       {type ? <input type="hidden" name="id" value={type.id} /> : null}
@@ -296,31 +276,25 @@ function EventTypeForm({ type, groups, mobs }: { type?: EventType; groups: Class
           Name
           <input name="name" defaultValue={type?.name ?? ""} required maxLength={40} />
         </label>
-        <MobSelect mobs={mobs} value={type?.mobId ?? null} />
-        <label>
-          Signup cap
-          <input name="signupCap" type="number" min={1} max={500} defaultValue={type?.signupCap ?? ""} placeholder="none" />
-        </label>
         <label className="grow">
           Description
           <input name="description" defaultValue={type?.description ?? ""} maxLength={1000} />
         </label>
       </div>
-      <RoleSlotsFields groups={groups} slots={type?.roleSlots ?? []} />
       <Submit className={type ? "secondary small" : undefined}>{type ? "Save" : "Add event type"}</Submit>
     </ActionForm>
   );
 }
 
-function EventTypesSection({ types, groups, mobs }: { types: EventType[]; groups: ClassGroup[]; mobs: MobOption[] }) {
+function EventTypesSection({ types }: { types: EventType[] }) {
   return (
     <>
       <div className="panel">
         <h3 style={{ marginTop: 0 }}>New event type</h3>
-        <EventTypeForm groups={groups} mobs={mobs} />
+        <EventTypeForm />
         <p className="muted small">
-          An event type is a starting point: creating an event from it copies its roles and cap, which can then be changed for
-          that event. Leave Allowed blank for no limit.
+          Event types are kinds of events, like World Mob Raid, Dungeon Raid, Item Farming, or Guild Meeting. The mob, roles,
+          and signup cap are set on each event when it&apos;s scheduled.
         </p>
       </div>
       {types.map((t) => (
@@ -328,10 +302,9 @@ function EventTypesSection({ types, groups, mobs }: { types: EventType[]; groups
           <summary>
             <strong>{t.name}</strong>
             {!t.active ? <span className="badge">retired</span> : null}
-            {t.mobId ? <span className="muted small"> · {mobs.find((m) => m.id === t.mobId)?.name ?? "?"}</span> : null}
-            <span className="muted small"> · {t.roleSlots.length ? t.roleSlots.map((s) => `${groups.find((g) => g.id === s.groupId)?.name ?? "?"} ${s.required}${s.allowed !== null ? `-${s.allowed}` : "+"}`).join(", ") : "no role slots"}{t.signupCap ? ` · cap ${t.signupCap}` : ""}</span>
+            {t.description ? <span className="muted small"> · {t.description}</span> : null}
           </summary>
-          <EventTypeForm type={t} groups={groups} mobs={mobs} />
+          <EventTypeForm type={t} />
           <ActionForm action={saveEventTypeAction}>
             <input type="hidden" name="id" value={t.id} />
             <input type="hidden" name="op" value={t.active ? "retire" : "restore"} />
@@ -472,7 +445,6 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
       listMobs(db, { includeInactive: true }),
     ]),
   );
-  const activeGroups = groups.filter((g) => g.active);
   return (
     <>
       <h1>Taxonomy</h1>
@@ -492,7 +464,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
           {events ? (
             <>
               <Fold title="Event types" count={types.filter((t) => t.active).length}>
-                <EventTypesSection types={types} groups={activeGroups} mobs={mobs} />
+                <EventTypesSection types={types} />
               </Fold>
               <Fold title="Event roles">
                 <EventRolesSection groups={groups} classList={catalog.classes} />
