@@ -76,7 +76,7 @@ export class BackupService {
     } catch (err) {
       const message = (err as Error).message?.slice(0, 300) ?? "upload failed";
       await this.db.update(backups).set({ driveError: message }).where(eq(backups.id, backupId));
-      await recordAudit(this.db, SYSTEM_ACTOR, { action: "backup.drive_failed", summary: `⚠️ Google Drive upload of ${filename} failed: ${message}`, guildId: this.config.platform.homeGuildId });
+      await recordAudit(this.db, SYSTEM_ACTOR, { type: "admin", action: "backup.drive_failed", summary: `⚠️ Google Drive upload of ${filename} failed: ${message}`, guildId: this.config.platform.homeGuildId });
       throw err;
     }
   }

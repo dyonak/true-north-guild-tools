@@ -1,22 +1,26 @@
 import Link from "next/link";
 import { and, desc, eq, ilike, lt, type SQL } from "drizzle-orm";
-import { formatDateTime } from "@tn/core";
+import { AUDIT_TYPES, formatDateTime, type AuditType } from "@tn/core";
 import { auditLog } from "@tn/db";
 import { scoped } from "@/lib/site";
 import { requireOfficer } from "@/lib/viewer";
 
 type SP = Record<string, string | string[] | undefined>;
 const PAGE = 100;
+const TYPE_LABEL: Record<AuditType, string> = { roster: "Roster", event: "Event", dkp: "DKP", admin: "Admin" };
+const isType = (v: string): v is AuditType => (AUDIT_TYPES as readonly string[]).includes(v);
 
 export default async function AuditPage({ searchParams }: { searchParams: Promise<SP> }) {
   const viewer = await requireOfficer();
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q : "";
   const source = typeof sp.source === "string" ? sp.source : "";
+  const type = typeof sp.type === "string" ? sp.type : "";
   const before = typeof sp.before === "string" ? Number(sp.before) : undefined;
   const conds: SQL[] = [];
   if (q) conds.push(ilike(auditLog.summary, `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`));
   if (source === "discord" || source === "web" || source === "system") conds.push(eq(auditLog.source, source));
+  if (isType(type)) conds.push(eq(auditLog.type, type));
   if (before) conds.push(lt(auditLog.id, before));
   const rows = await scoped((db) =>
     db
@@ -37,6 +41,17 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
           <input name="q" defaultValue={q} />
         </label>
         <label>
+          Type
+          <select name="type" defaultValue={type}>
+            <option value="">All</option>
+            {AUDIT_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {TYPE_LABEL[t]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           Source
           <select name="source" defaultValue={source}>
             <option value="">All</option>
@@ -52,6 +67,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
           <thead>
             <tr>
               <th>When</th>
+              <th>Type</th>
               <th>Source</th>
               <th>What happened</th>
             </tr>
@@ -60,25 +76,18 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
             {rows.map((r) => (
               <tr key={r.id}>
                 <td className="small" style={{ whiteSpace: "nowrap" }}>{formatDateTime(r.createdAt, tz)}</td>
-                <td className="muted small">{r.source}</td>
                 <td>
-                  {r.summary}
-                  {r.before || r.after ? (
-                    <details>
-                      <summary className="small">Before and after</summary>
-                      <pre className="small muted" style={{ whiteSpace: "pre-wrap" }}>
-                        {JSON.stringify({ before: r.before, after: r.after }, null, 2)}
-                      </pre>
-                    </details>
-                  ) : null}
+                  <span className="badge">{TYPE_LABEL[r.type]}</span>
                 </td>
+                <td className="muted small">{r.source}</td>
+                <td>{r.summary}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       {rows.length === PAGE && last ? (
-        <Link href={`/admin/audit?${new URLSearchParams({ q, source, before: String(last.id) })}`}>Older entries →</Link>
+        <Link href={`/admin/audit?${new URLSearchParams({ q, type, source, before: String(last.id) })}`}>Older entries →</Link>
       ) : null}
     </>
   );

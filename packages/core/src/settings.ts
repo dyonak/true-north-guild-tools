@@ -14,7 +14,7 @@ export async function setSetting(db: Tx, actor: Actor, key: string, value: unkno
     .insert(settings)
     .values({ key, value: value as object, updatedBy: actor.discordId })
     .onConflictDoUpdate({ target: [settings.guildId, settings.key], set: { value: value as object, updatedBy: actor.discordId, updatedAt: new Date() } });
-  await recordAudit(db, actor, { action: "settings.changed", summary: `${actor.name} changed setting ${key}`, entityType: "setting", entityId: key });
+  await recordAudit(db, actor, { type: "admin", action: "settings.changed", summary: `${actor.name} changed setting ${key}`, entityType: "setting", entityId: key });
 }
 
 /** Machine state that survives restores (Google Drive tokens and folder). */
@@ -81,7 +81,7 @@ export async function requestBackup(db: Tx, actor: Actor, guildId: number) {
     .insert(backupJobs)
     .values({ type: "backup", requestedBy: actor.discordId, requestedByName: actor.name })
     .returning();
-  await recordAudit(db, actor, { action: "backup.requested", summary: `${actor.name} started a backup`, entityType: "backup_job", entityId: job!.id, guildId });
+  await recordAudit(db, actor, { type: "admin", action: "backup.requested", summary: `${actor.name} started a backup`, entityType: "backup_job", entityId: job!.id, guildId });
   return job!;
 }
 
@@ -97,6 +97,7 @@ export async function requestRestore(db: Tx, actor: Actor, guildId: number, file
     .values({ type: "restore", filename, requestedBy: actor.discordId, requestedByName: actor.name })
     .returning();
   await recordAudit(db, actor, {
+    type: "admin",
     action: "restore.requested",
     summary: `${actor.name} started a restore from ${filename}`,
     entityType: "backup_job",

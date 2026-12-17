@@ -121,6 +121,7 @@ export async function syncMember(
     if (added.length || removed.length) {
       const parts = [...added.map((r) => `+${ROLE_LABEL[r]}`), ...removed.map((r) => `-${ROLE_LABEL[r]}`)];
       await recordAudit(tx, SYSTEM_ACTOR, {
+        type: "roster",
         action: existing ? "member.roles_changed" : "member.discovered",
         summary: existing
           ? `${snapshot.displayName}: roles ${parts.join(", ")} (${source.replace("_", " ")})`
@@ -133,6 +134,7 @@ export async function syncMember(
     }
     if (existing && statusChanged) {
       await recordAudit(tx, SYSTEM_ACTOR, {
+        type: "roster",
         action: status === "active" ? "member.reactivated" : "member.departed",
         summary: status === "active"
           ? `${snapshot.displayName} is active again`
@@ -182,6 +184,7 @@ export async function markLeftServer(db: Tx, discordId: string, now = new Date()
       .where(eq(members.discordId, discordId));
     await writeRoleHistory(tx, discordId, [], existing.roles, null, now, "live");
     await recordAudit(tx, SYSTEM_ACTOR, {
+      type: "roster",
       action: "member.left_server",
       summary: `${existing.displayName} left the Discord server and was marked departed`,
       entityType: "member",
@@ -231,6 +234,7 @@ export async function updateMemberRecord(db: Tx, actor: Actor, discordId: string
     if (Object.keys(after).length === 0) return existing;
     const [row] = await tx.update(members).set(set).where(eq(members.discordId, discordId)).returning();
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "member.edited",
       summary: `${actor.name} edited ${existing.displayName}: ${Object.keys(after).join(", ")}`,
       entityType: "member",

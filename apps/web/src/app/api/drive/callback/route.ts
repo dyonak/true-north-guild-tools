@@ -50,6 +50,7 @@ export async function GET(req: Request) {
     const db = platformDb();
     await setState(db, DRIVE_STATE_KEY, state);
     await recordAudit(db, v.actor, {
+      type: "admin",
       action: "backup.drive_connected",
       summary: `${v.name} connected Google Drive backups (folder "${state.folderName}")`,
       guildId: v.guild.id,

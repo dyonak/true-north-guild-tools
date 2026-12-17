@@ -172,6 +172,7 @@ describe("characters", () => {
     expect(await searchRoster(db, {})).toEqual([]);
     const actions = (await db.select().from(auditLog)).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["character.created", "character.updated", "character.skill_set", "character.skill_removed", "character.deleted"]));
+    expect(new Set((await db.select().from(auditLog)).map((a) => a.type))).toEqual(new Set(["roster"]));
   });
 
   it("capitalizes names and ignores yes/no answers as original owners", async () => {
@@ -239,6 +240,10 @@ describe("import", () => {
 
     const ghost = rows.find((r) => r.row.characterName === "Ghosty")!;
     await resolveImportRow(db, officer, ghost.row.id, { memberId: BOB });
+
+    const resolved = (await db.select().from(auditLog)).find((a) => a.action === "import.row_resolved");
+    expect(resolved?.type).toBe("roster");
+    expect(resolved?.summary).toMatch(/matched roster sheet row \d+ \(Ghosty\) to Bob/);
 
     const result = await applyImport(db, officer, batchId);
     expect(result.imported).toBe(4);

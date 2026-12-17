@@ -41,7 +41,7 @@ export async function uploadBackupAction(_: ActionState, fd: FormData): Promise<
     await rename(tmp, path.join(dir, filename));
     const db = platformDb();
     await db.insert(backups).values({ filename, sizeBytes: file.size, kind: "uploaded", createdBy: v.discordId });
-    await recordAudit(db, v.actor, { action: "backup.uploaded", summary: `${v.name} uploaded backup ${filename}`, guildId: v.guild.id });
+    await recordAudit(db, v.actor, { type: "admin", action: "backup.uploaded", summary: `${v.name} uploaded backup ${filename}`, guildId: v.guild.id });
     return `Uploaded as ${filename}. You can restore it from the list below.`;
   }, PATHS);
 }
@@ -51,7 +51,7 @@ export async function disconnectDriveAction(_: ActionState): Promise<ActionState
     const v = await requireBackupAdmin();
     const db = platformDb();
     await setState(db, DRIVE_STATE_KEY, null);
-    await recordAudit(db, v.actor, { action: "backup.drive_disconnected", summary: `${v.name} disconnected Google Drive backups`, guildId: v.guild.id });
+    await recordAudit(db, v.actor, { type: "admin", action: "backup.drive_disconnected", summary: `${v.name} disconnected Google Drive backups`, guildId: v.guild.id });
     return "Google Drive disconnected.";
   }, PATHS);
 }
