@@ -47,7 +47,7 @@ export async function setupDb(): Promise<Db> {
     admin = createDb(TEST_DB_URL, 2);
     await prepareDatabase(admin.db);
   }
-  await admin.db.execute(sql.raw(`truncate ${GUILD_TABLES.join(", ")}, backups, backup_jobs, backup_state restart identity cascade`));
+  await admin.db.execute(sql.raw(`truncate ${GUILD_TABLES.join(", ")}, items, backups, backup_jobs, backup_state restart identity cascade`));
   await admin.db.execute(sql`delete from guilds where id > 2`);
   await admin.db
     .insert(guilds)

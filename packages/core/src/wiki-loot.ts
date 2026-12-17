@@ -109,8 +109,10 @@ const USER_AGENT = "TrueNorthGuildTools/1.0 (guild loot lookup; +https://truenor
 
 async function get(url: string): Promise<string> {
   const res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/json" }, signal: AbortSignal.timeout(15_000), redirect: "follow" });
+  const body = await res.text();
+  if (/<title>\s*Just a moment/i.test(body)) throw new UserError("The wiki stopped the request with a bot check. Try again later.");
   if (!res.ok) throw new UserError(`The wiki answered ${res.status} ${res.statusText}.`.trim());
-  return res.text();
+  return body;
 }
 
 /**
@@ -131,4 +133,116 @@ export async function fetchMobLoot(wikiUrl: string): Promise<LootItem[]> {
     return parseMirahezeLoot(body.parse.text);
   }
   throw new UserError(`Loot can only be read from ${WIKI_HOSTS.mmwiki} or ${WIKI_HOSTS.miraheze}.`);
+}
+
+// ---------------------------------------------------------------------------
+// Item pages
+// ---------------------------------------------------------------------------
+
+export interface ItemStat {
+  label: string;
+  value: string;
+}
+
+export interface ItemInfo {
+  slot: string | null;
+  flags: string[];
+  stats: ItemStat[];
+  usableClasses: string[];
+}
+
+/** Text pieces between tags, with React's <!-- --> separators removed and "Label:" joined to its value. */
+function pieces(html: string): string[] {
+  const raw = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, "")
+    .split(/<[^>]*>/)
+    .map((p) => decodeEntities(p).replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const p of raw) {
+    const last = out[out.length - 1];
+    if (last !== undefined && /:$/.test(last)) out[out.length - 1] = `${last} ${p}`;
+    else out.push(p);
+  }
+  return out;
+}
+
+const STAT_RE = /^([A-Za-z][A-Za-z0-9 .'/()-]{0,30}?):\s*(\S.{0,200})$/;
+const FLAG_RE = /^(?:[A-Z]{3,}(?: [A-Z]{3,})*)$/;
+
+function infoFrom(parts: string[], extraPairs: ItemStat[] = []): ItemInfo {
+  const stats: ItemStat[] = [];
+  const flags: string[] = [];
+  const seen = new Set<string>();
+  const add = (label: string, value: string) => {
+    const key = label.toLowerCase();
+    if (seen.has(key) || !value) return;
+    seen.add(key);
+    stats.push({ label, value });
+  };
+  for (const s of extraPairs) add(s.label, s.value);
+  for (const p of parts) {
+    const m = STAT_RE.exec(p);
+    if (m) add(m[1]!.trim(), m[2]!.trim());
+    else if (FLAG_RE.test(p) && !stats.length) flags.push(...p.split(" "));
+  }
+  const find = (re: RegExp) => stats.find((s) => re.test(s.label))?.value ?? null;
+  const cls = find(/^(class|classes)$/i);
+  return {
+    slot: find(/^slots?$/i),
+    flags: [...new Set(flags)],
+    stats,
+    usableClasses: cls ? cls.split(/[\s,]+/).filter(Boolean) : [],
+  };
+}
+
+/**
+ * Stats from a monstersandmemories.wiki item page. The stat card is the
+ * element labelled "<item> details"; each line in it reads "Label: value",
+ * with flags such as MAGIC NODROP on their own line.
+ */
+export function parseMmWikiItem(html: string): ItemInfo {
+  const start = html.search(/aria-label="[^"]*\bdetails"/i);
+  if (start < 0) return { slot: null, flags: [], stats: [], usableClasses: [] };
+  const rest = html.slice(start);
+  const stop = rest.search(/aria-label="Close |Quick Facts|<h2\b/i);
+  const card = rest.slice(rest.indexOf(">") + 1, stop > 0 ? stop : 8000);
+  const info = infoFrom(pieces(card));
+  // "Who can use it" in Quick Facts spells class names out in full.
+  const who = /Who can use it\s*<\/dt>\s*<dd\b[^>]*>([\s\S]*?)<\/dd>/i.exec(html);
+  if (who) {
+    const names = text(who[1]!).split(/\s*,\s*/).filter(Boolean);
+    if (names.length) info.usableClasses = names;
+  }
+  return info;
+}
+
+/** Stats from a Miraheze item page's parsed HTML: infobox rows (th/td) and "Label: value" lines. */
+export function parseMirahezeItem(html: string): ItemInfo {
+  const body = html.replace(/<!--[\s\S]*?-->/g, "");
+  const pairs: ItemStat[] = [];
+  for (const m of body.matchAll(/<tr\b[^>]*>\s*<th\b[^>]*>((?:(?!<\/?t[hdr]\b)[\s\S])*)<\/th>\s*<td\b[^>]*>((?:(?!<\/?t[hdr]\b)[\s\S])*)<\/td>\s*<\/tr>/gi)) {
+    const label = text(m[1]!).replace(/:$/, "");
+    const value = text(m[2]!);
+    if (label && value && label.length <= 30) pairs.push({ label, value });
+  }
+  // Only look at lines before the first section heading (the item box), not the article text.
+  const head = body.split(/<h2\b/i)[0]!;
+  return infoFrom(pieces(head), pairs);
+}
+
+/** Fetches an item page and reads its stats. Throws UserError when the page can't be read. */
+export async function fetchItemInfo(wikiUrl: string): Promise<ItemInfo> {
+  const kind = wikiKind(wikiUrl);
+  if (kind === "mmwiki") return parseMmWikiItem(await get(wikiUrl));
+  if (kind === "miraheze") {
+    const title = mirahezeTitle(wikiUrl);
+    if (!title) throw new UserError("That Miraheze link doesn't name a wiki page.");
+    const api = `https://${WIKI_HOSTS.miraheze}/w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&page=${encodeURIComponent(title)}`;
+    const body = JSON.parse(await get(api)) as { parse?: { text?: string }; error?: { info?: string } };
+    if (body.error || !body.parse?.text) throw new UserError(`The wiki couldn't find that page${body.error?.info ? `: ${body.error.info}` : "."}`);
+    return parseMirahezeItem(body.parse.text);
+  }
+  throw new UserError(`Item stats can only be read from ${WIKI_HOSTS.mmwiki} or ${WIKI_HOSTS.miraheze}.`);
 }

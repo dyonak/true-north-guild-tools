@@ -71,6 +71,13 @@
       "when": 1797535945385,
       "tag": "0009_mob_loot",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797537830153,
+      "tag": "0010_item_stats",
+      "breakpoints": true
     }
   ]
 }
