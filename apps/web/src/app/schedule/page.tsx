@@ -56,7 +56,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   return (
     <>
       <div className="week-nav">
-        <h1 style={{ margin: 0 }}>Schedule</h1>
+        <h1 style={{ margin: 0 }}>Events</h1>
         <span className="spacer" />
         <Link href={`/schedule?week=${shift(week, -7)}`} className="button secondary">← Previous week</Link>
         <Link href="/schedule" className="button secondary">This week</Link>
