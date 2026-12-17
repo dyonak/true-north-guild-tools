@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { and, desc, eq, ilike, lt, type SQL } from "drizzle-orm";
-import { AUDIT_TYPES, formatDateTime, type AuditType } from "@tn/core";
+import { and, desc, eq, gte, ilike, lt, type SQL } from "drizzle-orm";
+import { AUDIT_TYPES, formatDateTime, parseZonedDateTime, type AuditType } from "@tn/core";
 import { auditLog } from "@tn/db";
+import { AuditLive } from "@/components/AuditLive";
 import { scoped } from "@/lib/site";
 import { requireOfficer } from "@/lib/viewer";
 
@@ -10,18 +11,40 @@ const PAGE = 100;
 const TYPE_LABEL: Record<AuditType, string> = { roster: "Roster", event: "Event", dkp: "DKP", admin: "Admin" };
 const isType = (v: string): v is AuditType => (AUDIT_TYPES as readonly string[]).includes(v);
 
+/** Reads a datetime-local value ("2026-12-17T19:30") as wall-clock time in the guild's time zone. */
+function parseLocal(value: string, timeZone: string): Date | null {
+  const [date, time] = value.split("T");
+  return date && time ? parseZonedDateTime(date, time.slice(0, 5), timeZone) : null;
+}
+
+/** Short zone name such as "EST" for labels. */
+function zoneName(timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? timeZone;
+}
+
 export default async function AuditPage({ searchParams }: { searchParams: Promise<SP> }) {
   const viewer = await requireOfficer();
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q : "";
   const source = typeof sp.source === "string" ? sp.source : "";
   const type = typeof sp.type === "string" ? sp.type : "";
+  const from = typeof sp.from === "string" ? sp.from : "";
+  const to = typeof sp.to === "string" ? sp.to : "";
   const before = typeof sp.before === "string" ? Number(sp.before) : undefined;
+  const tz = viewer.guild.timezone;
+  const fromDate = from ? parseLocal(from, tz) : null;
+  const toDate = to ? parseLocal(to, tz) : null;
   const conds: SQL[] = [];
   if (q) conds.push(ilike(auditLog.summary, `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`));
   if (source === "discord" || source === "web" || source === "system") conds.push(eq(auditLog.source, source));
   if (isType(type)) conds.push(eq(auditLog.type, type));
+  if (fromDate) conds.push(gte(auditLog.createdAt, fromDate));
+  // The end time includes its whole minute.
+  if (toDate) conds.push(lt(auditLog.createdAt, new Date(toDate.getTime() + 60_000)));
   if (before) conds.push(lt(auditLog.id, before));
+  const filtered = Boolean(q || source || type || from || to);
+  // Live updates only on the newest page with no filters, so nothing moves under a search.
+  const live = !filtered && !before;
   const rows = await scoped((db) =>
     db
       .select()
@@ -30,11 +53,20 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
       .orderBy(desc(auditLog.id))
       .limit(PAGE),
   );
-  const tz = viewer.guild.timezone;
   const last = rows.at(-1);
+  const zone = zoneName(tz);
   return (
     <>
-      <h1>Audit log</h1>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+        <h1>Audit log</h1>
+        {live ? (
+          <AuditLive />
+        ) : (
+          <span className="small muted">
+            Live updates paused while {before ? "viewing older entries" : "filters are applied"}. <Link href="/admin/audit">Show latest</Link>
+          </span>
+        )}
+      </div>
       <form className="panel row" method="get">
         <label>
           Search
@@ -60,8 +92,18 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
             <option value="system">System</option>
           </select>
         </label>
+        <label>
+          From ({zone})
+          <input type="datetime-local" name="from" defaultValue={from} />
+        </label>
+        <label>
+          To ({zone})
+          <input type="datetime-local" name="to" defaultValue={to} />
+        </label>
         <button>Filter</button>
+        {filtered ? <Link href="/admin/audit">Clear</Link> : null}
       </form>
+      {(from && !fromDate) || (to && !toDate) ? <p className="small" style={{ color: "var(--danger)" }}>Couldn&apos;t read that date and time, so it was ignored.</p> : null}
       <div className="panel" style={{ padding: 0, overflowX: "auto" }}>
         <table>
           <thead>
@@ -87,7 +129,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
         </table>
       </div>
       {rows.length === PAGE && last ? (
-        <Link href={`/admin/audit?${new URLSearchParams({ q, type, source, before: String(last.id) })}`}>Older entries →</Link>
+        <Link href={`/admin/audit?${new URLSearchParams({ q, type, source, from, to, before: String(last.id) })}`}>Older entries →</Link>
       ) : null}
     </>
   );
