@@ -69,7 +69,7 @@ export function normalizeHost(host: string | null | undefined): string {
 
 export type HostTarget =
   | { kind: "platform" }
-  | { kind: "guild"; guild: GuildContext; directLogin?: boolean }
+  | { kind: "guild"; guild: GuildContext; directLogin?: boolean; canonicalHost?: string }
   | { kind: "unknown"; host: string };
 
 /**
@@ -91,22 +91,29 @@ export async function resolveHost(db: Tx, rawHost: string, platform: AppConfig["
 
   let row: typeof guilds.$inferSelect | undefined;
   let directLogin = false;
+  let canonicalHost: string | undefined;
   if (host.endsWith(`.${base}`)) {
     const slug = host.slice(0, -(base.length + 1));
     if (!slug.includes(".")) [row] = await db.select().from(guilds).where(eq(guilds.slug, slug));
   } else {
-    const [d] = await db
-      .select({ guild: guilds, verified: guildDomains.verified, directLogin: guildDomains.directLogin })
+    // example.com and www.example.com are the same site: the one registered is
+    // canonical, and the other redirects to it (Discord's redirect list and the
+    // login cookies only know the registered one).
+    const alias = host.startsWith("www.") ? host.slice(4) : `www.${host}`;
+    const found = await db
+      .select({ domain: guildDomains.domain, guild: guilds, verified: guildDomains.verified, directLogin: guildDomains.directLogin })
       .from(guildDomains)
       .innerJoin(guilds, eq(guilds.id, guildDomains.guildId))
-      .where(eq(guildDomains.domain, host));
-    if (d?.verified) {
+      .where(inArray(guildDomains.domain, [host, alias]));
+    const d = found.find((f) => f.domain === host && f.verified) ?? found.find((f) => f.verified);
+    if (d) {
       row = d.guild;
       directLogin = d.directLogin;
+      if (d.domain !== host) canonicalHost = d.domain;
     }
   }
   if (!row || !SERVED_STATUSES.includes(row.status)) return { kind: "unknown", host };
-  return { kind: "guild", guild: toGuildContext(row), directLogin };
+  return { kind: "guild", guild: toGuildContext(row), directLogin, ...(canonicalHost ? { canonicalHost } : {}) };
 }
 
 // ---------------------------------------------------------------------------

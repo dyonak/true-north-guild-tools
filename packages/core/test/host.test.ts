@@ -42,6 +42,12 @@ describe("which guild a web address serves", () => {
     expect(sub.kind === "guild" && sub.guild.name).toBe("Other Guild");
     const custom = await resolveHost(db, "truenorth.page", multi);
     expect(custom.kind === "guild" && custom.guild.id).toBe(1);
+    expect(custom.kind === "guild" && custom.canonicalHost).toBeFalsy();
+    // The www./bare twin of a registered domain serves the guild and names the registered host.
+    const twin = await resolveHost(db, "www.truenorth.page", multi);
+    expect(twin.kind === "guild" && twin.guild.id).toBe(1);
+    expect(twin.kind === "guild" && twin.canonicalHost).toBe("truenorth.page");
+    expect((await resolveHost(db, "www.pending.example", multi)).kind).toBe("unknown");
     expect((await resolveHost(db, "pending.example", multi)).kind).toBe("unknown");
     expect((await resolveHost(db, "nope.dkphall.com", multi)).kind).toBe("unknown");
     expect((await resolveHost(db, "a.b.dkphall.com", multi)).kind).toBe("unknown");
