@@ -1,0 +1,1 @@
+ALTER TABLE "guild_domains" ADD COLUMN "direct_login" boolean DEFAULT false NOT NULL;

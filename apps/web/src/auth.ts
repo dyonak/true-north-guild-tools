@@ -30,7 +30,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => {
   // With many guilds that address is the DKPHall site: Discord allows only a few
   // redirect URLs, so everyone logs in there and is handed back to their guild
   // site with a one-time ticket (see /api/handoff and /api/session/handoff).
-  process.env.AUTH_URL = authUrl();
+  // With many guilds, Auth.js answers on more than one address (the DKPHall site
+  // and custom domains with direct login), so it takes the address from the
+  // proxy's Host and X-Forwarded-Proto headers instead of one fixed URL.
+  if (platformUrl(config)) delete process.env.AUTH_URL;
+  else process.env.AUTH_URL = authUrl();
   return {
     secret: config.web.authSecret,
     trustHost: true,

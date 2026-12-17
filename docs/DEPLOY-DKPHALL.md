@@ -101,8 +101,15 @@ In the Discord Developer Portal, your application > OAuth2 > Redirects, add:
 https://dkphall.com/api/auth/callback/discord
 ```
 
-Keep the truenorth.page redirect for now so you can roll back. All logins go
-through dkphall.com once step 5 is done.
+Keep the truenorth.page redirect too: truenorth.page logs in on its own
+address (its `guild_domains` row has `direct_login`, set automatically for the
+domain in `web.url`), so True North members never pass through dkphall.com.
+Guild subdomains log in through dkphall.com. Another custom domain can log in
+directly only once its callback is added here and its `direct_login` is set;
+Discord allows only a handful of redirects per app.
+
+The proxy must send `X-Forwarded-Proto: https` (Nginx Proxy Manager does), or
+Discord gets an http:// redirect address and refuses it.
 
 ## 5. config.yml
 
@@ -142,6 +149,15 @@ truenorth.page, the container is still on the old config.
 
 Everyone has to log in once more after the switch, because sessions are now
 made through dkphall.com.
+
+## If Chrome shows a red "Dangerous site" warning
+
+Google Safe Browsing can flag a brand-new domain that shows a "Log in with
+Discord" button, because Discord phishing pages look like that. Check
+https://transparencyreport.google.com/safe-browsing/search?url=dkphall.com.
+To clear it: add dkphall.com to Google Search Console (verify with the DNS TXT
+record in Cloudflare), open Security & Manual Actions > Security issues, and
+request a review explaining what the site is. Reviews usually take a few days.
 
 ## Rolling back
 
