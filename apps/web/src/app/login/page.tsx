@@ -1,7 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { loadConfig } from "@tn/config";
-import { guildsForMember, normalizeHost, platformDb, platformUrl, resolveHost } from "@tn/db";
+import { guildsForMember, normalizeHost, platformDb, platformUrl, publicHost, resolveHost } from "@tn/db";
 import { signIn } from "@/auth";
 import { getAccount } from "@/lib/account";
 import { cleanSiteHost, safeNext } from "@/lib/handoff";
@@ -21,7 +21,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   // Discord sends people back to platform.url, and the login cookies only exist
   // on the address the login started from, so start it there (e.g. not on www.).
   const home = platformUrl(loadConfig());
-  const host = normalizeHost((await headers()).get("host") ?? "");
+  const h = await headers();
+  const host = normalizeHost(publicHost((name) => h.get(name)));
   if (home && host !== normalizeHost(new URL(home).host)) {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(sp)) if (typeof one(v) === "string") qs.set(k, one(v)!);
