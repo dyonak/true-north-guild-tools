@@ -692,7 +692,13 @@ export const items = pgTable("items", {
   stats: jsonb("stats"),
   usableClasses: text("usable_classes").array(),
   dropSources: text("drop_sources").array(),
+  /** Item flags shown on the wiki, e.g. MAGIC, NODROP. */
+  flags: text("flags").array(),
+  /** When stats were last read from the wiki, and why the last read failed. */
+  statsFetchedAt: ts("stats_fetched_at"),
+  statsError: text("stats_error"),
   createdAt: createdAt(),
+  updatedAt: updatedAt(),
 });
 
 export const itemAwards = pgTable(

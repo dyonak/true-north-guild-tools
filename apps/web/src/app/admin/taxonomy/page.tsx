@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { featureEnabled, listCatalog, listClassGroups, listEventTypes, listMobs, MAX_KEY_DESCRIPTION, type ClassGroup, type EventType, type LootItem, type Mob } from "@tn/core";
+import { featureEnabled, listCatalog, listClassGroups, listEventTypes, listItems, listMobs, MAX_KEY_DESCRIPTION, type Item, type ClassGroup, type EventType, type LootItem, type Mob } from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
@@ -316,7 +316,14 @@ function EventTypesSection({ types }: { types: EventType[] }) {
   );
 }
 
-function LootList({ loot }: { loot: LootItem[] }) {
+/** One-line summary of an item's stats, for hover text. */
+function statLine(item: Item | undefined) {
+  if (!item) return undefined;
+  if (!item.stats.length) return item.statsError ? `Stats couldn't be read: ${item.statsError}` : undefined;
+  return [item.flags?.join(" "), ...item.stats.map((s) => `${s.label}: ${s.value}`)].filter(Boolean).join(" · ");
+}
+
+function LootList({ loot, itemMap }: { loot: LootItem[]; itemMap: Map<string, Item> }) {
   const bySection = new Map<string, LootItem[]>();
   for (const l of loot) bySection.set(l.section, [...(bySection.get(l.section) ?? []), l]);
   return (
@@ -327,7 +334,7 @@ function LootList({ loot }: { loot: LootItem[] }) {
           <ul className="skills">
             {items.map((l) => (
               <li key={l.url}>
-                <a href={l.url} target="_blank" rel="noopener noreferrer">
+                <a href={l.url} target="_blank" rel="noopener noreferrer" title={statLine(itemMap.get(l.name))}>
                   {l.name}
                 </a>
               </li>
@@ -339,7 +346,7 @@ function LootList({ loot }: { loot: LootItem[] }) {
   );
 }
 
-function MobCard({ mob }: { mob: Mob }) {
+function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
   return (
     <div className="panel mob">
       <div className="row" style={{ alignItems: "center" }}>
@@ -358,7 +365,7 @@ function MobCard({ mob }: { mob: Mob }) {
         </span>
       </div>
       {mob.lootError ? <p className="msg error small">Couldn&apos;t read loot: {mob.lootError}</p> : null}
-      {mob.loot.length ? <LootList loot={mob.loot} /> : mob.wikiUrl && mob.lootFetchedAt ? <p className="muted small">The wiki page lists no loot.</p> : null}
+      {mob.loot.length ? <LootList loot={mob.loot} itemMap={itemMap} /> : mob.wikiUrl && mob.lootFetchedAt ? <p className="muted small">The wiki page lists no loot.</p> : null}
       <details>
         <summary>Edit</summary>
         <ActionForm action={updateMobAction}>
@@ -388,7 +395,7 @@ function MobCard({ mob }: { mob: Mob }) {
   );
 }
 
-function MobsSection({ mobs }: { mobs: Mob[] }) {
+function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item> }) {
   return (
     <>
       <div className="panel">
@@ -410,8 +417,62 @@ function MobsSection({ mobs }: { mobs: Mob[] }) {
           page when you save. Use Refresh loot after the wiki changes. Events and event types can be tied to a mob.
         </p>
       </div>
-      {mobs.length ? mobs.map((m) => <MobCard key={m.id} mob={m} />) : <p className="muted">No mobs yet.</p>}
+      {mobs.length ? mobs.map((m) => <MobCard key={m.id} mob={m} itemMap={itemMap} />) : <p className="muted">No mobs yet.</p>}
     </>
+  );
+}
+
+function ItemsSection({ items }: { items: Item[] }) {
+  if (!items.length) return <p className="muted">No items yet. Items are added when a mob&apos;s loot is read from the wiki.</p>;
+  return (
+    <div className="panel">
+      <table className="items">
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>Slot</th>
+            <th>Stats</th>
+            <th>Classes</th>
+            <th>Dropped by</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((i) => (
+            <tr key={i.id}>
+              <td className="nowrap">
+                {i.wikiUrl ? (
+                  <a href={i.wikiUrl} target="_blank" rel="noopener noreferrer">
+                    {i.name}
+                  </a>
+                ) : (
+                  i.name
+                )}
+                {i.flags?.length ? <div className="muted small">{i.flags.join(" ")}</div> : null}
+              </td>
+              <td className="small">{i.slot ?? ""}</td>
+              <td className="small">
+                {i.stats.length ? (
+                  i.stats
+                    .filter((s) => !/^(slot|class|classes|race|races)$/i.test(s.label))
+                    .map((s) => `${s.label}: ${s.value}`)
+                    .join(" · ")
+                ) : i.statsError ? (
+                  <span className="msg error">Couldn&apos;t read: {i.statsError}</span>
+                ) : (
+                  <span className="muted">not read yet</span>
+                )}
+              </td>
+              <td className="small">{i.usableClasses?.join(", ") ?? ""}</td>
+              <td className="small">{i.dropSources?.join(", ") ?? ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">
+        Items come from mobs&apos; loot. Stats are read from each item&apos;s wiki page; use Refresh loot on a mob to read them
+        again.
+      </p>
+    </div>
   );
 }
 
@@ -437,14 +498,16 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const tab: Tab = sp.tab === "general" ? "general" : "raids";
   const events = featureEnabled(viewer.guild.settings, "events", viewer.access);
-  const [catalog, groups, types, mobs] = await scoped((db) =>
+  const [catalog, groups, types, mobs, items] = await scoped((db) =>
     Promise.all([
       listCatalog(db, { includeInactive: true }),
       listClassGroups(db, { includeInactive: true }),
       listEventTypes(db, { includeInactive: true }),
       listMobs(db, { includeInactive: true }),
+      listItems(db),
     ]),
   );
+  const itemMap = new Map(items.map((i) => [i.name, i]));
   return (
     <>
       <h1>Taxonomy</h1>
@@ -459,7 +522,10 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
       {tab === "raids" ? (
         <>
           <Fold title="Mobs" count={mobs.filter((m) => m.active).length}>
-            <MobsSection mobs={mobs} />
+            <MobsSection mobs={mobs} itemMap={itemMap} />
+          </Fold>
+          <Fold title="Items" count={items.length}>
+            <ItemsSection items={items} />
           </Fold>
           {events ? (
             <>
