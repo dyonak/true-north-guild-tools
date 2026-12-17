@@ -14,6 +14,7 @@ export interface EventFormValues {
   roleSlots: RoleSlot[];
   signupCap: number | null;
   groupOverrides: Record<string, number>;
+  imageId: number | null;
 }
 
 /** Create or edit an event. Times are entered in the guild's time zone. */
@@ -113,6 +114,24 @@ export function EventForm({
           Description
           <textarea name="description" rows={3} defaultValue={values.description} maxLength={1500} />
         </label>
+        <div className="row">
+          {values.imageId ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={`/api/event-image/${values.imageId}`} alt="Event image" className="event-image" />
+          ) : null}
+          <label>
+            {values.imageId ? "Replace image" : "Image (optional)"}
+            <input type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp" />
+          </label>
+          {values.imageId ? (
+            <label className="check">
+              <input type="checkbox" name="removeImage" /> Remove image
+            </label>
+          ) : null}
+        </div>
+        <p className="muted small">
+          The image is the cover of the event&apos;s Discord event. PNG, JPEG, GIF, or WebP up to 4 MB; Discord shows it at 800×320.
+        </p>
       </div>
 
       <div className="panel">

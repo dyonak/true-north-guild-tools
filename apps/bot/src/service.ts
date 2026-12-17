@@ -213,9 +213,10 @@ export class BotService {
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMembers, // privileged: enable "Server Members Intent" in the developer portal
         GatewayIntentBits.GuildMessages, // message author and time only, for "last seen"; no message content
-        GatewayIntentBits.GuildVoiceStates, // used from Phase 3 for attendance snapshots
+        GatewayIntentBits.GuildVoiceStates, // attendance checkpoints
+        GatewayIntentBits.GuildScheduledEvents, // "Interested" clicks on our Discord events
       ],
-      partials: [Partials.GuildMember],
+      partials: [Partials.GuildMember, Partials.GuildScheduledEvent, Partials.User],
     });
     const conn: Connection = { key, token, client, ready: false };
     this.connections.set(key, conn);
@@ -234,6 +235,10 @@ export class BotService {
     client.on(Events.GuildCreate, () => void this.refresh());
 
     registerSync(client, (serverId) => this.lookup(client, serverId));
+    client.on(Events.GuildScheduledEventUserAdd, (event, user) => {
+      const r = event.guildId ? this.runtimeFor(client, event.guildId) : undefined;
+      r?.events?.onInterested(event.id, user).catch((e) => log.error(`[${r.ctx.guild.slug}] Interested nudge failed`, e));
+    });
     client.on(Events.InteractionCreate, (interaction) => {
       if (!interaction.inCachedGuild()) return;
       const r = this.runtimeFor(client, interaction.guildId);

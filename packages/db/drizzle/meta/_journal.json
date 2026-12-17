@@ -78,6 +78,13 @@
       "when": 1797537830153,
       "tag": "0010_item_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797538528608,
+      "tag": "0011_event_discord",
+      "breakpoints": true
     }
   ]
 }

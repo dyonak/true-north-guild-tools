@@ -86,7 +86,7 @@ const EVENTS_SECTION: GuideSection = {
       command: "Going / Tentative / Can't make it",
       what: "Buttons on the pinned panel in each event channel. Pick a character in the private menu that opens; its class decides your role.",
       example: "Click Going, then pick Thorin",
-      note: "Only Going takes a spot. If a role or the event is full you join the waitlist and get pinged when a spot opens.",
+      note: "Only Going takes a spot. If a role or the event is full you join the waitlist and get pinged when a spot opens. Clicking Interested on the Discord event does not sign you up.",
     },
     {
       command: "My attendance",

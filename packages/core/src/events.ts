@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
-import { characters, classes, eventSeries, eventSignups, events, eventTicks, members, tickAttendance, type Tx } from "@tn/db";
+import { characters, classes, eventImages, eventSeries, eventSignups, events, eventTicks, members, tickAttendance, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, type ClassGroup, type RoleSlot } from "./event-taxonomy";
@@ -61,6 +61,8 @@ export interface EventConfig {
   signupCap: number | null;
   /** class id → class group id, for this event only. */
   groupOverrides: Record<string, number>;
+  /** Cover image for the Discord event. Undefined when changing an event = keep the current one. */
+  imageId?: number | null;
 }
 
 export interface EventInput extends EventConfig {
@@ -76,6 +78,7 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
   if (title.length < 2 || title.length > 80) throw new UserError("Give the event a title (2 to 80 characters) or pick an event type.");
   const mobId = input.mobId ?? null;
   if (mobId !== null && !(await getMob(db, mobId))) throw new UserError("Mob not found.");
+  if (typeof input.imageId === "number" && !(await db.select({ id: eventImages.id }).from(eventImages).where(eq(eventImages.id, input.imageId))).length) throw new UserError("Image not found.");
   if (input.voiceChannelId && !/^\d{17,20}$/.test(input.voiceChannelId)) throw new UserError("Pick a voice channel from the list.");
   const groups = new Set((await listClassGroups(db)).map((g) => g.id));
   const classIds = new Set((await db.select({ id: classes.id }).from(classes)).map((c) => c.id));
@@ -92,6 +95,7 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
     roleSlots: await cleanRoleSlots(db, input.roleSlots),
     signupCap: cleanCap(input.signupCap),
     groupOverrides: overrides,
+    imageId: input.imageId,
   };
 }
 
@@ -105,6 +109,7 @@ function configColumns(c: EventConfig) {
     roleSlots: c.roleSlots,
     signupCap: c.signupCap,
     groupOverrides: c.groupOverrides,
+    ...(c.imageId !== undefined ? { imageId: c.imageId } : {}),
   };
 }
 
@@ -184,6 +189,8 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
         startAt: input.startAt,
         // A new start time means a new reminder.
         ...(startChanged ? { reminderSentAt: null } : {}),
+        // The Discord event is brought up to date on the bot's next pass.
+        discordEventSyncedAt: null,
         panelDirtyAt: new Date(),
         updatedAt: new Date(),
       })
@@ -195,7 +202,7 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
         .set({
           templateId: config.typeId,
           title: config.title,
-          config,
+          config: { ...config, imageId: config.imageId === undefined ? before.imageId : config.imageId },
           weekday: zonedParts(input.startAt, guild.timezone).weekday,
           startTime: toZonedInputs(input.startAt, guild.timezone).time,
           voiceChannelId: config.voiceChannelId,
@@ -309,6 +316,15 @@ export interface SignupResult {
   characterName: string | null;
   groupName: string | null;
   promoted: string[];
+}
+
+/** A member's current answer for an event, if any. */
+export async function memberSignupStatus(db: Tx, eventId: number, memberId: string): Promise<SignupStatus | null> {
+  const [row] = await db
+    .select({ status: eventSignups.status })
+    .from(eventSignups)
+    .where(and(eq(eventSignups.eventId, eventId), eq(eventSignups.memberId, memberId)));
+  return row?.status ?? null;
 }
 
 /** Going, Tentative, or Can't make it for yourself. Going and Tentative need one of your characters. */
@@ -571,7 +587,7 @@ export async function eventsNeedingWork(db: Tx) {
   return db
     .select()
     .from(events)
-    .where(or(inArray(events.status, ["scheduled", "live", "closed"]), and(eq(events.status, "cancelled"), isNotNull(events.channelId))))
+    .where(or(inArray(events.status, ["scheduled", "live", "closed"]), and(eq(events.status, "cancelled"), or(isNotNull(events.channelId), sql`${events.discordEventId} <> '' and coalesce(${events.discordEventStatus}, 1) < 3`))))
     .orderBy(asc(events.startAt));
 }
 
@@ -582,7 +598,34 @@ export type EventStep =
   | { kind: "tick"; idx: number }
   | { kind: "archive" }
   | { kind: "remove_cancelled" }
-  | { kind: "panel" };
+  | { kind: "panel" }
+  | { kind: "discord_event"; action: DiscordEventAction };
+
+/** What to do to an event's Discord event (the server's Events list). */
+export type DiscordEventAction = "create" | "update" | "start" | "complete" | "cancel";
+
+/** Discord scheduled event statuses. */
+export const DISCORD_EVENT_STATUS = { scheduled: 1, active: 2, completed: 3, cancelled: 4 } as const;
+
+/** Whether this event should have a Discord event at all. */
+export function wantsDiscordEvent(ev: Pick<EventRow, "testMode">, settings: Pick<GuildSettings, "events">) {
+  return settings.events.discordEvents && (!ev.testMode || settings.events.discordEventsForTests);
+}
+
+/** The next change the Discord event needs, if any. Pure. */
+export function discordEventStep(ev: EventRow, settings: Pick<GuildSettings, "events">, now = new Date()): DiscordEventAction | null {
+  const has = !!ev.discordEventId;
+  const st = ev.discordEventStatus ?? DISCORD_EVENT_STATUS.scheduled;
+  if (ev.status === "cancelled") return has && st !== DISCORD_EVENT_STATUS.cancelled && st !== DISCORD_EVENT_STATUS.completed ? "cancel" : null;
+  if (ev.status === "archived" || (has && st >= DISCORD_EVENT_STATUS.completed)) return null;
+  if (ev.status === "closed") return has ? "complete" : null;
+  if (ev.status === "live") return has && st < DISCORD_EVENT_STATUS.active ? "start" : null;
+  // Scheduled. A Discord event needs the channel to link to, and a start in the future.
+  if (ev.discordEventId === null) {
+    return wantsDiscordEvent(ev, settings) && ev.channelId && ev.startAt.getTime() > now.getTime() + 60_000 ? "create" : null;
+  }
+  return has && !ev.discordEventSyncedAt ? "update" : null;
+}
 
 /**
  * The next thing the bot should do for an event, given the time and how many
@@ -591,7 +634,11 @@ export type EventStep =
 export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "events">, tickCount: number, now = new Date()): EventStep | null {
   const t = now.getTime();
   const start = ev.startAt.getTime();
-  if (ev.status === "cancelled") return ev.channelId ? { kind: "remove_cancelled" } : null;
+  const discord = discordEventStep(ev, settings, now);
+  if (ev.status === "cancelled") {
+    if (discord) return { kind: "discord_event", action: discord };
+    return ev.channelId ? { kind: "remove_cancelled" } : null;
+  }
   if (ev.status === "archived") return null;
   const archiveAt = start + settings.events.archiveDays * 86_400_000;
   if ((ev.status === "live" || ev.status === "closed") && t >= archiveAt) return { kind: "archive" };
@@ -605,8 +652,45 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
   if (ev.status === "live" && tickCount <= MAX_TICKS && t >= start + tickCount * TICK_MINUTES * 60_000) {
     return { kind: "tick", idx: tickCount };
   }
+  if (discord) return { kind: "discord_event", action: discord };
   if (ev.panelDirtyAt) return { kind: "panel" };
   return null;
+}
+
+/** Records what the bot did to an event's Discord event. id "" = none, don't make one. */
+export async function markDiscordEvent(db: Tx, eventId: number, change: { discordEventId?: string | null; synced?: boolean; status?: number }) {
+  await db
+    .update(events)
+    .set({
+      ...(change.discordEventId !== undefined ? { discordEventId: change.discordEventId } : {}),
+      ...(change.synced ? { discordEventSyncedAt: new Date() } : {}),
+      ...(change.status !== undefined ? { discordEventStatus: change.status } : {}),
+    })
+    .where(eq(events.id, eventId));
+}
+
+export async function findEventByDiscordEvent(db: Tx, discordEventId: string) {
+  const [row] = await db.select().from(events).where(eq(events.discordEventId, discordEventId));
+  return row;
+}
+
+/** Largest event image we accept (Discord takes up to about 10 MB; keep the database small). */
+export const MAX_EVENT_IMAGE_BYTES = 4 * 1024 * 1024;
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+export async function saveEventImage(db: Tx, actor: Actor, image: { contentType: string; bytes: Uint8Array }) {
+  if (!IMAGE_TYPES.includes(image.contentType)) throw new UserError("Event images must be PNG, JPEG, GIF, or WebP.");
+  if (image.bytes.byteLength > MAX_EVENT_IMAGE_BYTES) throw new UserError("Event images must be 4 MB or smaller.");
+  const [row] = await db
+    .insert(eventImages)
+    .values({ contentType: image.contentType, data: Buffer.from(image.bytes).toString("base64"), createdBy: actor.discordId })
+    .returning({ id: eventImages.id });
+  return row!.id;
+}
+
+export async function getEventImage(db: Tx, imageId: number) {
+  const [row] = await db.select().from(eventImages).where(eq(eventImages.id, imageId));
+  return row ? { contentType: row.contentType, bytes: Buffer.from(row.data, "base64") } : null;
 }
 
 export async function setEventDiscord(db: Tx, eventId: number, ids: { channelId?: string | null; threadId?: string | null; panelMessageId?: string | null }) {
@@ -670,6 +754,7 @@ export async function startEvent(db: Tx, eventId: number, timezone: string): Pro
         roleSlots: c.roleSlots ?? [],
         signupCap: c.signupCap ?? null,
         groupOverrides: c.groupOverrides ?? {},
+        imageId: c.imageId ?? null,
         startAt: next,
         testMode: ev.testMode,
         createdBy: series.createdBy,
