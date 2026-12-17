@@ -197,3 +197,4 @@ details.fold > .fold-body { padding: 0.25rem 0 1rem; }
 .ic-attr .ic-label { color: var(--muted); }
 .ic-meta { color: var(--muted); }
 .ic-foot { display: flex !important; flex-direction: column; border-top: 1px solid var(--border); padding-top: 0.35rem; color: var(--muted); }
+input.hours { width: 7rem; }

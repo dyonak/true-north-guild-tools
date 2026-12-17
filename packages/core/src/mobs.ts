@@ -56,14 +56,46 @@ async function nameTaken(db: Tx, name: string, exceptId?: number) {
   return rows.some((r) => r.id !== exceptId);
 }
 
-export async function addMob(db: Tx, actor: Actor, input: { name: string; wikiUrl?: string | null }) {
+export interface MobTimerInput {
+  /** Hours from death to respawn; null = no timer. */
+  respawnHours: number | null;
+  /** Hours either side of the respawn time; null or 0 = exact. */
+  varianceHours: number | null;
+}
+
+const MAX_RESPAWN_HOURS = 24 * 90;
+
+/** Hours (decimals allowed) to stored minutes. A variance needs a respawn time and can't exceed it. */
+export function cleanMobTimer(input: MobTimerInput): { respawnMinutes: number | null; varianceMinutes: number } {
+  const { respawnHours: r, varianceHours: v } = input;
+  for (const n of [r, v]) if (n !== null && !Number.isFinite(n)) throw new UserError("Respawn and variance must be numbers of hours.");
+  if (r === null) {
+    if (v) throw new UserError("Set a respawn time to use a variance.");
+    return { respawnMinutes: null, varianceMinutes: 0 };
+  }
+  if (r <= 0 || r > MAX_RESPAWN_HOURS) throw new UserError(`Respawn time must be more than 0 and at most ${MAX_RESPAWN_HOURS} hours.`);
+  const variance = v ?? 0;
+  if (variance < 0) throw new UserError("Variance can't be negative.");
+  if (variance > r) throw new UserError("Variance can't be longer than the respawn time.");
+  return { respawnMinutes: Math.round(r * 60), varianceMinutes: Math.round(variance * 60) };
+}
+
+/** Stored minutes back to hours, for forms and display (null = no timer). */
+export function mobTimerHours(mob: { respawnMinutes: number | null; varianceMinutes: number }) {
+  if (mob.respawnMinutes === null) return null;
+  const h = (m: number) => Math.round((m / 60) * 100) / 100;
+  return { respawn: h(mob.respawnMinutes), variance: h(mob.varianceMinutes) };
+}
+
+export async function addMob(db: Tx, actor: Actor, input: { name: string; wikiUrl?: string | null; timer?: MobTimerInput }) {
   requireOfficer(actor);
   const name = cleanMobName(input.name);
   const wikiUrl = cleanMobWikiUrl(input.wikiUrl);
+  const timer = cleanMobTimer(input.timer ?? { respawnHours: null, varianceHours: null });
   if (await nameTaken(db, name)) throw new UserError(`There is already a mob called ${name}.`);
   try {
-    const [row] = await db.insert(mobs).values({ name, wikiUrl }).returning();
-    await recordAudit(db, actor, { type: "event", action: "mob.added", summary: `${actor.name} added the mob ${name}`, entityType: "mob", entityId: row!.id, after: { name, wikiUrl } });
+    const [row] = await db.insert(mobs).values({ name, wikiUrl, ...timer }).returning();
+    await recordAudit(db, actor, { type: "event", action: "mob.added", summary: `${actor.name} added the mob ${name}`, entityType: "mob", entityId: row!.id, after: { name, wikiUrl, ...timer } });
     return asMob(row!);
   } catch (err) {
     if (isUniqueViolation(err)) throw new UserError(`There is already a mob called ${name}.`);
@@ -72,7 +104,7 @@ export async function addMob(db: Tx, actor: Actor, input: { name: string; wikiUr
 }
 
 /** Returns the mob and whether its wiki link changed (so the caller re-reads loot). */
-export async function updateMob(db: Tx, actor: Actor, id: number, patch: { name?: string; wikiUrl?: string | null; active?: boolean }) {
+export async function updateMob(db: Tx, actor: Actor, id: number, patch: { name?: string; wikiUrl?: string | null; timer?: MobTimerInput; active?: boolean }) {
   requireOfficer(actor);
   const existing = await getMob(db, id);
   if (!existing) throw new UserError("That mob no longer exists.");
@@ -91,13 +123,18 @@ export async function updateMob(db: Tx, actor: Actor, id: number, patch: { name?
       if (!wikiUrl) Object.assign(set, { loot: [], lootFetchedAt: null, lootError: null });
     }
   }
+  if (patch.timer !== undefined) {
+    const t = cleanMobTimer(patch.timer);
+    if (t.respawnMinutes !== existing.respawnMinutes) set.respawnMinutes = t.respawnMinutes;
+    if (t.varianceMinutes !== existing.varianceMinutes) set.varianceMinutes = t.varianceMinutes;
+  }
   if (patch.active !== undefined && patch.active !== existing.active) set.active = patch.active;
   if (Object.keys(set).length === 0) return { mob: existing, linkChanged: false };
   set.updatedAt = new Date();
   try {
     const [row] = await db.update(mobs).set(set).where(eq(mobs.id, id)).returning();
     const verb = set.active === false ? "retired" : set.active === true ? "restored" : "edited";
-    const changed = Object.keys(set).filter((k) => k === "name" || k === "wikiUrl" || k === "active");
+    const changed = Object.keys(set).filter((k) => ["name", "wikiUrl", "respawnMinutes", "varianceMinutes", "active"].includes(k));
     await recordAudit(db, actor, {
       type: "event",
       action: `mob.${verb}`,
