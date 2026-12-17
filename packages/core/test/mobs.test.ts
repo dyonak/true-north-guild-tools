@@ -131,5 +131,10 @@ describe("mobs", () => {
     expect(none.mobId).toBeNull();
     await expect(createEvent(db, officer, guild, { ...base, typeId: null })).rejects.toThrow(/title/);
     await expect(createEvent(db, officer, guild, { ...base, mobId: 99999 })).rejects.toThrow(/Mob not found/);
+    // Some types must name a mob.
+    const boss = await saveEventType(db, officer, null, { name: "Triggered Boss Raid", requiresMob: true });
+    expect(boss.requiresMob).toBe(true);
+    await expect(createEvent(db, officer, guild, { ...base, typeId: boss.id })).rejects.toThrow(/need a mob/);
+    expect((await createEvent(db, officer, guild, { ...base, typeId: boss.id, mobId: mob.id })).mobId).toBe(mob.id);
   });
 });

@@ -71,7 +71,7 @@ export function EventForm({
             <input name="title" defaultValue={values.title} maxLength={80} placeholder="Blank = the event type's name" />
           </label>
           <label>
-            Mob (optional)
+            {types.some((t) => t.requiresMob && t.active) ? `Mob (needed for ${types.filter((t) => t.requiresMob && t.active).map((t) => t.name).join(", ")})` : "Mob (optional)"}
             <select name="mobId" defaultValue={values.mobId ?? ""}>
               <option value="">(none)</option>
               {mobs

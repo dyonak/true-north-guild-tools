@@ -156,6 +156,8 @@ export function cleanCap(cap: number | null | undefined): number | null {
 export interface EventTypeInput {
   name: string;
   description?: string | null;
+  /** Events of this type must name a mob. */
+  requiresMob?: boolean;
   active?: boolean;
 }
 
@@ -164,6 +166,7 @@ export async function saveEventType(db: Tx, actor: Actor, id: number | null, inp
   const values = {
     name: cleanName(input.name, "Event type"),
     description: input.description?.trim().slice(0, 1000) || null,
+    ...(input.requiresMob !== undefined ? { requiresMob: input.requiresMob } : {}),
     // Older types carried these; they now live on each event.
     mobId: null,
     roleSlots: [] as RoleSlot[],
@@ -174,7 +177,7 @@ export async function saveEventType(db: Tx, actor: Actor, id: number | null, inp
   try {
     if (id === null) {
       const [row] = await db.insert(eventTemplates).values(values).returning();
-      await recordAudit(db, actor, { type: "event", action: "event_type.added", summary: `${actor.name} added the event type ${values.name}`, entityType: "event_type", entityId: row!.id, after: { name: values.name, description: values.description } });
+      await recordAudit(db, actor, { type: "event", action: "event_type.added", summary: `${actor.name} added the event type ${values.name}`, entityType: "event_type", entityId: row!.id, after: { name: values.name, description: values.description, requiresMob: !!values.requiresMob } });
       return row!;
     }
     const [before] = await db.select().from(eventTemplates).where(eq(eventTemplates.id, id));
@@ -187,8 +190,8 @@ export async function saveEventType(db: Tx, actor: Actor, id: number | null, inp
       summary: `${actor.name} ${verb} the event type ${values.name}`,
       entityType: "event_type",
       entityId: id,
-      before: { name: before.name, description: before.description, active: before.active },
-      after: { name: values.name, description: values.description, ...(input.active !== undefined ? { active: input.active } : {}) },
+      before: { name: before.name, description: before.description, requiresMob: before.requiresMob, active: before.active },
+      after: { name: values.name, description: values.description, requiresMob: values.requiresMob ?? before.requiresMob, ...(input.active !== undefined ? { active: input.active } : {}) },
     });
     return row!;
   } catch (err) {

@@ -282,6 +282,9 @@ function EventTypeForm({ type }: { type?: EventType }) {
           <input name="description" defaultValue={type?.description ?? ""} maxLength={1000} />
         </label>
       </div>
+      <label className="check">
+        <input type="checkbox" name="requiresMob" defaultChecked={type?.requiresMob ?? false} /> Events of this type must pick a mob
+      </label>
       <Submit className={type ? "secondary small" : undefined}>{type ? "Save" : "Add event type"}</Submit>
     </ActionForm>
   );
@@ -303,6 +306,7 @@ function EventTypesSection({ types }: { types: EventType[] }) {
           <summary>
             <strong>{t.name}</strong>
             {!t.active ? <span className="badge">retired</span> : null}
+            {t.requiresMob ? <span className="badge">needs a mob</span> : null}
             {t.description ? <span className="muted small"> · {t.description}</span> : null}
           </summary>
           <EventTypeForm type={t} />
