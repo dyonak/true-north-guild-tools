@@ -4,6 +4,7 @@ import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
 import { RaidIcon } from "@/components/RaidIcon";
+import { ItemLink } from "@/components/ItemLink";
 import {
   addClassGroupAction,
   addEntryAction,
@@ -316,13 +317,6 @@ function EventTypesSection({ types }: { types: EventType[] }) {
   );
 }
 
-/** One-line summary of an item's stats, for hover text. */
-function statLine(item: Item | undefined) {
-  if (!item) return undefined;
-  if (!item.stats.length) return item.statsError ? `Stats couldn't be read: ${item.statsError}` : undefined;
-  return [item.flags?.join(" "), ...item.stats.map((s) => `${s.label}: ${s.value}`)].filter(Boolean).join(" · ");
-}
-
 function LootList({ loot, itemMap }: { loot: LootItem[]; itemMap: Map<string, Item> }) {
   const bySection = new Map<string, LootItem[]>();
   for (const l of loot) bySection.set(l.section, [...(bySection.get(l.section) ?? []), l]);
@@ -334,9 +328,7 @@ function LootList({ loot, itemMap }: { loot: LootItem[]; itemMap: Map<string, It
           <ul className="skills">
             {items.map((l) => (
               <li key={l.url}>
-                <a href={l.url} target="_blank" rel="noopener noreferrer" title={statLine(itemMap.get(l.name))}>
-                  {l.name}
-                </a>
+                <ItemLink name={l.name} url={l.url} item={itemMap.get(l.name)} />
               </li>
             ))}
           </ul>
@@ -440,13 +432,7 @@ function ItemsSection({ items }: { items: Item[] }) {
           {items.map((i) => (
             <tr key={i.id}>
               <td className="nowrap">
-                {i.wikiUrl ? (
-                  <a href={i.wikiUrl} target="_blank" rel="noopener noreferrer">
-                    {i.name}
-                  </a>
-                ) : (
-                  i.name
-                )}
+                <ItemLink name={i.name} url={i.wikiUrl} item={i} />
                 {i.flags?.length ? <div className="muted small">{i.flags.join(" ")}</div> : null}
               </td>
               <td className="small">{i.slot ?? ""}</td>
