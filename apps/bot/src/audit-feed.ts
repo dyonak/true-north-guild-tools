@@ -6,6 +6,10 @@ import { log } from "./log";
 
 const POLL_MS = 5_000;
 const MAX_ATTEMPTS = 5;
+/** Discord allows about five messages per five seconds per channel, so entries are packed into as few messages as fit. */
+const MESSAGE_LIMIT = 2000;
+/** How long to wait before looking up a missing or broken audit channel again. */
+const CHANNEL_RETRY_MS = 10 * 60_000;
 const SOURCE_ICON: Record<string, string> = { discord: "💬", web: "🌐", system: "⚙️" };
 const TYPE_LABEL: Record<string, string> = { roster: "Roster", event: "Event", dkp: "DKP", admin: "Admin" };
 
@@ -19,6 +23,7 @@ export function startAuditFeed(db: Db, guilds: () => BotContext[]) {
   let running = false;
   const channels = new Map<string, TextChannel>();
   const warned = new Set<number>();
+  const badUntil = new Map<string, number>();
 
   const channelFor = async (ctx: BotContext): Promise<TextChannel | undefined> => {
     const id = ctx.guild.settings.channels.audit;
@@ -29,9 +34,14 @@ export function startAuditFeed(db: Db, guilds: () => BotContext[]) {
     }
     const cached = channels.get(id);
     if (cached) return cached;
-    const fetched = await ctx.client.channels.fetch(id);
+    if ((badUntil.get(id) ?? 0) > Date.now()) return undefined;
+    const fetched = await ctx.client.channels.fetch(id).catch((e) => {
+      badUntil.set(id, Date.now() + CHANNEL_RETRY_MS);
+      throw e;
+    });
     if (!fetched || fetched.type !== ChannelType.GuildText || fetched.guildId !== ctx.serverId) {
-      log.error(`[${ctx.guild.slug}] Audit channel ${id} is missing, not a text channel, or in another server.`);
+      log.error(`[${ctx.guild.slug}] Audit channel ${id} is missing, not a text channel, or in another server. Checking again in 10 minutes.`);
+      badUntil.set(id, Date.now() + CHANNEL_RETRY_MS);
       return undefined;
     }
     channels.set(id, fetched);
@@ -56,20 +66,23 @@ export function startAuditFeed(db: Db, guilds: () => BotContext[]) {
         .from(auditLog)
         .where(and(isNull(auditLog.postedAt), lt(auditLog.postAttempts, MAX_ATTEMPTS), inArray(auditLog.guildId, [...ready.keys()])))
         .orderBy(asc(auditLog.id))
-        .limit(20);
-      const failed = new Set<number>();
-      for (const row of rows) {
-        if (failed.has(row.guildId)) continue; // keep each guild's feed in order
-        try {
-          await ready.get(row.guildId)!.send({ content: formatAudit(row), allowedMentions: { parse: [] } });
-          await db.update(auditLog).set({ postedAt: new Date() }).where(eq(auditLog.id, row.id));
-        } catch (err) {
-          log.error(`Posting audit entry ${row.id} failed`, err);
-          failed.add(row.guildId);
-          await db
-            .update(auditLog)
-            .set({ postAttempts: sql`${auditLog.postAttempts} + 1` })
-            .where(eq(auditLog.id, row.id));
+        .limit(100);
+      const byGuild = new Map<number, (typeof rows)[number][]>();
+      for (const row of rows) byGuild.set(row.guildId, [...(byGuild.get(row.guildId) ?? []), row]);
+      for (const [guildId, guildRows] of byGuild) {
+        for (const batch of packAudit(guildRows)) {
+          const ids = batch.map((r) => r.id);
+          try {
+            await ready.get(guildId)!.send({ content: batch.map(formatAudit).join("\n"), allowedMentions: { parse: [] } });
+            await db.update(auditLog).set({ postedAt: new Date() }).where(inArray(auditLog.id, ids));
+          } catch (err) {
+            log.error(`Posting audit entries ${ids.join(", ")} failed`, err);
+            await db
+              .update(auditLog)
+              .set({ postAttempts: sql`${auditLog.postAttempts} + 1` })
+              .where(inArray(auditLog.id, ids));
+            break; // keep each guild's feed in order
+          }
         }
       }
     } catch (err) {
@@ -80,6 +93,25 @@ export function startAuditFeed(db: Db, guilds: () => BotContext[]) {
   };
   setInterval(tick, POLL_MS);
   void tick();
+}
+
+/** Splits rows (oldest first) into groups whose lines fit in one Discord message. */
+export function packAudit<T extends Parameters<typeof formatAudit>[0]>(rows: T[]): T[][] {
+  const batches: T[][] = [];
+  let current: T[] = [];
+  let length = 0;
+  for (const row of rows) {
+    const add = formatAudit(row).length + (current.length ? 1 : 0);
+    if (current.length && length + add > MESSAGE_LIMIT) {
+      batches.push(current);
+      current = [];
+      length = 0;
+    }
+    length += current.length ? add : formatAudit(row).length;
+    current.push(row);
+  }
+  if (current.length) batches.push(current);
+  return batches;
 }
 
 export function formatAudit(row: typeof auditLog.$inferSelect): string {
