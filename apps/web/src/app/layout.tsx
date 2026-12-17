@@ -7,6 +7,7 @@ import { endSession } from "@/lib/session";
 import { redirect } from "next/navigation";
 import { loadConfig } from "@tn/config";
 import { isMultiGuild } from "@tn/db";
+import { featureEnabled } from "@tn/core";
 import { NavLink } from "@/components/NavLink";
 import { adminHome } from "@/components/AdminTabs";
 import { signOut } from "@/auth";
@@ -85,6 +86,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <>
                 <NavLink href="/characters">My characters</NavLink>
                 <NavLink href="/roster" match={["/roster", "/members"]}>Roster</NavLink>
+                {featureEnabled(site.guild.settings, "events", a) ? <NavLink href="/schedule">Schedule</NavLink> : null}
               </>
             ) : null}
             {viewer && a && (a.isOfficer || a.canManageSystem || viewer.canManageBackups) ? (

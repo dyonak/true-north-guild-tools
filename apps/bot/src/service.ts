@@ -7,10 +7,12 @@ import { autocompleteCharacter, handleCharacter } from "./commands/character";
 import { commandPayload } from "./commands/index";
 import { autocompleteWho, handleWho, handleWhoSelect, WHO_SELECT_ID } from "./commands/who";
 import { BotContext } from "./context";
+import { EventRunner, handleEventInteraction } from "./events";
 import { log } from "./log";
 import { fullSync, registerSync } from "./sync";
 
 const REFRESH_MS = 60_000;
+const EVENT_TICK_MS = 30_000;
 
 /** Which connection serves a guild: its own bot if it has one, else the shared bot. */
 export function connectionKey(guildId: number, ownTokens: Map<number, string>, sharedToken: string): string {
@@ -30,6 +32,8 @@ interface Runtime {
   active: boolean;
   settingsJson: string;
   cron?: Cron;
+  events?: EventRunner;
+  eventTimer?: ReturnType<typeof setInterval>;
 }
 
 /**
@@ -59,7 +63,10 @@ export class BotService {
   }
 
   async stop() {
-    for (const r of this.runtimes.values()) r.cron?.stop();
+    for (const r of this.runtimes.values()) {
+      r.cron?.stop();
+      if (r.eventTimer) clearInterval(r.eventTimer);
+    }
     for (const c of this.connections.values()) await c.client.destroy();
   }
 
@@ -126,6 +133,7 @@ export class BotService {
   private dropRuntime(id: number) {
     const r = this.runtimes.get(id);
     r?.cron?.stop();
+    if (r?.eventTimer) clearInterval(r.eventTimer);
     this.runtimes.delete(id);
   }
 
@@ -139,6 +147,9 @@ export class BotService {
       r.active = true;
       log.info(`[${ctx.guild.slug}] Serving ${guild.name} (${commandPayload().length} commands)`);
       this.schedule(r);
+      // Event channels, reminders, attendance checkpoints and archiving.
+      r.events = new EventRunner(ctx);
+      r.eventTimer = setInterval(() => void r.events?.tick(), EVENT_TICK_MS);
       await fullSync(ctx);
     } catch (err) {
       log.warn(`[${ctx.guild.slug}] Can't reach Discord server ${ctx.serverId} yet (is the bot invited?): ${(err as Error).message}`);
@@ -155,8 +166,12 @@ export class BotService {
 
   /** The guild a connection should handle for a Discord server, if any. */
   private lookup(client: Client, serverId: string): BotContext | undefined {
+    return this.runtimeFor(client, serverId)?.ctx;
+  }
+
+  private runtimeFor(client: Client, serverId: string): Runtime | undefined {
     for (const r of this.runtimes.values()) {
-      if (r.active && r.ctx.client === client && r.ctx.serverId === serverId) return r.ctx;
+      if (r.active && r.ctx.client === client && r.ctx.serverId === serverId) return r;
     }
     return undefined;
   }
@@ -185,9 +200,9 @@ export class BotService {
     registerSync(client, (serverId) => this.lookup(client, serverId));
     client.on(Events.InteractionCreate, (interaction) => {
       if (!interaction.inCachedGuild()) return;
-      const ctx = this.lookup(client, interaction.guildId);
-      if (!ctx) return;
-      void handleInteraction(ctx, interaction);
+      const r = this.runtimeFor(client, interaction.guildId);
+      if (!r) return;
+      void handleInteraction(r.ctx, interaction, r.events);
     });
 
     try {
@@ -198,8 +213,12 @@ export class BotService {
   }
 }
 
-async function handleInteraction(ctx: BotContext, interaction: Interaction) {
+async function handleInteraction(ctx: BotContext, interaction: Interaction, events?: EventRunner) {
   try {
+    if ((interaction.isButton() || interaction.isStringSelectMenu()) && interaction.inCachedGuild() && interaction.customId.startsWith("ev:")) {
+      await handleEventInteraction(ctx, events, interaction);
+      return;
+    }
     if (interaction.isAutocomplete()) {
       if (interaction.commandName === "character") await autocompleteCharacter(ctx, interaction);
       else if (interaction.commandName === "who") await autocompleteWho(ctx, interaction);

@@ -1,0 +1,134 @@
+import type { ClassGroup, EventType, RoleSlot } from "@tn/core";
+import { ActionForm, Submit, type ActionState } from "./ActionForm";
+import { RoleSlotsFields } from "./RoleSlotsFields";
+
+export interface EventFormValues {
+  id?: number;
+  typeId: number | null;
+  title: string;
+  description: string;
+  date: string;
+  time: string;
+  voiceChannelId: string | null;
+  roleSlots: RoleSlot[];
+  signupCap: number | null;
+  groupOverrides: Record<string, number>;
+}
+
+/** Create or edit an event. Times are entered in the guild's time zone. */
+export function EventForm({
+  action,
+  values,
+  types,
+  groups,
+  classList,
+  voiceChannels,
+  timezone,
+  mode,
+  inSeries = false,
+  started = false,
+}: {
+  action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
+  values: EventFormValues;
+  types: EventType[];
+  groups: ClassGroup[];
+  classList: { id: number; name: string }[];
+  voiceChannels: { id: string; name: string }[] | null;
+  timezone: string;
+  mode: "create" | "edit";
+  inSeries?: boolean;
+  started?: boolean;
+}) {
+  const overridden = Object.keys(values.groupOverrides).length > 0;
+  return (
+    <ActionForm action={action} keepValues>
+      {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
+      <input type="hidden" name="typeId" value={values.typeId ?? ""} />
+      <div className="panel">
+        <div className="row">
+          <label className="grow">
+            Title
+            <input name="title" defaultValue={values.title} required maxLength={80} />
+          </label>
+          {values.typeId ? <span className="muted small">Type: {types.find((t) => t.id === values.typeId)?.name ?? "retired type"}</span> : null}
+        </div>
+        <div className="row">
+          <label>
+            Date
+            <input name="date" type="date" defaultValue={values.date} required readOnly={started} />
+          </label>
+          <label>
+            Start time ({timezone})
+            <input name="time" type="time" defaultValue={values.time} required readOnly={started} />
+          </label>
+          <label>
+            Voice channel (for attendance)
+            {voiceChannels ? (
+              <select name="voiceChannelId" defaultValue={values.voiceChannelId ?? ""}>
+                <option value="">(raid voice from Settings)</option>
+                {voiceChannels.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    🔊 {c.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input name="voiceChannelId" defaultValue={values.voiceChannelId ?? ""} placeholder="Channel ID (blank = raid voice)" />
+            )}
+          </label>
+          {mode === "create" ? (
+            <label className="check">
+              <input type="checkbox" name="repeatWeekly" /> Repeat weekly
+            </label>
+          ) : null}
+        </div>
+        <label>
+          Description
+          <textarea name="description" rows={3} defaultValue={values.description} maxLength={1500} />
+        </label>
+      </div>
+
+      <div className="panel">
+        <h3 style={{ marginTop: 0 }}>Roles and cap</h3>
+        <div className="row">
+          <RoleSlotsFields groups={groups} slots={values.roleSlots} />
+          <label>
+            Signup cap (total Going)
+            <input name="signupCap" type="number" min={1} max={500} defaultValue={values.signupCap ?? ""} placeholder="none" />
+          </label>
+        </div>
+        <p className="muted small">
+          Required is how many the event needs; Allowed is the most it takes (blank = no limit). Signups past a full role or the cap
+          go on a waitlist, first come, first served.
+        </p>
+        <details open={overridden}>
+          <summary>Advanced: change which role a class fills for this event</summary>
+          <div className="grid" style={{ marginTop: "0.5rem" }}>
+            {classList.map((c) => (
+              <label key={c.id} className="row nowrap">
+                <span style={{ minWidth: "8rem" }}>{c.name}</span>
+                <select name={`override.${c.id}`} defaultValue={values.groupOverrides[String(c.id)] ?? ""}>
+                  <option value="">(as in Taxonomy)</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        </details>
+      </div>
+
+      <div className="row">
+        <Submit>{mode === "create" ? "Create event" : "Save changes"}</Submit>
+        {inSeries ? (
+          <label className="check">
+            <input type="checkbox" name="applyToSeries" /> Also change future weeks
+          </label>
+        ) : null}
+      </div>
+    </ActionForm>
+  );
+}

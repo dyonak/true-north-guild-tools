@@ -1,0 +1,452 @@
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  EmbedBuilder,
+  MessageFlags,
+  StringSelectMenuBuilder,
+  type ButtonInteraction,
+  type Guild,
+  type GuildTextBasedChannel,
+  type StringSelectMenuInteraction,
+  type TextChannel,
+} from "discord.js";
+import {
+  clearPanelDirty,
+  closeEvent,
+  eventSynopsis,
+  eventsNeedingWork,
+  eventView,
+  featureEnabled,
+  getEvent,
+  listTicks,
+  markArchived,
+  markCancelledRemoved,
+  markPanelDirty,
+  markReminderSent,
+  myTickIds,
+  nextEventStep,
+  recordTick,
+  reminderMemberIds,
+  setEventDiscord,
+  setSignup,
+  setTickAttendance,
+  signupCharacters,
+  signupLabel,
+  signupsByRole,
+  startEvent,
+  STATUS_LABEL,
+  toZonedInputs,
+  UserError,
+  zonedParts,
+  type EventRow,
+  type EventView,
+  type SignupStatus,
+} from "@tn/core";
+import type { BotContext } from "./context";
+import { log } from "./log";
+
+/** Custom ids: ev:<action>:<eventId>[:<extra>] */
+const ID = {
+  signup: (id: number, s: SignupStatus) => `ev:signup:${id}:${s}`,
+  pick: (id: number, s: SignupStatus) => `ev:pick:${id}:${s}`,
+  attendance: (id: number) => `ev:att:${id}`,
+  ticks: (id: number) => `ev:ticks:${id}`,
+  close: (id: number) => `ev:close:${id}`,
+};
+
+const STATUS_WORD: Record<SignupStatus, string> = { going: "Going", tentative: "Tentative", declined: "Can't make it" };
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** dec-20-sunday-raid */
+export function channelName(ev: Pick<EventRow, "title" | "startAt">, timezone: string) {
+  const p = zonedParts(ev.startAt, timezone);
+  const slug = ev.title
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 70);
+  return `${MONTHS[p.month - 1]}-${p.day}-${slug || "event"}`;
+}
+
+const unix = (d: Date) => Math.floor(d.getTime() / 1000);
+const clip = (s: string, n = 1024) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+// ---------------------------------------------------------------------------
+// The pinned panel
+// ---------------------------------------------------------------------------
+
+export function renderPanel(view: EventView, ctx: BotContext) {
+  const ev = view.event;
+  const by = signupsByRole(view);
+  const voice = ev.voiceChannelId ?? ctx.guild.settings.channels.raidVoice;
+  const lines = [`🗓️ <t:${unix(ev.startAt)}:F> (<t:${unix(ev.startAt)}:R>)`];
+  if (voice) lines.push(`🔊 <#${voice}>`);
+  if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
+  if (ev.description) lines.push("", ev.description);
+
+  const embed = new EmbedBuilder()
+    .setTitle(ev.title)
+    .setDescription(clip(lines.join("\n"), 4000))
+    .setColor(ev.status === "closed" ? 0x718096 : ev.status === "live" ? 0x38a169 : 0x2b6cb0);
+
+  for (const r of by.roles) {
+    if (!r.slot && !r.signups.length) continue;
+    const count = r.slot ? `${r.signups.length}/${r.slot.allowed ?? `${r.slot.required}+`}` : `${r.signups.length}`;
+    const need = r.slot && r.signups.length < r.slot.required ? ` · need ${r.slot.required - r.signups.length}` : "";
+    const list = r.signups.map((s) => `${signupLabel(s)} <@${s.memberId}>`).join("\n") || "—";
+    embed.addFields({ name: `${r.group.name} ${count}${need}`, value: clip(list), inline: true });
+  }
+  if (by.other.length) embed.addFields({ name: `No role ${by.other.length}`, value: clip(by.other.map((s) => `${signupLabel(s)} <@${s.memberId}>`).join("\n")), inline: true });
+  if (by.waitlist.length) embed.addFields({ name: `Waitlist ${by.waitlist.length}`, value: clip(by.waitlist.map((s, i) => `${i + 1}. ${signupLabel(s)} <@${s.memberId}>`).join("\n")) });
+  if (by.tentative.length) embed.addFields({ name: `Tentative ${by.tentative.length}`, value: clip(by.tentative.map((s) => `${signupLabel(s)} <@${s.memberId}>`).join(", ")) });
+  if (by.declined.length) embed.addFields({ name: "Can't make it", value: String(by.declined.length), inline: true });
+  if (view.ticks.length) {
+    embed.addFields({ name: "Attendance", value: clip(view.ticks.map((t) => `${t.label}: ${t.attendees.length}`).join(" · ")) });
+  }
+  if (ev.threadId) embed.addFields({ name: "Discussion", value: `<#${ev.threadId}>` });
+  const footer = [`${by.going.length} going${ev.signupCap ? ` of ${ev.signupCap}` : ""}`];
+  if (ev.seriesId && view.seriesActive) footer.push("repeats weekly");
+  embed.setFooter({ text: footer.join(" · ") });
+
+  const signupsOpen = ev.status === "scheduled" || ev.status === "live";
+  const row1 = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(ID.signup(ev.id, "going")).setLabel("Going").setStyle(ButtonStyle.Success).setDisabled(!signupsOpen),
+    new ButtonBuilder().setCustomId(ID.signup(ev.id, "tentative")).setLabel("Tentative").setStyle(ButtonStyle.Secondary).setDisabled(!signupsOpen),
+    new ButtonBuilder().setCustomId(ID.signup(ev.id, "declined")).setLabel("Can't make it").setStyle(ButtonStyle.Danger).setDisabled(!signupsOpen),
+  );
+  const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(ID.attendance(ev.id)).setLabel("My attendance").setStyle(ButtonStyle.Primary).setDisabled(!view.ticks.length),
+  );
+  if (ev.status === "live") row2.addComponents(new ButtonBuilder().setCustomId(ID.close(ev.id)).setLabel("Close event").setStyle(ButtonStyle.Secondary));
+  return { embeds: [embed], components: [row1, row2], allowedMentions: { parse: [] as never[] } };
+}
+
+// ---------------------------------------------------------------------------
+// The timed work, run every 30 seconds per guild
+// ---------------------------------------------------------------------------
+
+async function fetchText(guild: Guild, id: string | null | undefined): Promise<TextChannel | null> {
+  if (!id) return null;
+  try {
+    const ch = await guild.channels.fetch(id);
+    return ch && ch.type === ChannelType.GuildText ? ch : null;
+  } catch (err) {
+    if ((err as { code?: number }).code === 10003) return null; // Unknown Channel
+    throw err;
+  }
+}
+
+async function post(channel: GuildTextBasedChannel | null, content: string, userIds: string[] = []) {
+  if (!channel) return;
+  await channel.send({ content, allowedMentions: { users: userIds } });
+}
+
+export class EventRunner {
+  private busy = false;
+  private warned = new Set<string>();
+
+  constructor(private readonly ctx: BotContext) {}
+
+  private warnOnce(key: string, msg: string) {
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    log.warn(`[${this.ctx.guild.slug}] ${msg}`);
+  }
+
+  async tick() {
+    if (this.busy || this.ctx.guild.settings.features.events === "off") return;
+    this.busy = true;
+    try {
+      const list = await this.ctx.run((db) => eventsNeedingWork(db));
+      for (const ev of list) {
+        try {
+          await this.work(ev);
+        } catch (err) {
+          log.error(`[${this.ctx.guild.slug}] event ${ev.id} step failed`, err);
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Does every step that is due for one event, in order. */
+  private async work(initial: EventRow) {
+    let ev = initial;
+    const done = new Set<string>();
+    for (let i = 0; i < 8; i++) {
+      const ticks = await this.ctx.run((db) => listTicks(db, ev.id));
+      const step = nextEventStep(ev, this.ctx.guild.settings, ticks.length);
+      if (!step) return;
+      // A step that comes back again made no progress (Discord error, missing channel): retry next pass.
+      const key = step.kind === "tick" ? `tick:${step.idx}` : step.kind;
+      if (done.has(key)) return;
+      done.add(key);
+      const seen = new Date();
+      if (step.kind === "channel") await this.createChannel(ev);
+      else if (step.kind === "reminder") await this.remind(ev);
+      else if (step.kind === "start") await this.start(ev);
+      else if (step.kind === "tick") await this.takeTick(ev, step.idx);
+      else if (step.kind === "archive") await this.archive(ev);
+      else if (step.kind === "remove_cancelled") await this.removeCancelled(ev);
+      else if (step.kind === "panel") await this.refreshPanel(ev, seen);
+      const next = await this.ctx.run((db) => getEvent(db, ev.id));
+      if (!next) return;
+      // Stop if a step couldn't make progress (missing category, Discord error).
+      if (step.kind === "channel" && !next.channelId) return;
+      ev = next;
+    }
+  }
+
+  private categoryFor(ev: EventRow) {
+    const ch = this.ctx.guild.settings.channels;
+    return ev.testMode ? ch.eventTestCategory : ch.eventCategory;
+  }
+
+  private async createChannel(ev: EventRow) {
+    const parent = this.categoryFor(ev);
+    if (!parent) {
+      // Never put a test event in a public place: wait for the category to be set.
+      this.warnOnce(`cat:${ev.testMode}`, `No ${ev.testMode ? "test " : ""}event category set in Settings; event channels wait until it is.`);
+      return;
+    }
+    const guild = await this.ctx.discordGuild();
+    const channel = await guild.channels.create({
+      name: channelName(ev, this.ctx.guild.timezone),
+      type: ChannelType.GuildText,
+      parent,
+      reason: `Event ${ev.id}: ${ev.title}`,
+    });
+    // Only the bot posts in the event channel, so the panel stays on top; people talk in the thread.
+    await channel.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: false, SendMessagesInThreads: true, CreatePublicThreads: false, CreatePrivateThreads: false });
+    await channel.permissionOverwrites.edit(guild.members.me!, { SendMessages: true, ManageMessages: true, ManageThreads: true });
+    const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
+    const panel = await channel.send(renderPanel(view, this.ctx));
+    await panel.pin().catch(() => {});
+    const thread = await channel.threads.create({ name: `💬 ${ev.title}`.slice(0, 100), autoArchiveDuration: 10080, reason: "Event discussion" });
+    await thread.send({ content: `Chat about **${ev.title}** here. Sign up with the buttons in <#${channel.id}>.`, allowedMentions: { parse: [] } });
+    await this.ctx.run((db) => setEventDiscord(db, ev.id, { channelId: channel.id, threadId: thread.id, panelMessageId: panel.id }));
+    // Redraw so the panel links the thread.
+    await this.ctx.run((db) => markPanelDirty(db, ev.id));
+  }
+
+  private async channelOf(ev: EventRow) {
+    const guild = await this.ctx.discordGuild();
+    const channel = await fetchText(guild, ev.channelId);
+    if (!channel && ev.channelId) {
+      // Deleted by hand: forget it so a fresh channel is made.
+      await this.ctx.run((db) => setEventDiscord(db, ev.id, { channelId: null, threadId: null, panelMessageId: null }));
+    }
+    return channel;
+  }
+
+  async refreshPanel(ev: EventRow, seenAt = new Date()) {
+    const channel = await this.channelOf(ev);
+    if (!channel || !ev.panelMessageId) return;
+    const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
+    try {
+      const msg = await channel.messages.fetch(ev.panelMessageId);
+      await msg.edit(renderPanel(view, this.ctx));
+    } catch {
+      const msg = await channel.send(renderPanel(view, this.ctx));
+      await msg.pin().catch(() => {});
+      await this.ctx.run((db) => setEventDiscord(db, ev.id, { panelMessageId: msg.id }));
+    }
+    await this.ctx.run((db) => clearPanelDirty(db, ev.id, seenAt));
+  }
+
+  private async remind(ev: EventRow) {
+    const ids = await this.ctx.run((db) => reminderMemberIds(db, ev.id));
+    const channel = await this.channelOf(ev);
+    if (ids.length) {
+      await post(channel, `⏰ **${ev.title}** starts <t:${unix(ev.startAt)}:R>. ${ids.map((id) => `<@${id}>`).join(" ")}`, ids);
+    }
+    await this.ctx.run((db) => markReminderSent(db, ev.id));
+  }
+
+  private async start(ev: EventRow) {
+    const next = await this.ctx.run((db) => startEvent(db, ev.id, this.ctx.guild.timezone));
+    if (next) log.info(`[${this.ctx.guild.slug}] created next week's event ${next.id} (${next.title})`);
+  }
+
+  private async takeTick(ev: EventRow, idx: number) {
+    const guild = await this.ctx.discordGuild();
+    const voiceId = ev.voiceChannelId ?? this.ctx.guild.settings.channels.raidVoice;
+    let ids: string[] = [];
+    if (voiceId) {
+      const voice = guild.channels.cache.get(voiceId) ?? (await guild.channels.fetch(voiceId).catch(() => null));
+      if (voice && voice.isVoiceBased()) ids = [...voice.members.filter((m) => !m.user.bot).keys()];
+    } else {
+      this.warnOnce("voice", "No raid voice channel set in Settings and the event has none; attendance checkpoints will be empty.");
+    }
+    const result = await this.ctx.run((db) => recordTick(db, ev.id, idx, ids, ids.length));
+    if (!result) return;
+    const channel = await this.channelOf(ev);
+    const label = idx === 0 ? "On time" : `Hour ${idx}`;
+    await post(channel, `📋 **${label}** attendance taken: ${result.recorded} in voice. Missed it? Use **My attendance** in the panel above.`);
+  }
+
+  private async archiveChannel(ev: EventRow): Promise<TextChannel | null> {
+    const guild = await this.ctx.discordGuild();
+    const parent = this.categoryFor(ev);
+    if (!ev.testMode) {
+      const set = await fetchText(guild, this.ctx.guild.settings.channels.eventArchive);
+      if (set) return set;
+    }
+    if (!parent) return null;
+    const name = ev.testMode ? "event-archive-test" : "event-archive";
+    const existing = guild.channels.cache.find((c) => c.type === ChannelType.GuildText && c.parentId === parent && c.name === name) as TextChannel | undefined;
+    if (existing) return existing;
+    const created = await guild.channels.create({ name, type: ChannelType.GuildText, parent, reason: "Event synopses" });
+    await created.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: false });
+    return created;
+  }
+
+  private async archive(ev: EventRow) {
+    const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
+    const target = await this.archiveChannel(ev);
+    for (const part of eventSynopsis(view, this.ctx.guild.timezone)) await post(target, part);
+    const guild = await this.ctx.discordGuild();
+    const channel = await fetchText(guild, ev.channelId);
+    if (channel) await channel.delete(`Event ${ev.id} archived`);
+    await this.ctx.run((db) => markArchived(db, ev.id));
+  }
+
+  private async removeCancelled(ev: EventRow) {
+    const guild = await this.ctx.discordGuild();
+    const channel = await fetchText(guild, ev.channelId);
+    if (channel) await channel.delete(`Event ${ev.id} cancelled`);
+    await this.ctx.run((db) => markCancelledRemoved(db, ev.id));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Buttons and pickers
+// ---------------------------------------------------------------------------
+
+const ephemeral = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] as never[] } } as const;
+
+export async function handleEventInteraction(ctx: BotContext, runner: EventRunner | undefined, interaction: ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached">) {
+  const [, action, rawId, extra] = interaction.customId.split(":");
+  const eventId = Number(rawId);
+  const actor = ctx.actorFor(interaction.member);
+  if (!featureEnabled(ctx.guild.settings, "events", actor.access)) throw new UserError("Events aren't turned on for you yet.");
+  const ev = await ctx.run((db) => getEvent(db, eventId));
+  if (!ev) throw new UserError("That event no longer exists.");
+  const redraw = async () => {
+    const fresh = await ctx.run((db) => getEvent(db, eventId));
+    if (fresh && runner) await runner.refreshPanel(fresh).catch((e) => log.error("panel refresh failed", e));
+  };
+
+  if (interaction.isButton() && action === "signup") {
+    const status = extra as SignupStatus;
+    if (status === "declined") {
+      await interaction.deferReply(ephemeral);
+      const r = await ctx.run((db) => setSignup(db, actor, ctx.guild, eventId, "declined", null));
+      await interaction.editReply(`You're marked **Can't make it** for ${ev.title}.`);
+      await announcePromotions(ctx, ev, r.promoted);
+      return redraw();
+    }
+    const chars = await ctx.run((db) => signupCharacters(db, interaction.user.id));
+    if (!chars.length) {
+      const url = ctx.config.web.url.replace(/\/$/, "");
+      throw new UserError(`You have no characters on the roster yet. Add one with \`/character add\` or at ${url}/characters, then sign up.`);
+    }
+    if (chars.length === 1) {
+      await interaction.deferReply(ephemeral);
+      const r = await ctx.run((db) => setSignup(db, actor, ctx.guild, eventId, status, chars[0]!.id));
+      await interaction.editReply(signupMessage(ev.title, r.status, r.characterName, r.groupName, r.waitlisted));
+      await announcePromotions(ctx, ev, r.promoted);
+      return redraw();
+    }
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId(ID.pick(eventId, status))
+      .setPlaceholder("Pick a character")
+      .addOptions(
+        chars.slice(0, 25).map((c) => ({
+          label: c.name,
+          description: [c.level ? `Level ${c.level}` : null, c.className].filter(Boolean).join(" ") || "No class set",
+          value: String(c.id),
+        })),
+      );
+    await interaction.reply({
+      ...ephemeral,
+      content: `Which character are you bringing to **${ev.title}** (${STATUS_WORD[status]})?`,
+      components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)],
+    });
+    return;
+  }
+
+  if (interaction.isStringSelectMenu() && action === "pick") {
+    const status = extra as SignupStatus;
+    await interaction.deferUpdate();
+    const r = await ctx.run((db) => setSignup(db, actor, ctx.guild, eventId, status, Number(interaction.values[0])));
+    await interaction.editReply({ content: signupMessage(ev.title, r.status, r.characterName, r.groupName, r.waitlisted), components: [] });
+    await announcePromotions(ctx, ev, r.promoted);
+    return redraw();
+  }
+
+  if (interaction.isButton() && action === "att") {
+    const [ticks, mine] = await Promise.all([ctx.run((db) => listTicks(db, eventId)), ctx.run((db) => myTickIds(db, eventId, interaction.user.id))]);
+    if (!ticks.length) throw new UserError("No attendance has been taken yet.");
+    if (ev.status === "archived" || ev.status === "cancelled") throw new UserError("That event is over.");
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId(ID.ticks(eventId))
+      .setPlaceholder("Checkpoints you were at")
+      .setMinValues(0)
+      .setMaxValues(ticks.length)
+      .addOptions(
+        ticks.map((t) => {
+          const p = toZonedInputs(t.takenAt, ctx.guild.timezone);
+          return { label: t.idx === 0 ? "On time" : `Hour ${t.idx}`, description: `Taken at ${p.time}`, value: String(t.id), default: mine.includes(t.id) };
+        }),
+      );
+    await interaction.reply({
+      ...ephemeral,
+      content: `Your attendance for **${ev.title}**. Select every checkpoint you were at, then click away to save.`,
+      components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)],
+    });
+    return;
+  }
+
+  if (interaction.isStringSelectMenu() && action === "ticks") {
+    await interaction.deferUpdate();
+    const ticks = interaction.values.map(Number);
+    const r = await ctx.run((db) => setTickAttendance(db, actor, ctx.guild, eventId, interaction.user.id, ticks));
+    const all = await ctx.run((db) => listTicks(db, eventId));
+    const names = all.filter((t) => ticks.includes(t.id)).map((t) => (t.idx === 0 ? "On time" : `Hour ${t.idx}`));
+    await interaction.editReply({
+      content: r.added.length || r.removed.length ? `Saved. You're at: ${names.join(", ") || "none"}.` : `No changes. You're at: ${names.join(", ") || "none"}.`,
+      components: [],
+    });
+    return redraw();
+  }
+
+  if (interaction.isButton() && action === "close") {
+    await interaction.deferReply(ephemeral);
+    await ctx.run((db) => closeEvent(db, actor, ctx.guild, eventId));
+    await interaction.editReply("Event closed. Signups are stopped; people can still fix their attendance until it's archived.");
+    const channel = interaction.channel;
+    if (channel?.isSendable()) await channel.send({ content: `🔒 **${ev.title}** was closed by ${interaction.member.displayName}.`, allowedMentions: { parse: [] } });
+    return redraw();
+  }
+}
+
+function signupMessage(title: string, status: SignupStatus, character: string | null, group: string | null, waitlisted: boolean) {
+  if (status === "declined") return `You're marked **Can't make it** for ${title}.`;
+  const as = character ? ` as **${character}**${group ? ` (${group})` : ""}` : "";
+  if (status === "tentative") return `You're **Tentative** for ${title}${as}.`;
+  return waitlisted
+    ? `That role or the event is full, so you're on the **waitlist** for ${title}${as}. You'll be pinged if a spot opens.`
+    : `You're **Going** to ${title}${as}.`;
+}
+
+async function announcePromotions(ctx: BotContext, ev: EventRow, ids: string[]) {
+  if (!ids.length || !ev.channelId) return;
+  const guild = await ctx.discordGuild();
+  const channel = await fetchText(guild, ev.channelId);
+  await post(channel, `✅ A spot opened up: ${ids.map((id) => `<@${id}>`).join(" ")} ${ids.length === 1 ? "is" : "are"} now Going to **${ev.title}**.`, ids);
+}

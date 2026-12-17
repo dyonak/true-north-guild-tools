@@ -78,7 +78,32 @@ const GUIDE: GuideSection[] = [
   },
 ];
 
-export function DiscordGuide() {
+/** Event channels use buttons, not commands. Shown only when events are turned on for the viewer. */
+const EVENTS_SECTION: GuideSection = {
+  title: "Events",
+  commands: [
+    {
+      command: "Going / Tentative / Can't make it",
+      what: "Buttons on the pinned panel in each event channel. Pick a character in the private menu that opens; its class decides your role.",
+      example: "Click Going, then pick Thorin",
+      note: "Only Going takes a spot. If a role or the event is full you join the waitlist and get pinged when a spot opens.",
+    },
+    {
+      command: "My attendance",
+      what: "Fix your own attendance if you missed a voice checkpoint (On time, then every hour).",
+      example: "Click My attendance, tick On time and Hour 1",
+    },
+    {
+      command: "Close event",
+      what: "Stops signups once the event is over. Officers and the event's creator only.",
+      example: "Click Close event",
+      note: "Chat about an event in its discussion thread; only the bot posts in the event channel.",
+    },
+  ],
+};
+
+export function DiscordGuide({ showEvents = false }: { showEvents?: boolean }) {
+  const sections = showEvents ? [...GUIDE, EVENTS_SECTION] : GUIDE;
   return (
     <div className="panel">
       <h2 style={{ marginTop: 0 }}>Discord guide</h2>
@@ -86,7 +111,7 @@ export function DiscordGuide() {
         These commands work in any channel, and only you see the bot&apos;s reply. Start typing a command and Discord
         suggests the options; character, class, race, skill, and key names autocomplete as you type. You can change your own characters; officers can change anyone&apos;s.
       </p>
-      {GUIDE.map((section) => (
+      {sections.map((section) => (
         <section key={section.title} className="guide-section">
           <h3>{section.title}</h3>
           <table className="guide-table">

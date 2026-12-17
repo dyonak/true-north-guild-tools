@@ -63,3 +63,13 @@ All services use one image built from the `Dockerfile` and read the same `config
 ## Data model
 
 All tables are defined in `packages/db/src/schema.ts`. Phase 0 and 1 use members, role_history, classes, races, skills, characters, character_skills, audit_log, settings, backups, backup_jobs, backup_state, and import_rows. The later-phase tables (event_categories, mobs, event_templates, event_series, events, attendance, tracking_sessions, items, item_awards, dkp_ledger) exist but are unused. `dkp_ledger` has a trigger that rejects updates and deletes, so it can only be appended to.
+
+## Events and signups
+
+Behind the per-guild feature switch `features.events` (Off / Guild Admins only / Everyone, set in Admin > Settings). While it is "Guild Admins only", new events are `test_mode` and their channels go to the test category.
+
+- Tables: `class_groups` (Tank/Healer/Crowd Control/DPS; `classes.group_id`), `event_templates` (event types: default `role_slots`, `signup_cap`), `event_series` (weekly repeat), `events`, `event_signups` (one per member per event; `waitlisted`, `forced`, `queued_at`), `event_ticks` and `tick_attendance` (voice checkpoints: idx 0 = On time, then hourly).
+- Rules live in `packages/core/src/events.ts`. `rebalance` decides who is Going vs waitlisted (forced first, then queue order, within the cap and each role's allowed count) and reports promotions.
+- Lifecycle: scheduled → live (at start; next week's event is created then) → closed → archived (`events.archiveDays` after start). Cancelled events lose their channel.
+- The bot's `EventRunner` (apps/bot/src/events.ts) runs every 30 seconds per guild and asks `nextEventStep` what is due: create the channel (bot-only, pinned panel, discussion thread), send the reminder, start, take a voice checkpoint, redraw the panel when `panel_dirty_at` is set, or archive (synopsis to the archive channel, then delete). The web only writes the database and marks the panel dirty.
+- Panel buttons use custom ids `ev:<action>:<eventId>[:<extra>]`.

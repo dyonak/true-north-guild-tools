@@ -8,3 +8,7 @@ export * from "./roster";
 export * from "./settings";
 export * from "./who";
 export * from "./guild-settings";
+export * from "./event-taxonomy";
+export * from "./events";
+export * from "./zoned-time";
+export * from "./event-summary";

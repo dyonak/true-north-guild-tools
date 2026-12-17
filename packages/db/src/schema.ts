@@ -123,7 +123,10 @@ export const importRowStatusEnum = pgEnum("import_row_status", ["pending", "unma
 
 // Later phases
 export const payoutModeEnum = pgEnum("payout_mode", ["flat", "hourly", "incremental"]);
-export const eventStatusEnum = pgEnum("event_status", ["scheduled", "live", "awaiting_payout", "paid", "cancelled"]);
+/** scheduled → live (started) → closed → archived; awaiting_payout and paid arrive with DKP. */
+export const eventStatusEnum = pgEnum("event_status", ["scheduled", "live", "awaiting_payout", "paid", "cancelled", "closed", "archived"]);
+export const signupStatusEnum = pgEnum("signup_status", ["going", "tentative", "declined"]);
+export const tickSourceEnum = pgEnum("tick_source", ["voice", "self", "officer"]);
 export const eventOutcomeEnum = pgEnum("event_outcome", ["kill", "no_kill", "na"]);
 export const attendanceSourceEnum = pgEnum("attendance_source", ["voice_snapshot", "self_join", "officer_add"]);
 export const ledgerReasonEnum = pgEnum("ledger_reason", [
@@ -196,12 +199,29 @@ export const roleHistory = pgTable(
 // Catalog (Phase 1)
 // ---------------------------------------------------------------------------
 
+/** Event roles (Tank, Healer, ...). A class belongs to one group; classes with none fall in the default group. */
+export const classGroups = pgTable(
+  "class_groups",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    name: text("name").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    /** Classes without a group count as this group ("DPS is everything else"). */
+    isDefault: boolean("is_default").notNull().default(false),
+    active: boolean("active").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("class_groups_name_lower_uq").on(t.guildId, sql`lower(${t.name})`)],
+);
+
 export const classes = pgTable(
   "classes",
   {
     id: serial("id").primaryKey(),
     guildId: guildId(),
     name: text("name").notNull(),
+    groupId: integer("group_id").references(() => classGroups.id, { onDelete: "set null" }),
     active: boolean("active").notNull().default(true),
     createdAt: createdAt(),
   },
@@ -483,7 +503,13 @@ export const eventTemplates = pgTable(
     name: text("name").notNull(),
     categoryId: integer("category_id").references(() => eventCategories.id),
     mobId: integer("mob_id").references(() => mobs.id),
-    payoutMode: payoutModeEnum("payout_mode").notNull(),
+    description: text("description"),
+    /** Default role slots: [{ groupId, required, allowed }] (allowed null = no limit). */
+    roleSlots: jsonb("role_slots").notNull().default([]),
+    /** Optional limit on Going signups. */
+    signupCap: integer("signup_cap"),
+    /** Payout rule; null until DKP arrives. */
+    payoutMode: payoutModeEnum("payout_mode"),
     flatAmount: integer("flat_amount"),
     killAmount: integer("kill_amount"),
     noKillAmount: integer("no_kill_amount"),
@@ -500,10 +526,11 @@ export const eventTemplates = pgTable(
 export const eventSeries = pgTable("event_series", {
   id: serial("id").primaryKey(),
   guildId: guildId(),
-  templateId: integer("template_id")
-    .notNull()
-    .references(() => eventTemplates.id),
+  templateId: integer("template_id").references(() => eventTemplates.id),
   title: text("title"),
+  /** Settings each new week's event copies (see EventConfig in @tn/core). */
+  config: jsonb("config").notNull().default({}),
+  /** 0 = Sunday, in the guild's time zone. */
   weekday: integer("weekday").notNull(),
   startTime: varchar("start_time", { length: 5 }).notNull(),
   voiceChannelId: discordId("voice_channel_id"),
@@ -518,19 +545,97 @@ export const events = pgTable("events", {
   title: text("title").notNull(),
   templateId: integer("template_id").references(() => eventTemplates.id),
   seriesId: integer("series_id").references(() => eventSeries.id),
-  /** Payout rule copied at creation (from the template, or set for an ad hoc event). */
-  payoutMode: payoutModeEnum("payout_mode").notNull(),
-  payoutRule: jsonb("payout_rule").notNull(),
+  description: text("description"),
+  /** Payout rule copied at creation; null until DKP arrives. */
+  payoutMode: payoutModeEnum("payout_mode"),
+  payoutRule: jsonb("payout_rule").notNull().default({}),
+  /** Role slots: [{ groupId, required, allowed }] (allowed null = no limit). */
+  roleSlots: jsonb("role_slots").notNull().default([]),
+  /** Optional limit on Going signups. */
+  signupCap: integer("signup_cap"),
+  /** This event only: class id → class group id, overriding the Taxonomy groups. */
+  groupOverrides: jsonb("group_overrides").notNull().default({}),
   startAt: ts("start_at").notNull(),
   endedAt: ts("ended_at"),
   channelId: discordId("channel_id"),
+  threadId: discordId("thread_id"),
+  panelMessageId: discordId("panel_message_id"),
   voiceChannelId: discordId("voice_channel_id"),
+  /** Channel created in the hidden test category (events feature on "Guild Admins only"). */
+  testMode: boolean("test_mode").notNull().default(false),
   status: eventStatusEnum("status").notNull().default("scheduled"),
   outcome: eventOutcomeEnum("outcome"),
   lastActivityAt: ts("last_activity_at"),
+  reminderSentAt: ts("reminder_sent_at"),
+  /** For a weekly event: next week's event has been created. */
+  nextCreatedAt: ts("next_created_at"),
+  closedAt: ts("closed_at"),
+  closedBy: discordId("closed_by"),
+  cancelledAt: ts("cancelled_at"),
+  archivedAt: ts("archived_at"),
+  /** Set when the panel needs redrawing by the bot. */
+  panelDirtyAt: ts("panel_dirty_at"),
   createdBy: discordId("created_by"),
   createdAt: createdAt(),
+  updatedAt: updatedAt(),
 });
+
+export const eventSignups = pgTable(
+  "event_signups",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    eventId: integer("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    memberId: discordId("member_id").notNull(),
+    characterId: integer("character_id").references(() => characters.id, { onDelete: "set null" }),
+    status: signupStatusEnum("status").notNull(),
+    /** Role (class group) the character fills, fixed at signup or by an officer. */
+    groupId: integer("group_id").references(() => classGroups.id, { onDelete: "set null" }),
+    waitlisted: boolean("waitlisted").notNull().default(false),
+    /** An officer placed this signup: it keeps its slot whatever the limits say. */
+    forced: boolean("forced").notNull().default(false),
+    /** First come, first served: when this signup last became Going. */
+    queuedAt: ts("queued_at").notNull().defaultNow(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("event_signups_event_member_uq").on(t.eventId, t.memberId), memberFk("event_signups_member_fk", t, t.memberId)],
+);
+
+/** One attendance checkpoint: On time at start, then each hour. */
+export const eventTicks = pgTable(
+  "event_ticks",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    eventId: integer("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    /** 0 = On time, 1 = Hour 1, ... */
+    idx: integer("idx").notNull(),
+    takenAt: ts("taken_at").notNull().defaultNow(),
+    /** People in voice at the snapshot (including those not on the roster). */
+    voiceCount: integer("voice_count").notNull().default(0),
+  },
+  (t) => [uniqueIndex("event_ticks_event_idx_uq").on(t.eventId, t.idx)],
+);
+
+export const tickAttendance = pgTable(
+  "tick_attendance",
+  {
+    guildId: guildId(),
+    tickId: integer("tick_id")
+      .notNull()
+      .references(() => eventTicks.id, { onDelete: "cascade" }),
+    memberId: discordId("member_id").notNull(),
+    source: tickSourceEnum("source").notNull(),
+    addedBy: discordId("added_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.tickId, t.memberId] }), memberFk("tick_attendance_member_fk", t, t.memberId, "cascade")],
+);
 
 export const attendance = pgTable(
   "attendance",
@@ -624,6 +729,7 @@ export const dkpLedger = pgTable(
 export const GUILD_TABLES = [
   "members",
   "role_history",
+  "class_groups",
   "classes",
   "races",
   "skills",
@@ -640,6 +746,9 @@ export const GUILD_TABLES = [
   "event_series",
   "events",
   "attendance",
+  "event_signups",
+  "event_ticks",
+  "tick_attendance",
   "tracking_sessions",
   "item_awards",
   "dkp_ledger",

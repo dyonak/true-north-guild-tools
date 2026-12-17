@@ -3,6 +3,7 @@ import { count, eq, and, isNull } from "drizzle-orm";
 import { characters, classes, members, races } from "@tn/db";
 import { PieChart } from "@/components/PieChart";
 import { DiscordGuide } from "@/components/DiscordGuide";
+import { featureEnabled } from "@tn/core";
 import { signIn } from "@/auth";
 import { headers } from "next/headers";
 import { loadConfig } from "@tn/config";
@@ -136,7 +137,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<SP>
           {noRace?.value ? <p className="muted small pie-note">{noRace.value} without a race not shown.</p> : null}
         </div>
       </div>
-      <DiscordGuide />
+      <DiscordGuide showEvents={featureEnabled(guild.settings, "events", viewer.access)} />
     </>
   );
 }

@@ -26,7 +26,7 @@ The data model for later phases (mobs, events, attendance, tracking, items, DKP 
 
    `https://discord.com/oauth2/authorize?client_id=CLIENT_ID&scope=bot+applications.commands&permissions=84992`
 
-   Later phases will need Manage Channels and Mention Everyone; you can add them then.
+   For **events and signups** the bot also needs Manage Channels, Manage Roles (to make event channels bot-only), Manage Messages (to pin the panel), Create Public Threads, Send Messages in Threads, and Manage Threads. To invite with everything at once use `permissions=326686043152`, or add those to the bot's role in Server Settings.
 5. Make a private text channel for the audit feed and give the bot access to it.
 
 ### 2. Configure
