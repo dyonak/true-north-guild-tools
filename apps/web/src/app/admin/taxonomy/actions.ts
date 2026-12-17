@@ -165,10 +165,22 @@ async function readLoot(actor: Parameters<typeof saveMobLoot>[1], id: number, na
   return `Saved ${name} with ${n} loot item${n === 1 ? "" : "s"} from the wiki${read.length ? `; read stats for ${read.length - failed} item${read.length - failed === 1 ? "" : "s"}` : ""}${failed ? ` (${failed} couldn't be read)` : ""}.`;
 }
 
+function hours(fd: FormData, key: string): number | null {
+  const v = str(fd, key);
+  if (!v) return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) throw new UserError("Respawn and variance must be numbers of hours.");
+  return n;
+}
+
+function readTimer(fd: FormData) {
+  return { respawnHours: hours(fd, "respawnHours"), varianceHours: hours(fd, "varianceHours") };
+}
+
 export async function addMobAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireOfficer();
-    const mob = await scoped((db) => addMob(db, v.actor, { name: str(fd, "name") ?? "", wikiUrl: str(fd, "wikiUrl") ?? null }));
+    const mob = await scoped((db) => addMob(db, v.actor, { name: str(fd, "name") ?? "", wikiUrl: str(fd, "wikiUrl") ?? null, timer: readTimer(fd) }));
     if (!mob.wikiUrl) return `Added ${mob.name}.`;
     return readLoot(v.actor, mob.id, mob.name, mob.wikiUrl);
   }, ["/"]);
@@ -185,6 +197,7 @@ export async function updateMobAction(_: ActionState, fd: FormData): Promise<Act
       updateMob(db, v.actor, id, {
         name: editing ? (str(fd, "name") ?? "") : undefined,
         wikiUrl: editing ? (str(fd, "wikiUrl") ?? null) : undefined,
+        timer: editing ? readTimer(fd) : undefined,
         active: active === undefined ? undefined : active === "1",
       }),
     );

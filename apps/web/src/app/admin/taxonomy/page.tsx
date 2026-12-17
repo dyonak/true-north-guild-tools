@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { featureEnabled, listCatalog, listClassGroups, listEventTypes, listItems, listMobs, MAX_KEY_DESCRIPTION, type Item, type ClassGroup, type EventType, type LootItem, type Mob } from "@tn/core";
+import { featureEnabled, listCatalog, listClassGroups, listEventTypes, listItems, listMobs, mobTimerHours, MAX_KEY_DESCRIPTION, type Item, type ClassGroup, type EventType, type LootItem, type Mob } from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
@@ -338,6 +338,28 @@ function LootList({ loot, itemMap }: { loot: LootItem[]; itemMap: Map<string, It
   );
 }
 
+function TimerFields({ mob }: { mob?: Mob }) {
+  const t = mob ? mobTimerHours(mob) : null;
+  return (
+    <>
+      <label>
+        Respawn (hours)
+        <input name="respawnHours" type="number" min={0} step="any" defaultValue={t?.respawn ?? ""} placeholder="none" className="hours" />
+      </label>
+      <label>
+        Variance ± (hours)
+        <input name="varianceHours" type="number" min={0} step="any" defaultValue={t && t.variance ? t.variance : ""} placeholder="none" className="hours" />
+      </label>
+    </>
+  );
+}
+
+function timerText(mob: Mob) {
+  const t = mobTimerHours(mob);
+  if (!t) return null;
+  return `Respawn ${t.respawn}h${t.variance ? ` ± ${t.variance}h` : ""}`;
+}
+
 function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
   return (
     <div className="panel mob">
@@ -352,6 +374,7 @@ function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
           )}
         </strong>
         {!mob.active ? <span className="badge">retired</span> : null}
+        {timerText(mob) ? <span className="badge">{timerText(mob)}</span> : null}
         <span className="muted small">
           {mob.wikiUrl ? (mob.lootFetchedAt ? `${mob.loot.length} loot item${mob.loot.length === 1 ? "" : "s"} from the wiki` : "loot not read yet") : "no wiki link"}
         </span>
@@ -366,6 +389,9 @@ function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
           <div className="row">
             <input name="name" defaultValue={mob.name} aria-label="Mob name" required maxLength={80} />
             <input name="wikiUrl" type="url" defaultValue={mob.wikiUrl ?? ""} aria-label="Wiki link" placeholder="Wiki link (optional)" className="wiki-url" />
+          </div>
+          <div className="row" style={{ marginTop: "0.5rem" }}>
+            <TimerFields mob={mob} />
             <Submit className="secondary small">Save</Submit>
           </div>
         </ActionForm>
@@ -401,12 +427,14 @@ function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item
               Wiki link (optional)
               <input name="wikiUrl" type="url" placeholder="https://monstersandmemories.wiki/npcs/..." />
             </label>
+            <TimerFields />
             <Submit>Add</Submit>
           </div>
         </ActionForm>
         <p className="muted small">
           Link a mob&apos;s page on monstersandmemories.wiki or monstersandmemories.miraheze.org and its loot is read from the
-          page when you save. Use Refresh loot after the wiki changes. Events and event types can be tied to a mob.
+          page when you save. Use Refresh loot after the wiki changes. Respawn and variance are optional; mobs with a respawn time will
+          appear on the timers page. Events can be tied to a mob.
         </p>
       </div>
       {mobs.length ? mobs.map((m) => <MobCard key={m.id} mob={m} itemMap={itemMap} />) : <p className="muted">No mobs yet.</p>}

@@ -4,7 +4,9 @@ import { auditLog, events, type Db } from "@tn/db";
 import { eq } from "drizzle-orm";
 import {
   addMob,
+  cleanMobTimer,
   cleanMobWikiUrl,
+  mobTimerHours,
   createEvent,
   getMob,
   listMobs,
@@ -90,6 +92,24 @@ describe("mobs", () => {
 
     const actions = (await db.select().from(auditLog).where(eq(auditLog.entityType, "mob"))).map((r) => r.action);
     expect(actions).toEqual(["mob.added", "mob.loot_updated", "mob.edited", "mob.edited", "mob.loot_failed", "mob.retired"]);
+  });
+
+  it("respawn time and variance are optional hours, stored as minutes", async () => {
+    expect(cleanMobTimer({ respawnHours: null, varianceHours: null })).toEqual({ respawnMinutes: null, varianceMinutes: 0 });
+    expect(cleanMobTimer({ respawnHours: 72, varianceHours: 12 })).toEqual({ respawnMinutes: 4320, varianceMinutes: 720 });
+    expect(cleanMobTimer({ respawnHours: 6.5, varianceHours: null })).toEqual({ respawnMinutes: 390, varianceMinutes: 0 });
+    expect(() => cleanMobTimer({ respawnHours: null, varianceHours: 2 })).toThrow(/Set a respawn time/);
+    expect(() => cleanMobTimer({ respawnHours: 2, varianceHours: 3 })).toThrow(/can't be longer/);
+    expect(() => cleanMobTimer({ respawnHours: 0, varianceHours: null })).toThrow(/more than 0/);
+
+    const mob = await addMob(db, officer, { name: "Lord Ga'Duuz", timer: { respawnHours: 72, varianceHours: 12 } });
+    expect(mobTimerHours(mob)).toEqual({ respawn: 72, variance: 12 });
+    const { mob: edited } = await updateMob(db, officer, mob.id, { timer: { respawnHours: 24, varianceHours: null } });
+    expect(mobTimerHours(edited)).toEqual({ respawn: 24, variance: 0 });
+    const { mob: cleared } = await updateMob(db, officer, mob.id, { timer: { respawnHours: null, varianceHours: null } });
+    expect(mobTimerHours(cleared)).toBeNull();
+    const edits = await db.select().from(auditLog).where(eq(auditLog.action, "mob.edited"));
+    expect(edits).toHaveLength(2);
   });
 
   it("mobs belong to one guild", async () => {
