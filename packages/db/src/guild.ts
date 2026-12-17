@@ -69,7 +69,7 @@ export function normalizeHost(host: string | null | undefined): string {
 
 export type HostTarget =
   | { kind: "platform" }
-  | { kind: "guild"; guild: GuildContext }
+  | { kind: "guild"; guild: GuildContext; directLogin?: boolean }
   | { kind: "unknown"; host: string };
 
 /**
@@ -90,19 +90,23 @@ export async function resolveHost(db: Tx, rawHost: string, platform: AppConfig["
   if (host === base || host === `www.${base}`) return { kind: "platform" };
 
   let row: typeof guilds.$inferSelect | undefined;
+  let directLogin = false;
   if (host.endsWith(`.${base}`)) {
     const slug = host.slice(0, -(base.length + 1));
     if (!slug.includes(".")) [row] = await db.select().from(guilds).where(eq(guilds.slug, slug));
   } else {
     const [d] = await db
-      .select({ guild: guilds, verified: guildDomains.verified })
+      .select({ guild: guilds, verified: guildDomains.verified, directLogin: guildDomains.directLogin })
       .from(guildDomains)
       .innerJoin(guilds, eq(guilds.id, guildDomains.guildId))
       .where(eq(guildDomains.domain, host));
-    if (d?.verified) row = d.guild;
+    if (d?.verified) {
+      row = d.guild;
+      directLogin = d.directLogin;
+    }
   }
   if (!row || !SERVED_STATUSES.includes(row.status)) return { kind: "unknown", host };
-  return { kind: "guild", guild: toGuildContext(row) };
+  return { kind: "guild", guild: toGuildContext(row), directLogin };
 }
 
 // ---------------------------------------------------------------------------
@@ -152,8 +156,10 @@ export async function syncLegacyConfig(db: Tx, config: AppConfig): Promise<boole
   if (host && host !== "localhost" && !/^[\d.]+$/.test(host) && host !== normalizeHost(config.platform.baseDomain)) {
     await db
       .insert(guildDomains)
-      .values({ domain: host, guildId: id, verified: true })
-      .onConflictDoNothing();
+      .values({ domain: host, guildId: id, verified: true, directLogin: true })
+      // web.url is the address this install logged in on before multi-guild
+      // mode, so its Discord redirect is already registered: log in there directly.
+      .onConflictDoUpdate({ target: guildDomains.domain, set: { directLogin: true }, where: eq(guildDomains.guildId, id) });
   }
   return true;
 }

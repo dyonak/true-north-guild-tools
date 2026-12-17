@@ -81,6 +81,12 @@ export const guildDomains = pgTable("guild_domains", {
     .notNull()
     .references(() => guilds.id, { onDelete: "cascade" }),
   verified: boolean("verified").notNull().default(false),
+  /**
+   * Discord login runs on this domain itself instead of through the DKPHall
+   * site. Its callback (https://<domain>/api/auth/callback/discord) must be in
+   * the Discord app's redirect list, which holds only a handful.
+   */
+  directLogin: boolean("direct_login").notNull().default(false),
   createdAt: createdAt(),
 });
 

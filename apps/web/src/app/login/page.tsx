@@ -12,8 +12,12 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 /** DKPHall site: the one Discord login for every guild. */
 export default async function LoginPage({ searchParams }: { searchParams: Promise<SP> }) {
-  if ((await getSite()).kind !== "platform") notFound();
   const sp = await searchParams;
+  if ((await getSite()).kind !== "platform") {
+    // A failed direct login on a guild's own domain.
+    if (one(sp.error)) redirect("/?login=failed");
+    notFound();
+  }
   // Discord sends people back to platform.url, and the login cookies only exist
   // on the address the login started from, so start it there (e.g. not on www.).
   const home = platformUrl(loadConfig());

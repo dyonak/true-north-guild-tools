@@ -23,14 +23,20 @@ export default async function Home({ searchParams }: { searchParams: Promise<SP>
   if (!viewer) {
     const central = platformUrl(loadConfig());
     const host = (await headers()).get("host") ?? "";
-    const expired = (await searchParams).login === "expired";
+    const loginState = (await searchParams).login;
     return (
       <div className="center">
         <h1>{guild.name} Guild Tools</h1>
         <p className="muted">Roster, events, and DKP for {guild.name} in Monsters &amp; Memories.</p>
-        {expired ? <p className="msg error">That login link expired. Try again.</p> : null}
-        {central ? (
-          // Many guilds: everyone logs in once on the DKPHall site, which sends them back here.
+        {loginState === "expired" ? <p className="msg error">That login link expired. Try again.</p> : null}
+        {loginState === "failed" ? (
+          <p className="msg error">
+            That login didn&apos;t finish. Try again, and finish it in the same browser you started in.
+          </p>
+        ) : null}
+        {central && !site.directLogin ? (
+          // Many guilds: log in once on the DKPHall site, which sends you back here.
+          // Custom domains with direct login run the Discord login themselves.
           <a className="button discord" href={`${central}/login?${new URLSearchParams({ site: host, next: "/" })}`}>
             Log in with Discord
           </a>

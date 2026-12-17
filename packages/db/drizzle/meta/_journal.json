@@ -50,6 +50,13 @@
       "when": 1797524117215,
       "tag": "0006_audit_type",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797525187444,
+      "tag": "0007_direct_login",
+      "breakpoints": true
     }
   ]
 }
