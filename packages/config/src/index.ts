@@ -19,7 +19,7 @@ const channelsSchema = z
     raidVoice: optionalSnowflake,
     /** Category that holds event channels and the event archive channel. */
     eventCategory: optionalSnowflake,
-    /** Hidden category used for event channels while the events feature is on "Guild Admins only". */
+    /** Hidden category used for event channels while the events feature is still in testing (Guild Admins only or Officers). */
     eventTestCategory: optionalSnowflake,
     /** Text channel that receives each archived event's synopsis. Created in the event category when unset. */
     eventArchive: optionalSnowflake,
@@ -38,7 +38,8 @@ const rolesSchema = z
   .prefault({});
 
 /** Who can use a feature that is still being rolled out. */
-export const FEATURE_LEVELS = ["off", "admins", "everyone"] as const;
+/** Rollout levels for a feature switch, narrowest first. */
+export const FEATURE_LEVELS = ["off", "admins", "officers", "everyone"] as const;
 export type FeatureLevel = (typeof FEATURE_LEVELS)[number];
 export const FEATURES = ["events"] as const;
 export type Feature = (typeof FEATURES)[number];

@@ -177,8 +177,8 @@ export default async function SettingsPage() {
         <div className="panel">
           <h2 style={{ marginTop: 0 }}>Features</h2>
           <p className="small muted">
-            New features start Off. &quot;Guild Admins only&quot; lets Guild Admins try them on the web and in Discord before everyone
-            gets them.
+            New features start Off. Roll them out in steps: Guild Admins only, then Officers, then Everyone. Until Everyone, event
+            channels go to the test category and are marked as test events.
           </p>
           <div className="row">
             <label>
@@ -202,7 +202,7 @@ export default async function SettingsPage() {
               <ChannelPicker name="channel.eventCategory" value={s.channels.eventCategory} channels={discord?.channels ?? null} types={CATEGORY} />
             </label>
             <label>
-              Test category (used while Guild Admins only)
+              Test category (used until Everyone)
               <ChannelPicker
                 name="channel.eventTestCategory"
                 value={s.channels.eventTestCategory}

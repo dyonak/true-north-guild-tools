@@ -9,13 +9,23 @@ import { PermissionError, UserError } from "./errors";
 export function featureEnabled(settings: Pick<GuildSettings, "features">, feature: Feature, access: Access | null | undefined): boolean {
   const level: FeatureLevel = settings.features[feature] ?? "off";
   if (level === "everyone") return true;
-  if (level === "admins") return !!access && (access.isGuildAdmin || access.isSuperAdmin);
+  if (!access) return false;
+  // Guild Admins and Guild Leaders have officer rights, so they're in every level above Off.
+  if (level === "officers") return access.isOfficer || access.isGuildAdmin || access.isSuperAdmin;
+  if (level === "admins") return access.isGuildAdmin || access.isSuperAdmin;
   return false;
+}
+
+/** Before Everyone, a feature is still being tested: its Discord parts stay out of public view. */
+export function featureInTesting(settings: Pick<GuildSettings, "features">, feature: Feature): boolean {
+  const level = settings.features[feature] ?? "off";
+  return level === "admins" || level === "officers";
 }
 
 export const FEATURE_LEVEL_LABEL: Record<FeatureLevel, string> = {
   off: "Off",
   admins: "Guild Admins only",
+  officers: "Officers",
   everyone: "Everyone",
 };
 

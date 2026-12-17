@@ -590,7 +590,7 @@ export const events = pgTable("events", {
   discordEventSyncedAt: ts("discord_event_synced_at"),
   /** Discord event status last set: 1 scheduled, 2 active, 3 completed, 4 cancelled. */
   discordEventStatus: integer("discord_event_status"),
-  /** Channel created in the hidden test category (events feature on "Guild Admins only"). */
+  /** Channel created in the hidden test category (events feature still in testing: Guild Admins only or Officers). */
   testMode: boolean("test_mode").notNull().default(false),
   status: eventStatusEnum("status").notNull().default("scheduled"),
   outcome: eventOutcomeEnum("outcome"),
