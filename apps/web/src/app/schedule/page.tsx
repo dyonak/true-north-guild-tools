@@ -37,6 +37,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   ]);
   // Test-mode events (feature on "Guild Admins only") are only for those who can see them.
   const visible = rows.filter((e) => e.status !== "cancelled" && (!e.testMode || viewer.access.isGuildAdmin || viewer.access.isSuperAdmin));
+  const ownDiscordIds = new Set(rows.map((e) => e.discordEventId).filter(Boolean));
   const items: CalendarItem[] = [
     ...visible.map((e) => ({
       key: `e${e.id}`,
@@ -48,7 +49,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       signups: counts.find((c) => c.eventId === e.id)?.n ?? 0,
       editHref: canCreate && e.status !== "archived" ? `/schedule/${e.id}` : undefined,
     })),
-    ...discord.events.map((d) => ({ key: `d${d.id}`, title: d.name, start: d.start, href: d.url, kind: "discord" as const })),
+    // A Discord event the bot made for one of our events is the same event: show it once.
+    ...discord.events.filter((d) => !ownDiscordIds.has(d.discordId)).map((d) => ({ key: `d${d.id}`, title: d.name, start: d.start, href: d.url, kind: "discord" as const })),
   ];
 
   return (

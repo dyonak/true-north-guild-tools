@@ -7,6 +7,11 @@ import {
   closeEvent,
   createCharacter,
   createEvent,
+  discordEventStep,
+  getEventImage,
+  markDiscordEvent,
+  saveEventImage,
+  updateEvent,
   eventSynopsis,
   eventView,
   listClassGroups,
@@ -174,6 +179,22 @@ describe("events", () => {
     await setTickAttendance(db, a, guild, ev.id, A, [t0.tick.id]);
   });
 
+  it("stores an event image, and an edit asks for the Discord event to be updated", async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+    const imageId = await saveEventImage(db, officer, { contentType: "image/png", bytes: png });
+    expect((await getEventImage(db, imageId))!.bytes).toEqual(Buffer.from(png));
+    await expect(saveEventImage(db, officer, { contentType: "text/html", bytes: png })).rejects.toThrow(/PNG/);
+    const ev = await createEvent(db, officer, guild, input({ imageId }));
+    expect(ev.imageId).toBe(imageId);
+    await markDiscordEvent(db, ev.id, { discordEventId: "1234567890123456789", synced: true, status: 1 });
+    // Leaving the image out keeps it; the Discord event is marked out of date.
+    const { event } = await updateEvent(db, officer, guild, ev.id, input({ title: "Renamed" }));
+    expect(event.imageId).toBe(imageId);
+    expect(event.discordEventSyncedAt).toBeNull();
+    const { event: cleared } = await updateEvent(db, officer, guild, ev.id, input({ title: "Renamed", imageId: null }));
+    expect(cleared.imageId).toBeNull();
+  });
+
   it("creates next week's event when a weekly event starts, at the same local time", async () => {
     const start = parseZonedDateTime("2027-03-07", "19:30", TZ)!; // the Sunday DST starts
     const created = await createEvent(db, officer, guild, input({ title: "Weekly", repeatWeekly: true, startAt: start }));
@@ -211,6 +232,32 @@ describe("event timing", () => {
     expect(nextEventStep(closed, settings, 1, at("2026-12-20T05:00:00Z"))).toBeNull();
     expect(nextEventStep(closed, settings, 1, at("2027-01-03T01:00:00Z"))).toEqual({ kind: "archive" });
     expect(nextEventStep({ ...base, status: "cancelled" } as typeof base, settings, 0)).toEqual({ kind: "remove_cancelled" });
+  });
+
+  it("keeps a Discord event in step: create, update, start, complete, cancel", () => {
+    const on = { events: { ...settings.events, discordEvents: true, discordEventsForTests: false } };
+    const fresh = { ...base, discordEventId: null, discordEventStatus: null, discordEventSyncedAt: null, testMode: false } as typeof base;
+    const early = at("2026-12-19T00:00:00Z");
+    expect(discordEventStep(fresh, on, early)).toBe("create");
+    // Not before the channel exists, not for test events unless asked, not when turned off.
+    expect(discordEventStep({ ...fresh, channelId: null }, on, early)).toBeNull();
+    expect(discordEventStep({ ...fresh, testMode: true }, on, early)).toBeNull();
+    expect(discordEventStep({ ...fresh, testMode: true }, { events: { ...on.events, discordEventsForTests: true } }, early)).toBe("create");
+    expect(discordEventStep(fresh, { events: { ...on.events, discordEvents: false } }, early)).toBeNull();
+    // Too late to make one; deleted by hand stays gone.
+    expect(discordEventStep(fresh, on, at("2026-12-20T00:59:30Z"))).toBeNull();
+    expect(discordEventStep({ ...fresh, discordEventId: "" }, on, early)).toBeNull();
+    const made = { ...fresh, discordEventId: "123", discordEventStatus: 1, discordEventSyncedAt: early } as typeof base;
+    expect(discordEventStep(made, on, early)).toBeNull();
+    expect(discordEventStep({ ...made, discordEventSyncedAt: null }, on, early)).toBe("update");
+    expect(discordEventStep({ ...made, status: "live" } as typeof base, on)).toBe("start");
+    expect(discordEventStep({ ...made, status: "live", discordEventStatus: 2 } as typeof base, on)).toBeNull();
+    expect(discordEventStep({ ...made, status: "closed", discordEventStatus: 2 } as typeof base, on)).toBe("complete");
+    expect(discordEventStep({ ...made, status: "closed", discordEventStatus: 3 } as typeof base, on)).toBeNull();
+    expect(discordEventStep({ ...made, status: "cancelled" } as typeof base, on)).toBe("cancel");
+    // A cancelled event cancels its Discord event before its channel goes.
+    expect(nextEventStep({ ...made, status: "cancelled" } as typeof base, on, 0)).toEqual({ kind: "discord_event", action: "cancel" });
+    expect(nextEventStep({ ...made, status: "cancelled", discordEventStatus: 4 } as typeof base, on, 0)).toEqual({ kind: "remove_cancelled" });
   });
 });
 

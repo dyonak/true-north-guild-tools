@@ -4,6 +4,9 @@ import {
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
+  GuildScheduledEventEntityType,
+  GuildScheduledEventPrivacyLevel,
+  GuildScheduledEventStatus,
   MessageFlags,
   StringSelectMenuBuilder,
   type ButtonInteraction,
@@ -11,10 +14,17 @@ import {
   type GuildTextBasedChannel,
   type StringSelectMenuInteraction,
   type TextChannel,
+  type User,
 } from "discord.js";
 import {
   clearPanelDirty,
   closeEvent,
+  DISCORD_EVENT_STATUS,
+  findEventByDiscordEvent,
+  getEventImage,
+  markDiscordEvent,
+  memberSignupStatus,
+  type DiscordEventAction,
   eventSynopsis,
   eventsNeedingWork,
   eventView,
@@ -70,6 +80,9 @@ export function channelName(ev: Pick<EventRow, "title" | "startAt">, timezone: s
     .slice(0, 70);
   return `${MONTHS[p.month - 1]}-${p.day}-${slug || "event"}`;
 }
+
+/** Discord events need an end time; ours end this long after the start. */
+const DISCORD_EVENT_HOURS = 4;
 
 const unix = (d: Date) => Math.floor(d.getTime() / 1000);
 const clip = (s: string, n = 1024) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -147,6 +160,8 @@ async function post(channel: GuildTextBasedChannel | null, content: string, user
 export class EventRunner {
   private busy = false;
   private warned = new Set<string>();
+  /** event:user pairs already sent the Interested nudge (since the bot started). */
+  private nudged = new Set<string>();
 
   constructor(private readonly ctx: BotContext) {}
 
@@ -182,7 +197,7 @@ export class EventRunner {
       const step = nextEventStep(ev, this.ctx.guild.settings, ticks.length);
       if (!step) return;
       // A step that comes back again made no progress (Discord error, missing channel): retry next pass.
-      const key = step.kind === "tick" ? `tick:${step.idx}` : step.kind;
+      const key = step.kind === "tick" ? `tick:${step.idx}` : step.kind === "discord_event" ? `discord:${step.action}` : step.kind;
       if (done.has(key)) return;
       done.add(key);
       const seen = new Date();
@@ -193,6 +208,7 @@ export class EventRunner {
       else if (step.kind === "archive") await this.archive(ev);
       else if (step.kind === "remove_cancelled") await this.removeCancelled(ev);
       else if (step.kind === "panel") await this.refreshPanel(ev, seen);
+      else if (step.kind === "discord_event") await this.syncDiscordEvent(ev, step.action);
       const next = await this.ctx.run((db) => getEvent(db, ev.id));
       if (!next) return;
       // Stop if a step couldn't make progress (missing category, Discord error).
@@ -306,6 +322,10 @@ export class EventRunner {
   }
 
   private async archive(ev: EventRow) {
+    // Make sure the Discord event doesn't stay "happening now".
+    if (ev.discordEventId && (ev.discordEventStatus ?? 1) < DISCORD_EVENT_STATUS.completed) {
+      await this.syncDiscordEvent(ev, "complete").catch((e) => log.warn(`[${this.ctx.guild.slug}] event ${ev.id}: couldn't complete Discord event: ${(e as Error).message}`));
+    }
     const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
     const target = await this.archiveChannel(ev);
     for (const part of eventSynopsis(view, this.ctx.guild.timezone)) await post(target, part);
@@ -313,6 +333,94 @@ export class EventRunner {
     const channel = await fetchText(guild, ev.channelId);
     if (channel) await channel.delete(`Event ${ev.id} archived`);
     await this.ctx.run((db) => markArchived(db, ev.id));
+  }
+
+  // -------------------------------------------------------------------------
+  // The matching Discord event (the server's Events list)
+  // -------------------------------------------------------------------------
+
+  private async discordEventFields(ev: EventRow) {
+    const serverId = this.ctx.serverId;
+    const link = ev.channelId ? `https://discord.com/channels/${serverId}/${ev.channelId}` : null;
+    const guild = await this.ctx.discordGuild();
+    const channel = ev.channelId ? await fetchText(guild, ev.channelId) : null;
+    const lines = [ev.description?.trim() || null, link ? `Sign up and chat in the event channel: ${link}` : null, "Clicking Interested does not sign you up."];
+    const image = ev.imageId ? await this.ctx.run((db) => getEventImage(db, ev.imageId!)) : null;
+    return {
+      name: ev.title.slice(0, 100),
+      scheduledStartTime: ev.startAt,
+      // Discord needs an end time for events outside a voice channel.
+      scheduledEndTime: new Date(ev.startAt.getTime() + DISCORD_EVENT_HOURS * 3_600_000),
+      description: clip(lines.filter(Boolean).join("\n\n"), 1000),
+      entityMetadata: { location: (channel ? `Sign up in #${channel.name}` : "Sign up in the event channel").slice(0, 100) },
+      image: image ? image.bytes : null,
+    };
+  }
+
+  /** Brings the Discord event in line with the event: create, update, or change its status. */
+  async syncDiscordEvent(ev: EventRow, action: DiscordEventAction) {
+    const guild = await this.ctx.discordGuild();
+    const S = DISCORD_EVENT_STATUS;
+    try {
+      if (action === "create") {
+        const created = await guild.scheduledEvents.create({
+          ...(await this.discordEventFields(ev)),
+          privacyLevel: GuildScheduledEventPrivacyLevel.GuildOnly,
+          entityType: GuildScheduledEventEntityType.External,
+          reason: `Event ${ev.id}: ${ev.title}`,
+        });
+        await this.ctx.run((db) => markDiscordEvent(db, ev.id, { discordEventId: created.id, synced: true, status: S.scheduled }));
+        return;
+      }
+      const id = ev.discordEventId!;
+      if (action === "update") {
+        await guild.scheduledEvents.edit(id, await this.discordEventFields(ev));
+        await this.ctx.run((db) => markDiscordEvent(db, ev.id, { synced: true }));
+        return;
+      }
+      const current = ev.discordEventStatus ?? S.scheduled;
+      if (action === "cancel") {
+        await guild.scheduledEvents.edit(id, { status: GuildScheduledEventStatus.Canceled });
+        await this.ctx.run((db) => markDiscordEvent(db, ev.id, { status: S.cancelled }));
+        return;
+      }
+      // Discord only goes scheduled → active → completed.
+      if (current < S.active) await guild.scheduledEvents.edit(id, { status: GuildScheduledEventStatus.Active });
+      if (action === "complete") await guild.scheduledEvents.edit(id, { status: GuildScheduledEventStatus.Completed });
+      await this.ctx.run((db) => markDiscordEvent(db, ev.id, { status: action === "complete" ? S.completed : S.active }));
+    } catch (err) {
+      if ((err as { code?: number }).code === 10070) {
+        // Deleted by hand in Discord: leave it gone.
+        await this.ctx.run((db) => markDiscordEvent(db, ev.id, { discordEventId: "" }));
+        return;
+      }
+      if (action !== "create" && action !== "update" && (err as { status?: number }).status === 400) {
+        // Discord already moved it on (it ends events itself at their end time): stop trying.
+        const status = action === "cancel" ? S.cancelled : action === "complete" ? S.completed : S.active;
+        await this.ctx.run((db) => markDiscordEvent(db, ev.id, { status }));
+        return;
+      }
+      throw err;
+    }
+  }
+
+  /** Someone clicked Interested on one of our Discord events: point them at the real signup. */
+  async onInterested(discordEventId: string, user: User) {
+    if (user.bot) return;
+    const ev = await this.ctx.run((db) => findEventByDiscordEvent(db, discordEventId));
+    if (!ev || !ev.channelId || (ev.status !== "scheduled" && ev.status !== "live")) return;
+    const key = `${ev.id}:${user.id}`;
+    if (this.nudged.has(key)) return;
+    this.nudged.add(key);
+    const status = await this.ctx.run((db) => memberSignupStatus(db, ev.id, user.id));
+    if (status === "going" || status === "tentative") return;
+    const link = `https://discord.com/channels/${this.ctx.serverId}/${ev.channelId}`;
+    await user
+      .send({
+        content: `Thanks for your interest in **${ev.title}** (<t:${unix(ev.startAt)}:F>). Clicking Interested doesn't sign you up. To sign up, use the Going or Tentative buttons in the event channel: ${link}`,
+        allowedMentions: { parse: [] },
+      })
+      .catch(() => {}); // DMs closed: nothing more we can do.
   }
 
   private async removeCancelled(ev: EventRow) {

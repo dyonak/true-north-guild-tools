@@ -547,6 +547,17 @@ export const eventSeries = pgTable("event_series", {
   createdAt: createdAt(),
 });
 
+/** Cover images uploaded for events; used for the event's Discord event. */
+export const eventImages = pgTable("event_images", {
+  id: serial("id").primaryKey(),
+  guildId: guildId(),
+  contentType: text("content_type").notNull(),
+  /** Base64 image data (a few MB at most). */
+  data: text("data").notNull(),
+  createdBy: discordId("created_by"),
+  createdAt: createdAt(),
+});
+
 export const events = pgTable("events", {
   id: serial("id").primaryKey(),
   guildId: guildId(),
@@ -571,6 +582,14 @@ export const events = pgTable("events", {
   threadId: discordId("thread_id"),
   panelMessageId: discordId("panel_message_id"),
   voiceChannelId: discordId("voice_channel_id"),
+  /** Cover image for the Discord event. */
+  imageId: integer("image_id").references(() => eventImages.id, { onDelete: "set null" }),
+  /** The Discord scheduled event that mirrors this event ("" = deliberately none, e.g. deleted by hand). */
+  discordEventId: varchar("discord_event_id", { length: 20 }),
+  /** When the Discord event last matched this event (title, time, description, image). */
+  discordEventSyncedAt: ts("discord_event_synced_at"),
+  /** Discord event status last set: 1 scheduled, 2 active, 3 completed, 4 cancelled. */
+  discordEventStatus: integer("discord_event_status"),
   /** Channel created in the hidden test category (events feature on "Guild Admins only"). */
   testMode: boolean("test_mode").notNull().default(false),
   status: eventStatusEnum("status").notNull().default("scheduled"),
@@ -737,6 +756,7 @@ export const dkpLedger = pgTable(
 
 /** Tables with a guild_id column and row-level security. */
 export const GUILD_TABLES = [
+  "event_images",
   "members",
   "role_history",
   "class_groups",

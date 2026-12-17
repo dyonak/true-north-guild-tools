@@ -269,6 +269,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
               roleSlots: view.slots,
               signupCap: ev.signupCap,
               groupOverrides: ev.groupOverrides as Record<string, number>,
+              imageId: ev.imageId,
             }}
           />
         </>
