@@ -43,6 +43,13 @@
       "when": 1797450921407,
       "tag": "0005_key_descriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797524117215,
+      "tag": "0006_audit_type",
+      "breakpoints": true
     }
   ]
 }

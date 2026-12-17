@@ -40,6 +40,7 @@ async function processJobs() {
         if (job.type === "backup") {
           const row = await service.createBackup(job.requestedBy ? "manual" : "scheduled", job.requestedBy);
           await recordAudit(db, SYSTEM_ACTOR, {
+            type: "admin",
             action: "backup.created",
             summary: `Backup ${row.filename} created${job.requestedByName ? ` (requested by ${job.requestedByName})` : ""}`,
             guildId,
@@ -48,6 +49,7 @@ async function processJobs() {
           const safety = await service.restore(job.filename!, job.requestedBy);
           await service.reconcile();
           await recordAudit(db, SYSTEM_ACTOR, {
+            type: "admin",
             action: "restore.completed",
             summary: `⚠️ Database restored from ${job.filename} by ${job.requestedByName ?? "unknown"}. Safety backup taken first: ${safety.filename}`,
             guildId,
@@ -60,7 +62,7 @@ async function processJobs() {
         const message = (err as Error).message.slice(0, 1000);
         log(`Job ${job.id} failed: ${message}`);
         await db.update(backupJobs).set({ status: "failed", error: message, finishedAt: new Date() }).where(eq(backupJobs.id, job.id));
-        await recordAudit(db, SYSTEM_ACTOR, { action: `${job.type}.failed`, summary: `⚠️ ${job.type === "backup" ? "Backup" : "Restore"} job failed: ${message.slice(0, 300)}`, guildId });
+        await recordAudit(db, SYSTEM_ACTOR, { type: "admin", action: `${job.type}.failed`, summary: `⚠️ ${job.type === "backup" ? "Backup" : "Restore"} job failed: ${message.slice(0, 300)}`, guildId });
       }
     }
   } catch (err) {

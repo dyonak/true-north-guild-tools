@@ -110,6 +110,9 @@ export const memberStatusEnum = pgEnum("member_status", ["active", "departed"]);
 export const roleChangeSourceEnum = pgEnum("role_change_source", ["login", "live", "daily_sync", "import", "officer"]);
 export const skillCategoryEnum = pgEnum("skill_category", ["crafting", "gathering", "refining", "utility"]);
 export const auditSourceEnum = pgEnum("audit_source", ["discord", "web", "system"]);
+/** Category of change an audit entry records. Add new categories here. */
+export const AUDIT_TYPES = ["roster", "event", "dkp", "admin"] as const;
+export const auditTypeEnum = pgEnum("audit_type", AUDIT_TYPES);
 export const importRowStatusEnum = pgEnum("import_row_status", ["pending", "unmatched", "imported", "skipped"]);
 
 // Later phases
@@ -316,6 +319,8 @@ export const auditLog = pgTable(
     /** Discord ID of the person who acted; null for the system. */
     actorId: discordId("actor_id"),
     actorName: text("actor_name").notNull(),
+    /** Category of change: roster, event, dkp, or admin (settings, backups). */
+    type: auditTypeEnum("type").notNull(),
     action: text("action").notNull(),
     entityType: text("entity_type"),
     entityId: text("entity_id"),
@@ -330,6 +335,7 @@ export const auditLog = pgTable(
   },
   (t) => [
     index("audit_log_created_idx").on(t.guildId, t.createdAt),
+    index("audit_log_type_idx").on(t.guildId, t.type, t.id),
     index("audit_log_unposted_idx").on(t.id).where(sql`${t.postedAt} is null`),
     index("audit_log_entity_idx").on(t.entityType, t.entityId),
   ],

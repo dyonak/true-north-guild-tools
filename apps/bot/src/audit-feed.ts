@@ -7,6 +7,7 @@ import { log } from "./log";
 const POLL_MS = 5_000;
 const MAX_ATTEMPTS = 5;
 const SOURCE_ICON: Record<string, string> = { discord: "💬", web: "🌐", system: "⚙️" };
+const TYPE_LABEL: Record<string, string> = { roster: "Roster", event: "Event", dkp: "DKP", admin: "Admin" };
 
 /**
  * Posts every new audit log row to its guild's private audit channel. Web
@@ -84,6 +85,6 @@ export function startAuditFeed(db: Db, guilds: () => BotContext[]) {
 export function formatAudit(row: typeof auditLog.$inferSelect): string {
   const when = Math.floor(row.createdAt.getTime() / 1000);
   const icon = SOURCE_ICON[row.source] ?? "•";
-  const text = `${icon} <t:${when}:f> ${row.summary}`;
+  const text = `${icon} <t:${when}:f> **${TYPE_LABEL[row.type] ?? row.type}** · ${row.summary}`;
   return text.length > 1900 ? `${text.slice(0, 1897)}...` : text;
 }

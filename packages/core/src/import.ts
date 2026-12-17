@@ -163,6 +163,7 @@ export async function stageImport(db: Tx, actor: Actor, csv: string, mapping?: P
   await db.transaction(async (tx) => {
     for (let i = 0; i < values.length; i += 200) await tx.insert(importRows).values(values.slice(i, i + 200));
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "import.staged",
       summary: `${actor.name} uploaded a roster sheet with ${values.length} rows for review`,
       entityType: "import",
@@ -212,6 +213,8 @@ export async function resolveImportRow(
   if (!row) throw new UserError("Row not found.");
   if (row.status === "imported") throw new UserError("That row is already imported.");
   const now = new Date();
+  const rowLabel = `row ${row.rowNumber}${row.characterName ? ` (${row.characterName})` : ""}`;
+  let summary: string;
   if ("memberId" in action) {
     const [m] = await db.select().from(members).where(eq(members.discordId, action.memberId));
     if (!m) throw new UserError("Member not found.");
@@ -219,17 +222,28 @@ export async function resolveImportRow(
       .update(importRows)
       .set({ matchedMemberId: m.discordId, status: "pending", note: "Matched by officer", resolvedBy: actor.discordId, resolvedAt: now })
       .where(eq(importRows.id, rowId));
+    summary = `${actor.name} matched roster sheet ${rowLabel} to ${m.displayName}`;
   } else if ("skip" in action) {
     await db
       .update(importRows)
       .set({ status: "skipped", note: "Skipped by officer", resolvedBy: actor.discordId, resolvedAt: now })
       .where(eq(importRows.id, rowId));
+    summary = `${actor.name} skipped roster sheet ${rowLabel}`;
   } else {
     await db
       .update(importRows)
       .set({ status: row.matchedMemberId ? "pending" : "unmatched", note: null, resolvedBy: actor.discordId, resolvedAt: now })
       .where(eq(importRows.id, rowId));
+    summary = `${actor.name} reset roster sheet ${rowLabel}`;
   }
+  await recordAudit(db, actor, {
+    type: "roster",
+    action: "import.row_resolved",
+    summary,
+    entityType: "import_row",
+    entityId: rowId,
+    before: { status: row.status, matchedMemberId: row.matchedMemberId },
+  });
 }
 
 /**
@@ -291,6 +305,7 @@ export async function applyImport(db: Tx, actor: Actor, batchId: string) {
   }
 
   await recordAudit(db, actor, {
+    type: "roster",
     action: "import.applied",
     summary: `${actor.name} imported ${imported} characters from the roster sheet${problems.length ? ` (${problems.length} skipped)` : ""}`,
     entityType: "import",

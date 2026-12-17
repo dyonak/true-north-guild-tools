@@ -1,4 +1,4 @@
-import { auditLog, type Tx } from "@tn/db";
+import { AUDIT_TYPES, auditLog, type Tx } from "@tn/db";
 import type { Access } from "./access";
 
 export type AuditSource = "discord" | "web" | "system";
@@ -13,7 +13,15 @@ export interface Actor {
 
 export const SYSTEM_ACTOR: Actor = { discordId: null, name: "System", source: "system", access: null };
 
+/**
+ * Category of change. Every user action writes an audit entry with one of
+ * these; add a category to AUDIT_TYPES in the schema when a new feature needs one.
+ */
+export type AuditType = (typeof AUDIT_TYPES)[number];
+export { AUDIT_TYPES };
+
 export interface AuditInput {
+  type: AuditType;
   action: string;
   summary: string;
   entityType?: string;
@@ -37,6 +45,7 @@ export async function recordAudit(db: Tx, actor: Actor, input: AuditInput) {
     actorId: actor.discordId,
     actorName: actor.name,
     source: actor.source,
+    type: input.type,
     action: input.action,
     summary: input.summary,
     entityType: input.entityType,

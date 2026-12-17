@@ -91,6 +91,7 @@ export async function addKeyEntry(db: Tx, actor: Actor, input: KeyInput) {
       if (existing.active) throw new UserError(`${name} already exists.`);
       const [row] = await tx.update(keys).set({ active: true, wikiUrl, description, isRaid }).where(eq(keys.id, existing.id)).returning();
       await recordAudit(tx, actor, {
+        type: "roster",
         action: "key.restored",
         summary: `${actor.name} restored key ${existing.name}`,
         entityType: "key",
@@ -101,6 +102,7 @@ export async function addKeyEntry(db: Tx, actor: Actor, input: KeyInput) {
     }
     const [row] = await tx.insert(keys).values({ name, wikiUrl, description, isRaid }).returning();
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "key.added",
       summary: `${actor.name} added ${isRaid ? "raid key" : "key"} ${name}`,
       entityType: "key",
@@ -144,6 +146,7 @@ export async function updateKeyEntry(db: Tx,
     }
     const verb = set.active === false ? "retired" : set.active === true ? "restored" : "edited";
     await recordAudit(tx, actor, {
+      type: "roster",
       action: `key.${verb}`,
       summary: `${actor.name} ${verb} key ${existing.name}${set.name ? ` → ${set.name}` : ""}`,
       entityType: "key",
@@ -185,6 +188,7 @@ export async function addCatalogEntry(db: Tx,
       if (existing.active) throw new UserError(`${clean} already exists.`);
       await tx.update(catalogTable[kind] as typeof classes).set({ active: true }).where(eq(catalogTable[kind].id, existing.id));
       await recordAudit(tx, actor, {
+        type: "roster",
         action: `${kind}.restored`,
         summary: `${actor.name} restored ${kind} ${existing.name}`,
         entityType: kind,
@@ -197,6 +201,7 @@ export async function addCatalogEntry(db: Tx,
         ? await tx.insert(skills).values({ name: clean, category: category! }).returning()
         : await tx.insert(catalogTable[kind] as typeof classes).values({ name: clean }).returning();
     await recordAudit(tx, actor, {
+      type: "roster",
       action: `${kind}.added`,
       summary: `${actor.name} added ${kind} ${clean}`,
       entityType: kind,
@@ -235,6 +240,7 @@ export async function updateCatalogEntry(db: Tx,
     }
     const verb = set.active === false ? "retired" : set.active === true ? "restored" : "renamed";
     await recordAudit(tx, actor, {
+      type: "roster",
       action: `${kind}.${verb === "renamed" ? "edited" : verb}`,
       summary: `${actor.name} ${verb === "renamed" ? "edited" : verb} ${kind} ${existing.name}${set.name ? ` → ${set.name}` : ""}`,
       entityType: kind,
@@ -443,6 +449,7 @@ export async function createCharacter(db: Tx, actor: Actor, input: CharacterInpu
     }
     const view = (await getCharacter(tx, row!.id))!;
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "character.created",
       summary: `${actor.name} added ${describe(view)}${memberId !== actor.discordId ? ` for ${owner.displayName}` : ""}`,
       entityType: "character",
@@ -506,6 +513,7 @@ export async function updateCharacter(db: Tx, actor: Actor, id: number, patch: C
     const after = snapshot(updated);
     const changedKeys = (Object.keys(after) as (keyof typeof after)[]).filter((k) => before[k] !== after[k]);
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "character.updated",
       summary: `${actor.name} edited ${current.name}: ${changedKeys
         .map((k) => `${k} ${before[k] ?? "—"} → ${after[k] ?? "—"}`)
@@ -529,6 +537,7 @@ export async function deleteCharacter(db: Tx, actor: Actor, id: number) {
     const keyRows = await tx.select({ name: keys.name }).from(characterKeys).innerJoin(keys, eq(keys.id, characterKeys.keyId)).where(eq(characterKeys.characterId, id));
     await tx.delete(characters).where(eq(characters.id, id));
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "character.deleted",
       summary: `${actor.name} removed ${describe(current)} (played by ${current.memberName})`,
       entityType: "character",
@@ -564,6 +573,7 @@ export async function setCharacterSkill(db: Tx, actor: Actor, characterId: numbe
         set: { value, updatedAt: new Date() },
       });
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "character.skill_set",
       summary: `${actor.name} set ${current.name}'s ${skillRow.name} to ${value}${old ? ` (was ${old.value})` : ""}`,
       entityType: "character",
@@ -592,6 +602,7 @@ export async function removeCharacterSkill(db: Tx, actor: Actor, characterId: nu
       .returning();
     if (removed.length === 0) throw new UserError(`${current.name} has no ${skillRow.name} value.`);
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "character.skill_removed",
       summary: `${actor.name} removed ${skillRow.name} (${removed[0]!.value}) from ${current.name}`,
       entityType: "character",
@@ -620,6 +631,7 @@ export async function addCharacterKey(db: Tx, actor: Actor, characterId: number,
       .returning();
     if (inserted.length === 0) throw new UserError(`${current.name} already has ${keyRow.name}.`);
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "character.key_added",
       summary: `${actor.name} added key ${keyRow.name} to ${current.name}`,
       entityType: "character",
@@ -647,6 +659,7 @@ export async function removeCharacterKey(db: Tx, actor: Actor, characterId: numb
       .returning();
     if (removed.length === 0) throw new UserError(`${current.name} doesn't have ${keyRow.name}.`);
     await recordAudit(tx, actor, {
+      type: "roster",
       action: "character.key_removed",
       summary: `${actor.name} removed key ${keyRow.name} from ${current.name}`,
       entityType: "character",
