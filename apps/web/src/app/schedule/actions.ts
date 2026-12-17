@@ -14,7 +14,7 @@ import {
   type EventInput,
 } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
-import { readCap, readGroupOverrides, readRoleSlots } from "@/lib/event-form";
+import { readCap, readGroupOverrides, readMobId, readRoleSlots } from "@/lib/event-form";
 import { scoped } from "@/lib/site";
 import { requireEventCreator, requireEvents } from "@/lib/viewer";
 
@@ -24,6 +24,7 @@ function readEvent(fd: FormData, timezone: string): EventInput {
   const typeId = str(fd, "typeId");
   return {
     typeId: typeId ? Number(typeId) : null,
+    mobId: readMobId(fd),
     title: str(fd, "title") ?? "",
     description: str(fd, "description") ?? null,
     voiceChannelId: str(fd, "voiceChannelId") || null,

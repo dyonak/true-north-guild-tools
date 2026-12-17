@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
+import { eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
@@ -28,13 +28,15 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const view = await scoped((db) => eventView(db, Number(id)));
   if (!view) notFound();
   const ev = view.event;
-  const [types, groups, catalog, roster, discord] = await Promise.all([
+  const [types, mobs, groups, catalog, roster, discord] = await Promise.all([
     scoped((db) => listEventTypes(db, { includeInactive: true })),
+    scoped((db) => listMobs(db, { includeInactive: true })),
     scoped((db) => listClassGroups(db)),
     scoped((db) => listCatalog(db)),
     scoped((db) => db.select({ id: members.discordId, name: members.displayName }).from(members).where(eq(members.status, "active")).orderBy(asc(members.displayName))),
     discordServerInfo(guild),
   ]);
+  const mob = ev.mobId ? mobs.find((m) => m.id === ev.mobId) : undefined;
   const by = signupsByRole(view);
   const local = toZonedInputs(ev.startAt, guild.timezone);
   const open = ev.status === "scheduled" || ev.status === "live" || ev.status === "closed";
@@ -60,6 +62,18 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       {sp.created ? <p className="msg ok">Event created. The bot makes its Discord channel within a minute.</p> : null}
       <p>
         {formatDateTime(ev.startAt, guild.timezone)} ({guild.timezone})
+        {mob ? (
+          <>
+            {" · Mob: "}
+            {mob.wikiUrl ? (
+              <a href={mob.wikiUrl} target="_blank" rel="noopener noreferrer">
+                {mob.name}
+              </a>
+            ) : (
+              mob.name
+            )}
+          </>
+        ) : null}
         {ev.channelId ? (
           <>
             {" · "}
@@ -239,12 +253,14 @@ export default async function EventPage({ params, searchParams }: { params: Prom
             started={ev.status !== "scheduled"}
             timezone={guild.timezone}
             types={types}
+            mobs={mobs}
             groups={groups}
             classList={catalog.classes}
             voiceChannels={discord ? discord.channels.filter((c) => c.type === 2 || c.type === 13) : null}
             values={{
               id: ev.id,
               typeId: ev.templateId,
+              mobId: ev.mobId,
               title: ev.title,
               description: ev.description ?? "",
               date: local.date,

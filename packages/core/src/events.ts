@@ -7,6 +7,7 @@ import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups,
 import { PermissionError, UserError } from "./errors";
 import { featureEnabled } from "./guild-settings";
 import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
+import { getMob } from "./mobs";
 
 /** Hourly attendance checkpoints stop after this many hours. */
 export const MAX_TICKS = 12;
@@ -51,6 +52,8 @@ function requireCreator(guild: GuildLike, actor: Actor) {
 
 export interface EventConfig {
   typeId: number | null;
+  /** Optional mob the event is for. */
+  mobId?: number | null;
   title: string;
   description: string | null;
   voiceChannelId: string | null;
@@ -69,6 +72,8 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
   const title = input.title.trim().replace(/\s+/g, " ");
   if (title.length < 2 || title.length > 80) throw new UserError("Event titles are 2 to 80 characters.");
   if (input.typeId !== null && !(await getEventType(db, input.typeId))) throw new UserError("Event type not found.");
+  const mobId = input.mobId ?? null;
+  if (mobId !== null && !(await getMob(db, mobId))) throw new UserError("Mob not found.");
   if (input.voiceChannelId && !/^\d{17,20}$/.test(input.voiceChannelId)) throw new UserError("Pick a voice channel from the list.");
   const groups = new Set((await listClassGroups(db)).map((g) => g.id));
   const classIds = new Set((await db.select({ id: classes.id }).from(classes)).map((c) => c.id));
@@ -78,6 +83,7 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
   }
   return {
     typeId: input.typeId,
+    mobId,
     title,
     description: input.description?.trim().slice(0, 1500) || null,
     voiceChannelId: input.voiceChannelId || null,
@@ -90,6 +96,7 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
 function configColumns(c: EventConfig) {
   return {
     templateId: c.typeId,
+    mobId: c.mobId ?? null,
     title: c.title,
     description: c.description,
     voiceChannelId: c.voiceChannelId,
@@ -653,6 +660,7 @@ export async function startEvent(db: Tx, eventId: number, timezone: string): Pro
       .insert(events)
       .values({
         templateId: c.typeId ?? series.templateId,
+        mobId: c.mobId ?? null,
         seriesId: series.id,
         title: c.title ?? series.title ?? ev.title,
         description: c.description ?? null,

@@ -1,0 +1,111 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { guildSettingsSchema } from "@tn/config";
+import { auditLog, events, type Db } from "@tn/db";
+import { eq } from "drizzle-orm";
+import {
+  addMob,
+  cleanMobWikiUrl,
+  createEvent,
+  getMob,
+  listMobs,
+  parseMirahezeLoot,
+  parseMmWikiLoot,
+  mirahezeTitle,
+  saveEventType,
+  saveMobLoot,
+  updateMob,
+  wikiKind,
+} from "../src/index";
+import { actorFor, guildDb, setupDb, teardownDb, testSettings } from "./helpers";
+
+// Trimmed from the real Lord Ga'Duuz pages (Dec 2026).
+const MMWIKI_HTML = `<h2><span>Details</span></h2><div><a href="/items/sets">Item Sets</a><a href="/zones/glass-flats">Glass Flats</a></div>
+<div><h2 class="x"><span>Notable Loot</span><span></span></h2><div role="group"></div></div><div><div><a class="chip" href="/items/robe-of-shifting-sand" data-discover="true"><svg><use href="#ps-sack"></use></svg>Robe of Shifting Sand</a><a href="/items/dust-devil-glass-flats">Dust Devil</a><a href="/items/mirage">Mirage</a></div><div><table><tbody><tr><td><a href="/items/robe-of-shifting-sand">Robe of Shifting Sand</a></td></tr><tr><td><a href="/items/mirage">Mirage</a></td></tr></tbody></table></div></div>
+<div><h2><span>Common Loot</span></h2></div><div><a href="/items/crystalline-hammer">Crystalline Hammer</a><a href="/items/dusty-dragon-scale">Dusty Dragon Scale</a></div>
+<h2><span>Faction Standing</span></h2><a href="/factions/sand-giants">Sand Giants</a><a href="/items/not-loot">Not loot</a>`;
+
+const MIRAHEZE_HTML = `<table><tr><th>Lord Ga'Duuz</th></tr><tr><td><a href="/wiki/Glass_Flats" title="Glass Flats">Glass Flats</a></td></tr></table>
+<h2 id="Description">Description</h2><div>Enrage timer.</div><h3 id="Known_Loot" class="mob-loot-header mw-html-heading">Known Loot</h3><div class="mob-loot-list"><ul><li><a href="/wiki/Dust_Devil" title="Dust Devil">Dust Devil</a></li><li><a href="/wiki/Robe_of_Shifting_Sand" title="Robe of Shifting Sand">Robe of Shifting Sand</a></li><li><a href="/wiki/Ga%27Duuz%27s_Fang" title="Ga'Duuz's Fang">Ga&#39;Duuz&#39;s Fang</a></li><li><a href="/wiki/File:Icon.png">img</a></li></ul></div><h3 id="Quest_Loot" class="mob-loot-header-quest mw-html-heading">Quest Loot</h3><div class="mob-loot-list-quest"><ul><li>None</li></ul></div><h3 id="Reputation_Lost">Reputation Lost</h3><div><ul><li><a href="/wiki/Sand_Giants">Sand Giants</a></li></ul></div>`;
+
+describe("wiki loot parsing", () => {
+  it("reads loot from monstersandmemories.wiki pages, once per item, with sections", () => {
+    const loot = parseMmWikiLoot(MMWIKI_HTML);
+    expect(loot).toEqual([
+      { name: "Robe of Shifting Sand", url: "https://monstersandmemories.wiki/items/robe-of-shifting-sand", section: "Notable Loot" },
+      { name: "Dust Devil", url: "https://monstersandmemories.wiki/items/dust-devil-glass-flats", section: "Notable Loot" },
+      { name: "Mirage", url: "https://monstersandmemories.wiki/items/mirage", section: "Notable Loot" },
+      { name: "Crystalline Hammer", url: "https://monstersandmemories.wiki/items/crystalline-hammer", section: "Common Loot" },
+      { name: "Dusty Dragon Scale", url: "https://monstersandmemories.wiki/items/dusty-dragon-scale", section: "Common Loot" },
+    ]);
+  });
+
+  it("reads loot from Miraheze pages and skips files and non-loot links", () => {
+    const loot = parseMirahezeLoot(MIRAHEZE_HTML);
+    expect(loot.map((l) => l.name)).toEqual(["Dust Devil", "Robe of Shifting Sand", "Ga'Duuz's Fang"]);
+    expect(loot[2]).toEqual({ name: "Ga'Duuz's Fang", url: "https://monstersandmemories.miraheze.org/wiki/Ga%27Duuz%27s_Fang", section: "Known Loot" });
+  });
+
+  it("knows the two wikis and their page titles", () => {
+    expect(wikiKind("https://monstersandmemories.wiki/npcs/lord-gaduuz")).toBe("mmwiki");
+    expect(wikiKind("https://monstersandmemories.miraheze.org/wiki/Lord_Ga%27Duuz")).toBe("miraheze");
+    expect(wikiKind("https://example.com/npcs/x")).toBeNull();
+    expect(mirahezeTitle("https://monstersandmemories.miraheze.org/wiki/Lord_Ga%27Duuz")).toBe("Lord_Ga'Duuz");
+    expect(cleanMobWikiUrl("")).toBeNull();
+    expect(() => cleanMobWikiUrl("https://example.com/x")).toThrow(/must be a page on/);
+  });
+});
+
+const OFFICER = "300000000000000001";
+const officer = actorFor(OFFICER, ["officer"], "Olive");
+const member = actorFor("300000000000000002", ["member"], "Ann");
+const guild = { settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone" } }), timezone: "America/Chicago" };
+
+let db: Db;
+beforeEach(async () => {
+  db = await setupDb();
+});
+afterAll(teardownDb);
+
+describe("mobs", () => {
+  it("officers add, rename, relink and retire mobs, with audit entries", async () => {
+    await expect(addMob(db, member, { name: "Lord Ga'Duuz" })).rejects.toThrow(/Only officers/);
+    const mob = await addMob(db, officer, { name: "Lord Ga'Duuz", wikiUrl: "https://monstersandmemories.wiki/npcs/lord-gaduuz" });
+    await expect(addMob(db, officer, { name: "lord ga'duuz" })).rejects.toThrow(/already a mob/);
+    await saveMobLoot(db, officer, mob.id, { loot: parseMmWikiLoot(MMWIKI_HTML) });
+    expect((await getMob(db, mob.id))!.loot).toHaveLength(5);
+
+    const same = await updateMob(db, officer, mob.id, { name: "Lord Ga'Duuz", wikiUrl: "https://monstersandmemories.wiki/npcs/lord-gaduuz" });
+    expect(same.linkChanged).toBe(false);
+    const moved = await updateMob(db, officer, mob.id, { wikiUrl: "https://monstersandmemories.miraheze.org/wiki/Lord_Ga%27Duuz" });
+    expect(moved.linkChanged).toBe(true);
+    const cleared = await updateMob(db, officer, mob.id, { wikiUrl: "" });
+    expect(cleared.mob.loot).toEqual([]);
+
+    await saveMobLoot(db, officer, mob.id, { error: "The wiki answered 503." });
+    expect((await getMob(db, mob.id))!.lootError).toBe("The wiki answered 503.");
+
+    await updateMob(db, officer, mob.id, { active: false });
+    expect(await listMobs(db)).toHaveLength(0);
+    expect(await listMobs(db, { includeInactive: true })).toHaveLength(1);
+
+    const actions = (await db.select().from(auditLog).where(eq(auditLog.entityType, "mob"))).map((r) => r.action);
+    expect(actions).toEqual(["mob.added", "mob.loot_updated", "mob.edited", "mob.edited", "mob.loot_failed", "mob.retired"]);
+  });
+
+  it("mobs belong to one guild", async () => {
+    await addMob(db, officer, { name: "Lord Ga'Duuz" });
+    expect(await listMobs(await guildDb(2))).toHaveLength(0);
+  });
+
+  it("event types and events can be tied to a mob", async () => {
+    const mob = await addMob(db, officer, { name: "Lord Ga'Duuz" });
+    const type = await saveEventType(db, officer, null, { name: "Ga'Duuz raid", roleSlots: [], signupCap: null, mobId: mob.id });
+    expect(type.mobId).toBe(mob.id);
+    const base = { typeId: type.id, title: "Ga'Duuz", description: null, voiceChannelId: null, roleSlots: [], signupCap: null, groupOverrides: {}, startAt: new Date(Date.now() + 3600_000) };
+    const ev = await createEvent(db, officer, guild, { ...base, mobId: mob.id });
+    expect((await db.select().from(events).where(eq(events.id, ev.id)))[0]!.mobId).toBe(mob.id);
+    const none = await createEvent(db, officer, guild, base);
+    expect(none.mobId).toBeNull();
+    await expect(createEvent(db, officer, guild, { ...base, mobId: 99999 })).rejects.toThrow(/Mob not found/);
+  });
+});

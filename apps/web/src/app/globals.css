@@ -157,3 +157,17 @@ a.button.secondary-link { background: var(--panel-2); border: 1px solid var(--bo
 .week-nav { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
 .week-nav .spacer { flex: 1; }
 .button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+.grid-2 { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+@media (max-width: 800px) { .grid-2 { grid-template-columns: 1fr; } }
+nav.subtabs.inner { margin: 0 0 1rem; }
+details.fold { border-bottom: 1px solid var(--border); padding: 0.25rem 0; }
+details.fold > summary { list-style: none; display: flex; align-items: center; gap: 0.5rem; color: var(--text); }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: "▸"; color: var(--accent); transition: transform 0.15s; display: inline-block; }
+details.fold[open] > summary::before { transform: rotate(90deg); }
+details.fold > summary h2 { margin: 0.25rem 0; font-size: 1.25rem; }
+details.fold > .fold-body { padding: 0.25rem 0 1rem; }
+.panel.mob { margin-top: 0.75rem; }
+.loot-group { margin-top: 0.35rem; }
+.loot-group .skills { margin: 0.2rem 0 0; }
+.loot-group .skills li { padding: 0.1rem 0.5rem; }
