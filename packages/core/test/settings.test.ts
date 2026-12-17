@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getGuildById, syncLegacyConfig } from "@tn/db";
 import type { AppConfig } from "@tn/config";
-import { featureEnabled, googleCredentials, parseIdList, saveGoogleCredentials, saveGuildSettings, type GuildSettingsInput } from "../src/index";
+import { featureEnabled,
+  featureInTesting, googleCredentials, parseIdList, saveGoogleCredentials, saveGuildSettings, type GuildSettingsInput } from "../src/index";
 import { actorFor, platformTestDb, setupDb, teardownDb } from "./helpers";
 
 const LEADER = "900000000000000001";
@@ -70,6 +71,11 @@ describe("guild settings", () => {
     const officer = actorFor("300000000000000001", ["officer"]).access;
     expect(featureEnabled({ features: { events: "admins" } }, "events", admin)).toBe(true);
     expect(featureEnabled({ features: { events: "admins" } }, "events", officer)).toBe(false);
+    expect(featureEnabled({ features: { events: "officers" } }, "events", officer)).toBe(true);
+    expect(featureEnabled({ features: { events: "officers" } }, "events", admin)).toBe(true);
+    expect(featureEnabled({ features: { events: "officers" } }, "events", actorFor("300000000000000009", ["member"]).access)).toBe(false);
+    expect(featureInTesting({ features: { events: "officers" } }, "events")).toBe(true);
+    expect(featureInTesting({ features: { events: "everyone" } }, "events")).toBe(false);
     expect(featureEnabled({ features: { events: "everyone" } }, "events", officer)).toBe(true);
     expect(featureEnabled({ features: { events: "off" } }, "events", admin)).toBe(false);
   });

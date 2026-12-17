@@ -5,7 +5,7 @@ import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, type ClassGroup, type RoleSlot } from "./event-taxonomy";
 import { PermissionError, UserError } from "./errors";
-import { featureEnabled } from "./guild-settings";
+import { featureEnabled, featureInTesting } from "./guild-settings";
 import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
 import { getMob } from "./mobs";
 
@@ -142,7 +142,7 @@ export async function createEvent(db: Tx, actor: Actor, guild: GuildLike, input:
         ...configColumns(config),
         seriesId,
         startAt: input.startAt,
-        testMode: guild.settings.features.events === "admins",
+        testMode: featureInTesting(guild.settings, "events"),
         createdBy: actor.discordId,
       })
       .returning();

@@ -35,8 +35,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     ),
     discordScheduledEvents(guild, from, to),
   ]);
-  // Test-mode events (feature on "Guild Admins only") are only for those who can see them.
-  const visible = rows.filter((e) => e.status !== "cancelled" && (!e.testMode || viewer.access.isGuildAdmin || viewer.access.isSuperAdmin));
+  // Test events (made before the switch reached Everyone) are only for officers and Guild Admins.
+  const visible = rows.filter((e) => e.status !== "cancelled" && (!e.testMode || viewer.access.isOfficer || viewer.access.isGuildAdmin || viewer.access.isSuperAdmin));
   const ownDiscordIds = new Set(rows.map((e) => e.discordEventId).filter(Boolean));
   const items: CalendarItem[] = [
     ...visible.map((e) => ({
