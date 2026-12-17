@@ -24,7 +24,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const to = new Date(new Date(`${week}T00:00:00Z`).getTime() + 9 * DAY);
   const canCreate = canCreateEvents(viewer.access);
 
-  const [rows, counts, discordEvents] = await Promise.all([
+  const [rows, counts, discord] = await Promise.all([
     scoped((db) => listEventsBetween(db, from, to)),
     scoped((db) =>
       db
@@ -33,7 +33,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         .where(and(eq(eventSignups.status, "going"), eq(eventSignups.waitlisted, false)))
         .groupBy(eventSignups.eventId),
     ),
-    discordScheduledEvents(guild),
+    discordScheduledEvents(guild, from, to),
   ]);
   // Test-mode events (feature on "Guild Admins only") are only for those who can see them.
   const visible = rows.filter((e) => e.status !== "cancelled" && (!e.testMode || viewer.access.isGuildAdmin || viewer.access.isSuperAdmin));
@@ -48,9 +48,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       signups: counts.find((c) => c.eventId === e.id)?.n ?? 0,
       editHref: canCreate && e.status !== "archived" ? `/schedule/${e.id}` : undefined,
     })),
-    ...discordEvents
-      .filter((d) => new Date(d.start) >= from && new Date(d.start) < to)
-      .map((d) => ({ key: `d${d.id}`, title: d.name, start: d.start, href: d.url, kind: "discord" as const })),
+    ...discord.events.map((d) => ({ key: `d${d.id}`, title: d.name, start: d.start, href: d.url, kind: "discord" as const })),
   ];
 
   return (
@@ -64,6 +62,9 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         {canCreate ? <Link href="/schedule/new" className="button">New event</Link> : null}
       </div>
       <WeekCalendar weekOf={week} items={items} />
+      {discord.error && (viewer.access.isGuildAdmin || viewer.access.isSuperAdmin) ? (
+        <p className="msg error">Couldn&apos;t read this server&apos;s Discord Events: {discord.error}</p>
+      ) : null}
       <p className="muted small">Click an event to open its Discord channel, where you sign up.</p>
     </>
   );
