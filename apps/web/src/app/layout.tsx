@@ -24,6 +24,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const site = await getSite();
+  // www./bare twin of a guild's registered domain: send visitors to the registered one.
+  if (site.kind === "guild" && site.canonicalHost) redirect(`https://${site.canonicalHost}/`);
   if (site.kind === "platform") {
     const account = await getAccount();
     return (
