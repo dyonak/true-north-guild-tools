@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, createLoginTicket, guildDomains, normalizeHost, readLoginTicket, resolveHost, syncLegacyConfig, getGuildById, useLoginTicket, type Db } from "@tn/db";
+import { createDb, createLoginTicket, guildDomains, normalizeHost, publicHost, readLoginTicket, resolveHost, syncLegacyConfig, getGuildById, useLoginTicket, type Db } from "@tn/db";
 import type { AppConfig } from "@tn/config";
 import { setupDb, teardownDb, TEST_DB_URL } from "./helpers";
 
@@ -101,5 +101,18 @@ describe("login tickets", () => {
     const [body, mac] = createLoginTicket(base, secret).split(".");
     const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body!, "base64url").toString()), guildId: 2 })).toString("base64url");
     expect(readLoginTicket(`${forged}.${mac}`, secret, "truenorth.page")).toBeNull();
+  });
+});
+
+describe("public host", () => {
+  const from = (h: Record<string, string>) => publicHost((n) => h[n]);
+  it("uses the Host header, but not Next's internal localhost call after a redirect", () => {
+    expect(from({ host: "www.truenorth.page" })).toBe("www.truenorth.page");
+    expect(from({ host: "localhost:3000", "x-forwarded-host": "fuse.dkphall.com" })).toBe("fuse.dkphall.com");
+    expect(from({ host: "localhost:3000", origin: "https://www.truenorth.page" })).toBe("www.truenorth.page");
+    expect(from({ host: "localhost:3000", referer: "https://www.truenorth.page/schedule/new" })).toBe("www.truenorth.page");
+    expect(from({ host: "127.0.0.1:3456", origin: "http://localhost:3000" })).toBe("127.0.0.1:3456");
+    // A real Host is never overridden by Origin.
+    expect(from({ host: "www.truenorth.page", origin: "https://evil.example.com" })).toBe("www.truenorth.page");
   });
 });

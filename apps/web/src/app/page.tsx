@@ -7,7 +7,7 @@ import { featureEnabled } from "@tn/core";
 import { signIn } from "@/auth";
 import { headers } from "next/headers";
 import { loadConfig } from "@tn/config";
-import { platformUrl } from "@tn/db";
+import { platformUrl, publicHost } from "@tn/db";
 import { Landing } from "@/components/Landing";
 import { getAccount } from "@/lib/account";
 import { getViewer, systemHome } from "@/lib/viewer";
@@ -23,7 +23,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<SP>
   const viewer = await getViewer();
   if (!viewer) {
     const central = platformUrl(loadConfig());
-    const host = (await headers()).get("host") ?? "";
+    const h = await headers();
+    const host = publicHost((name) => h.get(name));
     const loginState = (await searchParams).login;
     return (
       <div className="center">

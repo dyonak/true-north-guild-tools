@@ -3,14 +3,15 @@ import { cache } from "react";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { loadConfig } from "@tn/config";
-import { platformDb, resolveHost, withGuild, type GuildContext, type HostTarget, type Tx } from "@tn/db";
+import { platformDb, publicHost, resolveHost, withGuild, type GuildContext, type HostTarget, type Tx } from "@tn/db";
 
 /**
  * What this request's address serves: a guild's site, the DKPHall site, or
  * nothing. Without platform.baseDomain in config.yml it is always the home guild.
  */
 export const getSite = cache(async (): Promise<HostTarget> => {
-  const host = (await headers()).get("host") ?? "";
+  const h = await headers();
+  const host = publicHost((name) => h.get(name));
   const hit = hostCache.get(host);
   if (hit && Date.now() - hit.at < HOST_TTL_MS) return hit.target;
   const target = await resolveHost(platformDb(), host, loadConfig().platform);

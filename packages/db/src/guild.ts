@@ -67,6 +67,36 @@ export function normalizeHost(host: string | null | undefined): string {
   return h;
 }
 
+/** Hosts that only exist inside the server (Next's own internal requests, container names, IPs). */
+function isInternalHost(host: string): boolean {
+  const h = normalizeHost(host);
+  return !h || h.startsWith("[") || !h.includes(".") || /^\d{1,3}(\.\d{1,3}){3}$/.test(h);
+}
+
+/**
+ * The address the visitor actually used. Normally the Host header. When Next
+ * renders the page after a server action's redirect it calls itself at
+ * localhost, so the Host is internal: then use X-Forwarded-Host, or the Origin
+ * or Referer the browser sent with the action.
+ */
+export function publicHost(get: (name: string) => string | null | undefined): string {
+  const host = get("host") ?? "";
+  if (!isInternalHost(host)) return host;
+  const forwarded = get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (forwarded && !isInternalHost(forwarded)) return forwarded;
+  for (const name of ["origin", "referer"]) {
+    const v = get(name);
+    if (!v) continue;
+    try {
+      const h = new URL(v).host;
+      if (!isInternalHost(h)) return h;
+    } catch {
+      // not a URL
+    }
+  }
+  return host;
+}
+
 export type HostTarget =
   | { kind: "platform" }
   | { kind: "guild"; guild: GuildContext; directLogin?: boolean; canonicalHost?: string }
