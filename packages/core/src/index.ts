@@ -14,3 +14,4 @@ export * from "./zoned-time";
 export * from "./event-summary";
 export * from "./mobs";
 export * from "./wiki-loot";
+export * from "./discord-events";

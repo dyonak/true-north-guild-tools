@@ -1,5 +1,6 @@
 import "server-only";
 import type { GuildContext } from "@tn/db";
+import { discordOccurrences, type DiscordRecurrenceRule } from "@tn/core";
 import { botTokenFor } from "./discord";
 
 export interface DiscordRole {
@@ -57,29 +58,35 @@ export interface DiscordScheduledEvent {
   id: string;
   name: string;
   start: string;
-  end: string | null;
   url: string;
 }
 
-/** Events from the server's own Discord Events list (shown read-only on the Schedule). */
-export async function discordScheduledEvents(guild: GuildContext): Promise<DiscordScheduledEvent[]> {
-  if (!guild.discordGuildId) return [];
+/**
+ * Occurrences of the server's own Discord Events (shown read-only on the Events
+ * calendar) between from and to. Recurring events are expanded from their rule.
+ * error says why Discord couldn't be read, for Guild Admins.
+ */
+export async function discordScheduledEvents(guild: GuildContext, from: Date, to: Date): Promise<{ events: DiscordScheduledEvent[]; error: string | null }> {
+  if (!guild.discordGuildId) return { events: [], error: null };
   try {
     const token = await botTokenFor(guild);
-    const rows = await discordGet<{ id: string; name: string; scheduled_start_time: string; scheduled_end_time: string | null }[]>(
+    const rows = await discordGet<{ id: string; name: string; status: number; scheduled_start_time: string; recurrence_rule: DiscordRecurrenceRule | null }[]>(
       token,
       `/guilds/${guild.discordGuildId}/scheduled-events`,
     );
-    return rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      start: r.scheduled_start_time,
-      end: r.scheduled_end_time,
-      url: `https://discord.com/events/${guild.discordGuildId}/${r.id}`,
-    }));
+    const events: DiscordScheduledEvent[] = [];
+    for (const r of rows) {
+      // 3 completed, 4 cancelled. A recurring event stays scheduled between occurrences.
+      if (r.status === 4 || (r.status === 3 && !r.recurrence_rule)) continue;
+      for (const start of discordOccurrences(r, from, to, guild.timezone)) {
+        events.push({ id: `${r.id}-${start.getTime()}`, name: r.name, start: start.toISOString(), url: `https://discord.com/events/${guild.discordGuildId}/${r.id}` });
+      }
+    }
+    return { events, error: null };
   } catch (err) {
-    console.warn(`Could not read Discord events for ${guild.discordGuildId}: ${(err as Error).message}`);
-    return [];
+    const message = (err as Error).message;
+    console.warn(`Could not read Discord events for ${guild.discordGuildId}: ${message}`);
+    return { events: [], error: message };
   }
 }
 
