@@ -22,7 +22,7 @@ export default async function NewEventPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <p className="small">
-        <Link href="/schedule">← Schedule</Link>
+        <Link href="/schedule">← Events</Link>
       </p>
       <h1>New event</h1>
       <form method="get" className="panel row">

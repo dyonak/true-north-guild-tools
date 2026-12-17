@@ -50,7 +50,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   return (
     <>
       <p className="small">
-        <Link href="/schedule">← Schedule</Link>
+        <Link href="/schedule">← Events</Link>
       </p>
       <h1>
         {ev.title} <span className="badge">{STATUS_LABEL[ev.status]}</span>
