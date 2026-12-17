@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata(): Promise<Metadata> {
   const site = await getSite();
   if (site.kind === "guild") {
-    return { title: `${site.guild.name} Guild`, description: `Roster, events, and DKP for ${site.guild.name}` };
+    return { title: `${site.guild.name} Guild`, description: `Roster and events for ${site.guild.name}` };
   }
   return { title: "DKPHall", description: "Roster, events, and DKP for multiplayer game guilds" };
 }

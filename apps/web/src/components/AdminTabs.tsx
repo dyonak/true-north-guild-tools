@@ -5,12 +5,9 @@ import { NavLink } from "./NavLink";
 export function AdminTabs({ access, backups }: { access: Access; backups: boolean }) {
   return (
     <nav className="subtabs" aria-label="Admin">
-      {access.isOfficer ? (
-        <>
-          <NavLink href="/admin/audit" lock="officer">Audit log</NavLink>
-          <NavLink href="/admin/taxonomy" lock="officer">Taxonomy</NavLink>
-        </>
-      ) : null}
+      {access.isOfficer ? <NavLink href="/admin/audit" lock="officer">Audit log</NavLink> : null}
+      {access.canManageSystem ? <NavLink href="/admin/settings" lock="leader">Settings</NavLink> : null}
+      {access.isOfficer ? <NavLink href="/admin/taxonomy" lock="officer">Taxonomy</NavLink> : null}
       {access.canManageSystem ? <NavLink href="/admin/import" lock="leader">Import</NavLink> : null}
       {backups ? <NavLink href="/admin/backups" lock="leader">Backups</NavLink> : null}
     </nav>

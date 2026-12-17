@@ -1,0 +1,238 @@
+import { inArray } from "drizzle-orm";
+import { FEATURE_LEVELS } from "@tn/config";
+import { FEATURE_LEVEL_LABEL } from "@tn/core";
+import { members } from "@tn/db";
+import { ActionForm, Submit } from "@/components/ActionForm";
+import { discordServerInfo, type DiscordChannel, type DiscordRole } from "@/lib/discord-server";
+import { scoped } from "@/lib/site";
+import { requireSystemAdmin } from "@/lib/viewer";
+import { saveSettingsAction } from "./actions";
+
+const ROLE_LABELS = { applicant: "Applicant", member: "Member", recruiter: "Recruiter", officer: "Officer" } as const;
+
+/** Discord channel types the pickers offer. */
+const TEXT = [0, 5];
+const VOICE = [2, 13];
+const CATEGORY = [4];
+
+function RolePicker({ name, value, roles }: { name: string; value: string; roles: DiscordRole[] | null }) {
+  if (!roles) return <input name={name} defaultValue={value} required />;
+  // Settings may hold a role ID or (older config.yml style) an exact role name.
+  const match = roles.find((r) => r.id === value) ?? roles.find((r) => r.name === value);
+  return (
+    <select name={name} defaultValue={match?.id ?? value} required>
+      {!match ? <option value={value}>{value} (not found in Discord)</option> : null}
+      {roles.map((r) => (
+        <option key={r.id} value={r.id}>
+          @{r.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function ChannelPicker({
+  name,
+  value,
+  channels,
+  types,
+}: {
+  name: string;
+  value: string | undefined;
+  channels: DiscordChannel[] | null;
+  types: number[];
+}) {
+  if (!channels) return <input name={name} defaultValue={value ?? ""} placeholder="Channel ID" pattern="\d{17,20}" />;
+  const options = channels.filter((c) => types.includes(c.type));
+  const parentName = (c: DiscordChannel) => channels.find((p) => p.id === c.parentId)?.name;
+  const known = !value || options.some((c) => c.id === value);
+  return (
+    <select name={name} defaultValue={value ?? ""}>
+      <option value="">(none)</option>
+      {!known ? <option value={value}>{value} (not found in Discord)</option> : null}
+      {options.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.type === 4 ? c.name : `${c.type === 2 || c.type === 13 ? "🔊" : "#"}${c.name}`}
+          {parentName(c) ? ` (${parentName(c)})` : ""}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export default async function SettingsPage() {
+  const viewer = await requireSystemAdmin();
+  const { guild, access } = viewer;
+  const s = guild.settings;
+  const discord = await discordServerInfo(guild);
+  const people = [...new Set([...s.guildLeaders, ...s.guildAdmins])];
+  const names = people.length
+    ? await scoped((db) => db.select({ id: members.discordId, name: members.displayName }).from(members).where(inArray(members.discordId, people)))
+    : [];
+  const nameOf = (id: string) => names.find((n) => n.id === id)?.name ?? "not on the roster";
+  const canEditPeople = access.isGuildAdmin || access.isSuperAdmin;
+  const zones = Intl.supportedValuesOf("timeZone");
+
+  const peopleList = (ids: string[]) =>
+    ids.length ? (
+      <ul className="small muted" style={{ margin: "4px 0 0" }}>
+        {ids.map((id) => (
+          <li key={id}>
+            {nameOf(id)} <code>{id}</code>
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <p className="small muted">Nobody yet.</p>
+    );
+
+  return (
+    <>
+      <h1>Settings</h1>
+      <p className="muted">
+        {guild.name}&apos;s Discord roles, channels, people, and features. Changes take effect on the web right away and in the bot
+        within a minute.
+      </p>
+      {!discord ? (
+        <p className="panel small">
+          Couldn&apos;t read the Discord server, so roles and channels are shown as IDs. Check that the bot is in the server.
+        </p>
+      ) : null}
+
+      <ActionForm action={saveSettingsAction} keepValues>
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>General</h2>
+          <div className="row">
+            <label>
+              Discord server
+              <input value={guild.discordGuildId ?? "(not set)"} readOnly disabled />
+            </label>
+            <label>
+              Time zone
+              <input name="timezone" defaultValue={guild.timezone} list="tz-list" required />
+              <datalist id="tz-list">
+                {zones.map((z) => (
+                  <option key={z} value={z} />
+                ))}
+              </datalist>
+            </label>
+          </div>
+        </div>
+
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Roles</h2>
+          <p className="small muted">The Discord roles that make someone an applicant, member, recruiter, or officer here.</p>
+          <div className="row">
+            {(Object.keys(ROLE_LABELS) as (keyof typeof ROLE_LABELS)[]).map((k) => (
+              <label key={k}>
+                {ROLE_LABELS[k]}
+                <RolePicker name={`role.${k}`} value={s.roles[k]} roles={discord?.roles ?? null} />
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Guild Leaders and Guild Admins</h2>
+          <p className="small muted">
+            Discord user IDs, one per line. Guild Leaders and Guild Admins have officer rights plus Settings, Import, and Backups.
+            {canEditPeople ? " You can't remove yourself from Guild Admins." : " Only Guild Admins can change these lists."}
+          </p>
+          <div className="grid">
+            <label>
+              Guild Leaders
+              {canEditPeople ? <textarea name="guildLeaders" rows={4} defaultValue={s.guildLeaders.join("\n")} /> : null}
+              {peopleList(s.guildLeaders)}
+            </label>
+            <label>
+              Guild Admins
+              {canEditPeople ? <textarea name="guildAdmins" rows={4} defaultValue={s.guildAdmins.join("\n")} /> : null}
+              {peopleList(s.guildAdmins)}
+            </label>
+          </div>
+        </div>
+
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Channels</h2>
+          <div className="row">
+            <label>
+              Audit feed
+              <ChannelPicker name="channel.audit" value={s.channels.audit} channels={discord?.channels ?? null} types={TEXT} />
+            </label>
+            <label>
+              Timers
+              <ChannelPicker name="channel.timers" value={s.channels.timers} channels={discord?.channels ?? null} types={TEXT} />
+            </label>
+            <label>
+              Batphone
+              <ChannelPicker name="channel.batphone" value={s.channels.batphone} channels={discord?.channels ?? null} types={TEXT} />
+            </label>
+            <label>
+              Raid voice
+              <ChannelPicker name="channel.raidVoice" value={s.channels.raidVoice} channels={discord?.channels ?? null} types={VOICE} />
+            </label>
+          </div>
+        </div>
+
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Features</h2>
+          <p className="small muted">
+            New features start Off. &quot;Guild Admins only&quot; lets Guild Admins try them on the web and in Discord before everyone
+            gets them.
+          </p>
+          <div className="row">
+            <label>
+              Events and signups
+              <select name="feature.events" defaultValue={s.features.events}>
+                {FEATURE_LEVELS.map((l) => (
+                  <option key={l} value={l}>
+                    {FEATURE_LEVEL_LABEL[l]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Events</h2>
+          <div className="row">
+            <label>
+              Event category
+              <ChannelPicker name="channel.eventCategory" value={s.channels.eventCategory} channels={discord?.channels ?? null} types={CATEGORY} />
+            </label>
+            <label>
+              Test category (used while Guild Admins only)
+              <ChannelPicker
+                name="channel.eventTestCategory"
+                value={s.channels.eventTestCategory}
+                channels={discord?.channels ?? null}
+                types={CATEGORY}
+              />
+            </label>
+            <label>
+              Archive channel
+              <ChannelPicker name="channel.eventArchive" value={s.channels.eventArchive} channels={discord?.channels ?? null} types={TEXT} />
+            </label>
+          </div>
+          <div className="row">
+            <label>
+              Days until an event is archived
+              <input name="events.archiveDays" type="number" min={1} max={45} defaultValue={s.events.archiveDays} required />
+            </label>
+            <label>
+              Start reminder (minutes before, 0 = off)
+              <input name="events.reminderMinutes" type="number" min={0} max={240} defaultValue={s.events.reminderMinutes} required />
+            </label>
+          </div>
+          <p className="small muted">
+            Archiving posts a summary to the archive channel, then deletes the event channel. If no archive channel is set, the bot
+            creates one in the event category.
+          </p>
+        </div>
+
+        <Submit>Save settings</Submit>
+      </ActionForm>
+    </>
+  );
+}

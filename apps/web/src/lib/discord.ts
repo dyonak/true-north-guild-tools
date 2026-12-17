@@ -33,6 +33,11 @@ export async function botTokenFor(guild: GuildContext): Promise<string> {
 
 const roleCache = new Map<number, { map: RoleMap; at: number }>();
 
+/** Forgets a guild's cached role map (after its role settings change). */
+export function clearRoleCache(guildId: number) {
+  roleCache.delete(guildId);
+}
+
 /** Role ID → app role, from the guild's role list (bot token), cached for five minutes. */
 export async function getRoleMap(guild: GuildContext): Promise<RoleMap> {
   const hit = roleCache.get(guild.id);

@@ -58,6 +58,12 @@ export async function setupDb(): Promise<Db> {
   return guildDb(1);
 }
 
+/** The superuser connection (no row-level security), for platform tables like guilds. */
+export function platformTestDb(): Db {
+  if (!admin) throw new Error("setupDb() first");
+  return admin.db;
+}
+
 export async function teardownDb() {
   for (const h of guildHandles.values()) await h.client.end({ timeout: 5 });
   guildHandles.clear();

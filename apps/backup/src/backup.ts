@@ -5,7 +5,7 @@ import path from "node:path";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { google } from "googleapis";
 import type { AppConfig } from "@tn/config";
-import { DRIVE_STATE_KEY, getState, isValidBackupFilename, recordAudit, SYSTEM_ACTOR, type DriveState } from "@tn/core";
+import { DRIVE_STATE_KEY, getState, googleCredentials, isValidBackupFilename, recordAudit, SYSTEM_ACTOR, type DriveState } from "@tn/core";
 import { BACKUP_EXCLUDED_TABLES, backups, ensureAppRole, type BackupKind, type Db } from "@tn/db";
 
 function run(cmd: string, args: string[]): Promise<void> {
@@ -62,9 +62,10 @@ export class BackupService {
 
   async uploadToDrive(backupId: number, filename: string) {
     const drive = await getState<DriveState>(this.db, DRIVE_STATE_KEY);
-    if (!drive || !this.config.google.clientId || !this.config.google.clientSecret) return;
+    const creds = await googleCredentials(this.db, this.config);
+    if (!drive || !creds) return;
     try {
-      const auth = new google.auth.OAuth2(this.config.google.clientId, this.config.google.clientSecret);
+      const auth = new google.auth.OAuth2(creds.clientId, creds.clientSecret);
       auth.setCredentials({ refresh_token: drive.refreshToken });
       const api = google.drive({ version: "v3", auth });
       const res = await api.files.create({
@@ -92,8 +93,9 @@ export class BackupService {
     if (excess <= 0) return;
     const drive = await getState<DriveState>(this.db, DRIVE_STATE_KEY);
     let api: ReturnType<typeof google.drive> | undefined;
-    if (drive && this.config.google.clientId && this.config.google.clientSecret) {
-      const auth = new google.auth.OAuth2(this.config.google.clientId, this.config.google.clientSecret);
+    const creds = await googleCredentials(this.db, this.config);
+    if (drive && creds) {
+      const auth = new google.auth.OAuth2(creds.clientId, creds.clientSecret);
       auth.setCredentials({ refresh_token: drive.refreshToken });
       api = google.drive({ version: "v3", auth });
     }

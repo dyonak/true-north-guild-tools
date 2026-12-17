@@ -17,7 +17,13 @@ const channelsSchema = z
     timers: optionalSnowflake,
     batphone: optionalSnowflake,
     raidVoice: optionalSnowflake,
+    /** Category that holds event channels and the event archive channel. */
     eventCategory: optionalSnowflake,
+    /** Hidden category used for event channels while the events feature is on "Guild Admins only". */
+    eventTestCategory: optionalSnowflake,
+    /** Text channel that receives each archived event's synopsis. Created in the event category when unset. */
+    eventArchive: optionalSnowflake,
+    /** Unused since event synopses go to eventArchive; kept so old settings still parse. */
     archiveCategory: optionalSnowflake,
   })
   .prefault({});
@@ -31,6 +37,27 @@ const rolesSchema = z
   })
   .prefault({});
 
+/** Who can use a feature that is still being rolled out. */
+export const FEATURE_LEVELS = ["off", "admins", "everyone"] as const;
+export type FeatureLevel = (typeof FEATURE_LEVELS)[number];
+export const FEATURES = ["events"] as const;
+export type Feature = (typeof FEATURES)[number];
+
+const featuresSchema = z
+  .object({
+    events: z.enum(FEATURE_LEVELS).default("off"),
+  })
+  .prefault({});
+
+const eventOptionsSchema = z
+  .object({
+    /** Days after an event goes active before it is archived and its channel deleted. */
+    archiveDays: z.number().int().min(1).max(45).default(14),
+    /** Minutes before start to ping members marked Going or Tentative (0 = off). */
+    reminderMinutes: z.number().int().min(0).max(240).default(15),
+  })
+  .prefault({});
+
 /**
  * A guild's own settings, stored in guilds.settings. Same shape as the old
  * discord section of config.yml, minus the bot credentials.
@@ -40,6 +67,13 @@ export const guildSettingsSchema = z.object({
   guildLeaders: z.array(snowflake).default([]),
   guildAdmins: z.array(snowflake).default([]),
   channels: channelsSchema,
+  features: featuresSchema,
+  events: eventOptionsSchema,
+  /**
+   * Set once someone saves the Settings tab. From then on config.yml's legacy
+   * discord section no longer overwrites these settings at start-up.
+   */
+  editedInWeb: z.boolean().default(false),
 });
 export type GuildSettings = z.infer<typeof guildSettingsSchema>;
 

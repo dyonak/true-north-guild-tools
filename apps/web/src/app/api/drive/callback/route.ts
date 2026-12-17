@@ -23,7 +23,8 @@ export async function GET(req: Request) {
   if (!code) return back("No authorization code returned.");
 
   try {
-    const client = oauthClient();
+    const client = await oauthClient();
+    if (!client) return back("Enter the Google OAuth client first.");
     const { tokens } = await client.getToken(code);
     if (!tokens.refresh_token) return back("Google did not return a refresh token. Remove the app's access in your Google account and try again.");
     client.setCredentials(tokens);

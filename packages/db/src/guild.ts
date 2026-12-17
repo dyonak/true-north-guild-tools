@@ -139,26 +139,31 @@ export async function listGuildBotTokens(db: Tx, config: Pick<AppConfig, "platfo
 /**
  * While config.yml still has discord.guildId, its guild settings (server,
  * roles, leaders, admins, channels, time zone) are copied to the home guild at
- * every start, and web.url's host is registered as that guild's domain. This
- * keeps an existing single-guild install working with no config changes.
- * Returns true when something was applied.
+ * every start, until someone saves the guild's Settings tab: from then on the
+ * database is the only source. web.url's host is registered as that guild's
+ * domain either way. Returns true when settings were copied.
  */
 export async function syncLegacyConfig(db: Tx, config: AppConfig): Promise<boolean> {
   const d = config.discord;
   if (!d.guildId) return false;
   const id = config.platform.homeGuildId;
-  const settings: GuildSettings = {
-    roles: d.roles,
-    guildLeaders: d.guildLeaders,
-    guildAdmins: d.guildAdmins,
-    channels: d.channels,
-  };
-  const updated = await db
-    .update(guilds)
-    .set({ discordGuildId: d.guildId, timezone: config.timezone, settings, updatedAt: new Date() })
-    .where(eq(guilds.id, id))
-    .returning({ id: guilds.id });
-  if (!updated.length) return false;
+  const current = await getGuildById(db, id);
+  if (!current) return false;
+  let applied = false;
+  if (!current.settings.editedInWeb) {
+    const settings: GuildSettings = {
+      ...current.settings,
+      roles: d.roles,
+      guildLeaders: d.guildLeaders,
+      guildAdmins: d.guildAdmins,
+      channels: { ...current.settings.channels, ...definedOnly(d.channels) },
+    };
+    await db
+      .update(guilds)
+      .set({ discordGuildId: d.guildId, timezone: config.timezone, settings, updatedAt: new Date() })
+      .where(eq(guilds.id, id));
+    applied = true;
+  }
   const host = normalizeHost(safeHost(config.web.url));
   if (host && host !== "localhost" && !/^[\d.]+$/.test(host) && host !== normalizeHost(config.platform.baseDomain)) {
     await db
@@ -168,7 +173,11 @@ export async function syncLegacyConfig(db: Tx, config: AppConfig): Promise<boole
       // mode, so its Discord redirect is already registered: log in there directly.
       .onConflictDoUpdate({ target: guildDomains.domain, set: { directLogin: true }, where: eq(guildDomains.guildId, id) });
   }
-  return true;
+  return applied;
+}
+
+function definedOnly<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
 
 function safeHost(url: string) {

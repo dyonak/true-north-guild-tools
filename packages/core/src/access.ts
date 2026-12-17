@@ -35,8 +35,8 @@ export function computeAccess(
   }
   const isGuildLeader = settings.guildLeaders.includes(discordId);
   const isGuildAdmin = settings.guildAdmins.includes(discordId);
-  // Guild Leaders have officer rights by definition. Guild Admins do not, unless they hold the Officer role.
-  if (isGuildLeader) level = "officer";
+  // Guild Leaders and Guild Admins have officer rights by definition.
+  if (isGuildLeader || isGuildAdmin) level = "officer";
   const isOfficer = level === "officer";
   return {
     discordId,
@@ -63,6 +63,6 @@ export function canManageBackups(access: Access | null | undefined, config: Pick
 
 export function levelLabel(access: Access): string {
   if (access.isGuildLeader) return "Guild Leader";
-  const base = access.level.charAt(0).toUpperCase() + access.level.slice(1);
-  return access.isGuildAdmin ? `${base} · Guild Admin` : base;
+  if (access.isGuildAdmin) return "Guild Admin";
+  return access.level.charAt(0).toUpperCase() + access.level.slice(1);
 }
