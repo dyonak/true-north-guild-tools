@@ -1,7 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { loadConfig } from "@tn/config";
-import { normalizeHost, platformDb, platformUrl, resolveHost } from "@tn/db";
+import { guildsForMember, normalizeHost, platformDb, platformUrl, resolveHost } from "@tn/db";
 import { signIn } from "@/auth";
 import { getAccount } from "@/lib/account";
 import { cleanSiteHost, safeNext } from "@/lib/handoff";
@@ -33,7 +33,16 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const guildName = target?.kind === "guild" ? target.guild.name : null;
   const after = guildName ? `/api/handoff?${new URLSearchParams({ site: site!, next })}` : "/account";
 
-  if (await getAccount()) redirect(after);
+  const account = await getAccount();
+  if (account) {
+    // A login that failed in this browser but found it already logged in here
+    // (e.g. started in another browser): with only one guild, go straight to it.
+    if (error && !guildName) {
+      const mine = await guildsForMember(platformDb(), account.discordId, loadConfig());
+      if (mine.length === 1) redirect(`/api/handoff?${new URLSearchParams({ site: new URL(mine[0]!.url).host, next })}`);
+    }
+    redirect(after);
+  }
   const remember = JSON.stringify({ site: site ?? "", next });
 
   return (
