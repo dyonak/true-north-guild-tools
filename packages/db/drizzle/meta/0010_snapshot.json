@@ -1,5 +1,5 @@
 {
-  "id": "72ac0f5a-0dd5-4243-8628-04ed31e2c638",
+  "id": "8c720376-a902-4b80-8702-a49b4dcec07a",
   "prevId": "05962e3f-d05e-4980-ba8b-e24f046ab1a2",
   "version": "7",
   "dialect": "postgresql",
@@ -1399,71 +1399,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.event_images": {
-      "name": "event_images",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "guild_id": {
-          "name": "guild_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "current_guild_id()"
-        },
-        "content_type": {
-          "name": "content_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "data": {
-          "name": "data",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "varchar(20)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "event_images_guild_id_guilds_id_fk": {
-          "name": "event_images_guild_id_guilds_id_fk",
-          "tableFrom": "event_images",
-          "tableTo": "guilds",
-          "columnsFrom": [
-            "guild_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.event_series": {
       "name": "event_series",
       "schema": "",
@@ -2163,30 +2098,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "image_id": {
-          "name": "image_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "discord_event_id": {
-          "name": "discord_event_id",
-          "type": "varchar(20)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "discord_event_synced_at": {
-          "name": "discord_event_synced_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "discord_event_status": {
-          "name": "discord_event_status",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "test_mode": {
           "name": "test_mode",
           "type": "boolean",
@@ -2330,19 +2241,6 @@
             "id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "events_image_id_event_images_id_fk": {
-          "name": "events_image_id_event_images_id_fk",
-          "tableFrom": "events",
-          "tableTo": "event_images",
-          "columnsFrom": [
-            "image_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2938,8 +2836,33 @@
           "primaryKey": false,
           "notNull": false
         },
+        "flags": {
+          "name": "flags",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stats_fetched_at": {
+          "name": "stats_fetched_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stats_error": {
+          "name": "stats_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,

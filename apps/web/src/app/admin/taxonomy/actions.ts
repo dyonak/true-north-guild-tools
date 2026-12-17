@@ -6,7 +6,10 @@ import {
   addKeyEntry,
   addMob,
   getMob,
+  lookupItems,
   lookupMobLoot,
+  recordLootItems,
+  saveItemInfo,
   saveEventType,
   saveMobLoot,
   setClassGroup,
@@ -144,12 +147,22 @@ export async function saveEventTypeAction(_: ActionState, fd: FormData): Promise
 // Mobs
 // ---------------------------------------------------------------------------
 
-/** Reads loot from the wiki and stores it; returns a sentence for the officer. */
-async function readLoot(actor: Parameters<typeof saveMobLoot>[1], id: number, name: string, wikiUrl: string) {
+/**
+ * Reads loot from the wiki and stores it, adds the loot to the item list, and
+ * reads each new item's stats from its own wiki page. Returns a sentence for the officer.
+ */
+async function readLoot(actor: Parameters<typeof saveMobLoot>[1], id: number, name: string, wikiUrl: string, refresh = false) {
   const result = await lookupMobLoot(wikiUrl);
   await scoped((db) => saveMobLoot(db, actor, id, result));
   if ("error" in result) return `Saved ${name}, but its loot couldn't be read: ${result.error}`;
-  return `Saved ${name} with ${result.loot.length} loot item${result.loot.length === 1 ? "" : "s"} from the wiki.`;
+  const toRead = await scoped((db) => recordLootItems(db, actor, name, result.loot, { refresh }));
+  const read = await lookupItems(toRead);
+  await scoped(async (db) => {
+    for (const r of read) await saveItemInfo(db, r.item.id, r.result);
+  });
+  const failed = read.filter((r) => "error" in r.result).length;
+  const n = result.loot.length;
+  return `Saved ${name} with ${n} loot item${n === 1 ? "" : "s"} from the wiki${read.length ? `; read stats for ${read.length - failed} item${read.length - failed === 1 ? "" : "s"}` : ""}${failed ? ` (${failed} couldn't be read)` : ""}.`;
 }
 
 export async function addMobAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -187,6 +200,6 @@ export async function refreshMobLootAction(_: ActionState, fd: FormData): Promis
     const mob = await scoped((db) => getMob(db, Number(str(fd, "id"))));
     if (!mob) throw new UserError("That mob no longer exists.");
     if (!mob.wikiUrl) throw new UserError(`${mob.name} has no wiki link.`);
-    return readLoot(v.actor, mob.id, mob.name, mob.wikiUrl);
+    return readLoot(v.actor, mob.id, mob.name, mob.wikiUrl, true);
   }, ["/"]);
 }
