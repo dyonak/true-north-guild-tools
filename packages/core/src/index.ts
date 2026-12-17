@@ -7,3 +7,4 @@ export * from "./members";
 export * from "./roster";
 export * from "./settings";
 export * from "./who";
+export * from "./guild-settings";

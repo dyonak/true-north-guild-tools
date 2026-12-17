@@ -4,7 +4,7 @@ Roster, events, and DKP for the True North guild in Monsters & Memories: a Disco
 
 This release covers **Phase 0 (foundation)** and **Phase 1 (roster)** of the spec:
 
-- Log in with Discord. Access comes from your Discord roles (Applicant, Member, Recruiter, Officer) plus Guild Leader and Guild Admin lists in `config.yml`.
+- Log in with Discord. Access comes from your Discord roles (Applicant, Member, Recruiter, Officer) plus the Guild Leader and Guild Admin lists in Admin > Settings.
 - Roles are kept current at login, in real time by the bot, and by a daily sync. Role grants and removals are kept as role history. Members who lose their roles or leave are marked departed, never deleted.
 - Characters with level, class, race, skills, keys (with wiki links; raid keys marked with crossed swords), and an informational original owner. Members manage their own characters; officers manage anyone's.
 - Roster browsing with filters by name, class, race, level, and skill value ("Carpentry 150 or more").
@@ -36,9 +36,9 @@ cp config.example.yml config.yml        # then fill it in
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
 ```
 
-`config.yml` holds the Discord token and app credentials, server ID, role names or IDs, Guild Leader and Guild Admin user IDs, channel IDs, time zone, and the backup schedule. Turn on Developer Mode in Discord (Settings > Advanced) to copy IDs with a right click.
+`config.yml` holds the Discord token and app credentials, the server ID and starting guild settings, and the backup schedule. Roles, Guild Leaders and Guild Admins, channels, time zone, and feature switches are managed in the web app's Admin > Settings tab. Turn on Developer Mode in Discord (Settings > Advanced) to copy IDs with a right click.
 
-The app can serve many guilds (see "Guilds" in `docs/ARCHITECTURE.md`). The guild settings in `config.yml` (server ID, roles, leaders, admins, channels, time zone) belong to guild 1 and are copied into the database at every start while `discord.guildId` is set. Leave `platform.baseDomain` unset to run a single guild. To run as DKPHall (landing page and central login on dkphall.com, guild sites on subdomains and custom domains), follow `docs/DEPLOY-DKPHALL.md`.
+The app can serve many guilds (see "Guilds" in `docs/ARCHITECTURE.md`). The guild settings in `config.yml` (server ID, roles, leaders, admins, channels, time zone) belong to guild 1 and are copied into the database at every start while `discord.guildId` is set, until someone saves Admin > Settings; after that the database is the only source. Leave `platform.baseDomain` unset to run a single guild. To run as DKPHall (landing page and central login on dkphall.com, guild sites on subdomains and custom domains), follow `docs/DEPLOY-DKPHALL.md`.
 
 ### 3. Run
 
@@ -56,7 +56,7 @@ After the bot's first sync, an officer opens **Import** in the web app and uploa
 ## Backups
 
 - A daily dump runs at `backups.time` and the newest `backups.retention` are kept in `./backups`.
-- To copy backups to Google Drive, create an OAuth client (type *Web application*) in Google Cloud with the redirect URI `https://YOUR-SITE/api/drive/callback`, put its ID and secret under `google:` in `config.yml`, then press **Connect Google Drive** on the Backups page. The app creates its own folder and only sees files it created.
+- To copy backups to Google Drive, create an OAuth client (type *Web application*) in Google Cloud with the redirect URI `https://YOUR-SITE/api/drive/callback`, enter its ID and secret on the Backups page (or under `google:` in `config.yml`), then press **Connect Google Drive** on the Backups page. The app creates its own folder and only sees files it created.
 - Moving to a new server: copy `docker-compose.yml`, `config.yml`, `.env`, and a backup file. Start the stack, upload the backup on the Backups page, and restore it.
 
 ## Development

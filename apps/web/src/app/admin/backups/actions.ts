@@ -3,7 +3,7 @@
 import { rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadConfig } from "@tn/config";
-import { DRIVE_STATE_KEY, recordAudit, requestBackup, requestRestore, setState, UserError } from "@tn/core";
+import { clearGoogleCredentials, DRIVE_STATE_KEY, recordAudit, requestBackup, requestRestore, saveGoogleCredentials, setState, UserError } from "@tn/core";
 import { backups, platformDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireBackupAdmin } from "@/lib/viewer";
@@ -53,5 +53,21 @@ export async function disconnectDriveAction(_: ActionState): Promise<ActionState
     await setState(db, DRIVE_STATE_KEY, null);
     await recordAudit(db, v.actor, { type: "admin", action: "backup.drive_disconnected", summary: `${v.name} disconnected Google Drive backups`, guildId: v.guild.id });
     return "Google Drive disconnected.";
+  }, PATHS);
+}
+
+export async function saveGoogleAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireBackupAdmin();
+    await saveGoogleCredentials(platformDb(), v.actor, v.guild.id, loadConfig(), str(fd, "clientId") ?? "", str(fd, "clientSecret") ?? "");
+    return "Google OAuth client saved.";
+  }, PATHS);
+}
+
+export async function clearGoogleAction(_: ActionState): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireBackupAdmin();
+    await clearGoogleCredentials(platformDb(), v.actor, v.guild.id);
+    return "Google OAuth client removed.";
   }, PATHS);
 }

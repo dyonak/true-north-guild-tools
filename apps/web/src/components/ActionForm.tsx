@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, type ReactNode } from "react";
+import { startTransition, useActionState, useEffect, useRef, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 
 export interface ActionState {
@@ -18,14 +18,17 @@ export function ActionForm({
   className,
   resetOnSuccess = false,
   confirm,
+  keepValues = false,
 }: {
   action: Action;
   children: ReactNode;
   className?: string;
   resetOnSuccess?: boolean;
   confirm?: string;
+  /** Keep what was typed after submitting (React otherwise resets the form), for long forms like Settings. */
+  keepValues?: boolean;
 }) {
-  const [state, formAction] = useActionState(action, {});
+  const [state, formAction, pending] = useActionState(action, {});
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (resetOnSuccess && state.ok) ref.current?.reset();
@@ -36,10 +39,19 @@ export function ActionForm({
       action={formAction}
       className={className}
       onSubmit={(e) => {
-        if (confirm && !window.confirm(confirm)) e.preventDefault();
+        if (confirm && !window.confirm(confirm)) {
+          e.preventDefault();
+          return;
+        }
+        if (keepValues) {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          startTransition(() => formAction(fd));
+        }
       }}
     >
       {children}
+      {keepValues && pending ? <p className="muted small">Saving…</p> : null}
       {state.error ? <p className="msg error">{state.error}</p> : null}
       {state.ok ? <p className="msg ok">{state.ok}</p> : null}
     </form>

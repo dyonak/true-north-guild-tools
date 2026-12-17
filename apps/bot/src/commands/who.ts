@@ -91,7 +91,6 @@ export async function whoEmbed(ctx: BotContext, discordId: string) {
     .setColor(member.status === "departed" ? 0x718096 : access.isOfficer ? 0xd69e2e : 0x2b6cb0)
     .addFields(
       { name: "Membership", value: membership },
-      { name: "DKP", value: "No DKP yet." },
       { name: `Characters (${characters.length})`, value: charLines.slice(0, 1024) },
     );
   if (member.avatarUrl) embed.setThumbnail(member.avatarUrl);

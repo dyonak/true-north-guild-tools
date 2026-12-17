@@ -59,9 +59,8 @@ describe("access", () => {
     const leader = computeAccess("900000000000000001", [], testSettings);
     expect(leader.isOfficer && leader.canManageSystem && leader.isGuildLeader).toBe(true);
     const admin = computeAccess("900000000000000002", [], testSettings);
-    expect(admin.canManageSystem).toBe(true);
-    expect(admin.isOfficer).toBe(false);
-    expect(admin.isGuildMember).toBe(false);
+    // Guild Admins have every officer right.
+    expect(admin.canManageSystem && admin.isOfficer && admin.isGuildMember).toBe(true);
     expect(computeAccess("1", ["member"], testSettings, { inServer: false }).level).toBe("visitor");
   });
 

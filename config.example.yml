@@ -17,8 +17,10 @@ discord:
   token: "BOT_TOKEN"            # Bot > Reset Token
   clientId: "APPLICATION_ID"    # OAuth2 > Client ID
   clientSecret: "CLIENT_SECRET" # OAuth2 > Client Secret
-  # Guild 1's settings. While guildId is set, everything from here down to
-  # channels is copied into guild 1's database settings at every start.
+  # Starting values for guild 1. While guildId is set, everything from here
+  # down to channels is copied into guild 1's settings at every start, until
+  # someone saves the web app's Admin > Settings tab. From then on Settings is
+  # the only place to change roles, people, and channels; edits here are ignored.
   # Right-click the server icon > Copy Server ID (needs Developer Mode on).
   guildId: "000000000000000000"
 
@@ -29,10 +31,8 @@ discord:
     recruiter: Recruiter
     officer: Officer
 
-  # Discord user IDs. Guild Leaders get officer rights plus backups, restore,
-  # and settings. Guild Admins (bot developers, site admins) get backups,
-  # restore, settings, and system health, but officer powers only if they also
-  # hold the Officer role.
+  # Discord user IDs. Guild Leaders and Guild Admins get officer rights plus
+  # Settings, Import, and Backups.
   guildLeaders:
     - "000000000000000000"
   guildAdmins: []
@@ -42,8 +42,7 @@ discord:
     timers: ""                     # later phases
     batphone: ""                   # later phases
     raidVoice: ""                  # later phases
-    eventCategory: ""              # later phases
-    archiveCategory: ""            # later phases
+    eventCategory: ""              # set in Admin > Settings
 
 web:
   # The address people use to reach the web app. Discord's OAuth2 redirect must be
@@ -52,8 +51,9 @@ web:
   # Random string, 32+ characters: openssl rand -hex 32
   authSecret: "CHANGE_ME_TO_A_LONG_RANDOM_STRING_0000000000"
 
-# Optional, for off-site backups to Google Drive. Create an OAuth client
-# (Web application) in Google Cloud with redirect URI <web.url>/api/drive/callback.
+# Optional, for off-site backups to Google Drive. Easier: enter the OAuth client
+# on the web app's Backups page, which wins over these values. Create an OAuth
+# client (Web application) in Google Cloud with redirect URI <web.url>/api/drive/callback.
 google:
   clientId: ""
   clientSecret: ""

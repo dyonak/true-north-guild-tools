@@ -3,13 +3,13 @@ import { notFound } from "next/navigation";
 import { listImportRows, listMembers } from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
-import { requireOfficer } from "@/lib/viewer";
+import { requireSystemAdmin } from "@/lib/viewer";
 import { applyImportAction, resolveRowAction } from "../actions";
 
 const STATUS_LABEL = { pending: "Ready", unmatched: "Needs a member", imported: "Imported", skipped: "Skipped" } as const;
 
 export default async function ImportBatch({ params }: { params: Promise<{ batch: string }> }) {
-  await requireOfficer();
+  await requireSystemAdmin();
   const { batch } = await params;
   if (!/^[0-9a-f-]{36}$/.test(batch)) notFound();
   const [rows, memberList] = await scoped((db) => Promise.all([listImportRows(db, batch), listMembers(db, { includeDeparted: true })]));

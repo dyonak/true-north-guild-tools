@@ -47,7 +47,6 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
             <br />
             Last seen in Discord: {timeAgo(member.lastMessageAt)}
           </p>
-          <p className="muted small">DKP arrives in a later phase.</p>
         </div>
         {isOfficer ? (
           <ActionForm action={updateMemberAction} className="panel">

@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
-import { backupJobs, backupState, backups, settings, type Tx } from "@tn/db";
+import type { AppConfig } from "@tn/config";
+import { backupJobs, backupState, backups, decryptSecret, encryptSecret, settings, tokenSecret, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 
@@ -43,6 +44,74 @@ export interface DriveState {
   email?: string;
 }
 export const DRIVE_STATE_KEY = "google_drive";
+
+/** The Google OAuth client used for Drive backups, entered on the Backups page. */
+interface GoogleOAuthState {
+  clientId: string;
+  /** AES-256-GCM, see packages/db/src/secrets.ts. */
+  clientSecretEncrypted: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+export const GOOGLE_OAUTH_KEY = "google_oauth";
+
+export interface GoogleCredentials {
+  clientId: string;
+  clientSecret: string;
+  /** Where they came from: the Backups page, or config.yml's google section. */
+  source: "web" | "config";
+}
+
+/** The Google OAuth client for Drive: the one saved on the Backups page, else config.yml's. Platform connection. */
+export async function googleCredentials(db: Tx, config: Pick<AppConfig, "google" | "platform" | "web">): Promise<GoogleCredentials | null> {
+  const saved = await getState<GoogleOAuthState>(db, GOOGLE_OAUTH_KEY);
+  if (saved?.clientId && saved.clientSecretEncrypted) {
+    try {
+      return { clientId: saved.clientId, clientSecret: decryptSecret(saved.clientSecretEncrypted, tokenSecret(config)), source: "web" };
+    } catch {
+      // A changed secret key makes the stored secret unreadable; fall back to config.yml.
+    }
+  }
+  if (config.google.clientId && config.google.clientSecret) {
+    return { clientId: config.google.clientId, clientSecret: config.google.clientSecret, source: "config" };
+  }
+  return null;
+}
+
+/**
+ * Saves the Google OAuth client. A blank secret keeps the stored one, so the
+ * page never has to show it. Platform connection; the audit entry goes to guildId.
+ */
+export async function saveGoogleCredentials(
+  db: Tx,
+  actor: Actor,
+  guildId: number,
+  config: Pick<AppConfig, "google" | "platform" | "web">,
+  clientId: string,
+  clientSecret: string,
+) {
+  requireSystem(actor);
+  const id = clientId.trim();
+  const secret = clientSecret.trim();
+  if (!id) throw new UserError("Enter the OAuth client ID.");
+  if (!/\.apps\.googleusercontent\.com$/.test(id)) throw new UserError("That doesn't look like a Google OAuth client ID (it ends in .apps.googleusercontent.com).");
+  const existing = await getState<GoogleOAuthState>(db, GOOGLE_OAUTH_KEY);
+  if (!secret && !existing) throw new UserError("Enter the OAuth client secret.");
+  const value: GoogleOAuthState = {
+    clientId: id,
+    clientSecretEncrypted: secret ? encryptSecret(secret, tokenSecret(config)) : existing!.clientSecretEncrypted,
+    updatedBy: actor.name,
+    updatedAt: new Date().toISOString(),
+  };
+  await setState(db, GOOGLE_OAUTH_KEY, value);
+  await recordAudit(db, actor, { type: "admin", action: "google_oauth.saved", summary: `${actor.name} saved the Google Drive OAuth client`, entityType: "setting", entityId: GOOGLE_OAUTH_KEY, guildId });
+}
+
+export async function clearGoogleCredentials(db: Tx, actor: Actor, guildId: number) {
+  requireSystem(actor);
+  await setState(db, GOOGLE_OAUTH_KEY, null);
+  await recordAudit(db, actor, { type: "admin", action: "google_oauth.cleared", summary: `${actor.name} removed the Google Drive OAuth client`, entityType: "setting", entityId: GOOGLE_OAUTH_KEY, guildId });
+}
 
 // ---------------------------------------------------------------------------
 // Backup jobs (the web app queues them; the backup worker runs them)

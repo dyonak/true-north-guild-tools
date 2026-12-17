@@ -1,11 +1,10 @@
-import Link from "next/link";
 import { loadConfig } from "@tn/config";
-import { DRIVE_STATE_KEY, formatDateTime, getState, listBackups, listJobs, RESTORE_PHRASE, type DriveState } from "@tn/core";
+import { DRIVE_STATE_KEY, formatDateTime, getState, googleCredentials, listBackups, listJobs, RESTORE_PHRASE, type DriveState } from "@tn/core";
 import { platformDb } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
-import { driveConfigured } from "@/lib/drive";
+import { driveCallbackUrl } from "@/lib/drive";
 import { requireBackupAdmin } from "@/lib/viewer";
-import { backupNowAction, disconnectDriveAction, restoreAction, uploadBackupAction } from "./actions";
+import { backupNowAction, clearGoogleAction, disconnectDriveAction, restoreAction, saveGoogleAction, uploadBackupAction } from "./actions";
 
 function size(n: number | null) {
   if (!n) return "—";
@@ -13,30 +12,24 @@ function size(n: number | null) {
   return `${Math.max(1, Math.round(n / 1000))} KB`;
 }
 
-function redact(config: ReturnType<typeof loadConfig>) {
-  const hide = (v?: string) => (v ? "•••••• (set)" : "(not set)");
-  return {
-    ...config,
-    database: { url: config.database.url ? "•••••• (set)" : "(from DATABASE_URL)" },
-    discord: { ...config.discord, token: hide(config.discord.token), clientSecret: hide(config.discord.clientSecret) },
-    web: { ...config.web, authSecret: hide(config.web.authSecret) },
-    google: { clientId: config.google.clientId ?? "(not set)", clientSecret: hide(config.google.clientSecret) },
-  };
-}
-
-export default async function SystemPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const viewer = await requireBackupAdmin();
+export default async function BackupsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  await requireBackupAdmin();
   const sp = await searchParams;
   // Backups cover the whole database, so they live on the platform connection.
   const db = platformDb();
   const config = loadConfig();
   const tz = config.timezone;
-  const [files, jobs, drive] = await Promise.all([listBackups(db), listJobs(db, 10), getState<DriveState>(db, DRIVE_STATE_KEY)]);
+  const [files, jobs, drive, creds] = await Promise.all([
+    listBackups(db),
+    listJobs(db, 10),
+    getState<DriveState>(db, DRIVE_STATE_KEY),
+    googleCredentials(db, config),
+  ]);
   const busy = jobs.some((j) => j.status === "queued" || j.status === "running");
 
   return (
     <>
-      <h1>Backups and settings</h1>
+      <h1>Backups</h1>
       {sp.drive ? <p className="panel">{sp.drive}</p> : null}
 
       <div className="grid">
@@ -53,11 +46,10 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
 
         <div className="panel">
           <h2 style={{ marginTop: 0 }}>Google Drive</h2>
-          {!driveConfigured() ? (
+          {!creds ? (
             <p className="muted">
               To copy backups off-site, create a Google OAuth client (Web application) with the redirect URI{" "}
-              <code>{config.web.url.replace(/\/$/, "")}/api/drive/callback</code>, then add <code>google.clientId</code>{" "}
-              and <code>google.clientSecret</code> to config.yml.
+              <code>{driveCallbackUrl()}</code>, then enter its client ID and secret below.
             </p>
           ) : drive ? (
             <>
@@ -86,6 +78,39 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
             </form>
           )}
         </div>
+      </div>
+
+      <div className="panel">
+        <h2 style={{ marginTop: 0 }}>Google OAuth client</h2>
+        <p className="muted small">
+          Used to connect Google Drive. In Google Cloud Console, create an OAuth client of type Web application with the
+          redirect URI <code>{driveCallbackUrl()}</code>.{" "}
+          {creds?.source === "config" ? "The current client comes from config.yml; saving here replaces it." : null}
+        </p>
+        <ActionForm action={saveGoogleAction}>
+          <div className="row">
+            <label>
+              Client ID
+              <input name="clientId" defaultValue={creds?.clientId ?? ""} placeholder="1234-abc.apps.googleusercontent.com" size={48} autoComplete="off" required />
+            </label>
+            <label>
+              Client secret
+              <input
+                name="clientSecret"
+                type="password"
+                autoComplete="new-password"
+                placeholder={creds ? "Saved. Leave blank to keep it" : ""}
+                required={!creds}
+              />
+            </label>
+            <Submit>Save</Submit>
+          </div>
+        </ActionForm>
+        {creds?.source === "web" ? (
+          <ActionForm action={clearGoogleAction} confirm="Remove the Google OAuth client? Drive uploads stop until a new one is saved.">
+            <Submit className="secondary small">Remove</Submit>
+          </ActionForm>
+        ) : null}
       </div>
 
       <h2>Backups</h2>
@@ -183,26 +208,6 @@ export default async function SystemPage({ searchParams }: { searchParams: Promi
           </tbody>
         </table>
       </div>
-
-      <h2>Guild settings</h2>
-      <div className="panel">
-        <p className="muted small">
-          {viewer.guild.name}&apos;s Discord server, roles, leaders, and channels.
-          {config.discord.guildId ? " They are copied from config.yml at every start." : ""}
-        </p>
-        <pre className="small" style={{ whiteSpace: "pre-wrap" }}>
-          {JSON.stringify({ discordServer: viewer.guild.discordGuildId, timezone: viewer.guild.timezone, ...viewer.guild.settings }, null, 2)}
-        </pre>
-      </div>
-
-      <h2>Configuration</h2>
-      <div className="panel">
-        <p className="muted small">Read-only view of config.yml with secrets hidden.</p>
-        <pre className="small" style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(redact(config), null, 2)}</pre>
-      </div>
-      <p className="muted small">
-        <Link href="/admin/audit">Audit log</Link>
-      </p>
     </>
   );
 }

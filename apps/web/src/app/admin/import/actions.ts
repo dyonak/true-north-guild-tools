@@ -3,13 +3,13 @@
 import { redirect } from "next/navigation";
 import { applyImport, resolveImportRow, stageImport, UserError } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
-import { requireOfficer } from "@/lib/viewer";
+import { requireSystemAdmin } from "@/lib/viewer";
 import { scoped } from "@/lib/site";
 
 export async function uploadImportAction(_: ActionState, fd: FormData): Promise<ActionState> {
   let batchId: string | undefined;
   const result = await runAction(async () => {
-    const v = await requireOfficer();
+    const v = await requireSystemAdmin();
     const file = fd.get("file");
     const pasted = str(fd, "csv");
     let text = pasted ?? "";
@@ -27,7 +27,7 @@ export async function uploadImportAction(_: ActionState, fd: FormData): Promise<
 
 export async function resolveRowAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
-    const v = await requireOfficer();
+    const v = await requireSystemAdmin();
     const rowId = Number(str(fd, "rowId"));
     const op = str(fd, "op");
     if (op === "skip") await scoped((db) => resolveImportRow(db, v.actor, rowId, { skip: true }));
@@ -43,7 +43,7 @@ export async function resolveRowAction(_: ActionState, fd: FormData): Promise<Ac
 
 export async function applyImportAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
-    const v = await requireOfficer();
+    const v = await requireSystemAdmin();
     const batchId = str(fd, "batchId");
     if (!batchId) throw new UserError("Missing batch.");
     const r = await scoped((db) => applyImport(db, v.actor, batchId));
