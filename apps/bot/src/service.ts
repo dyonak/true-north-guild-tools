@@ -13,6 +13,9 @@ import { fullSync, registerSync } from "./sync";
 
 const REFRESH_MS = 60_000;
 const EVENT_TICK_MS = 30_000;
+/** After a failed activation (bot not invited yet, Discord busy), wait this long before trying again, doubling up to the max. */
+const RETRY_BASE_MS = 60_000;
+const RETRY_MAX_MS = 30 * 60_000;
 
 /** Which connection serves a guild: its own bot if it has one, else the shared bot. */
 export function connectionKey(guildId: number, ownTokens: Map<number, string>, sharedToken: string): string {
@@ -34,6 +37,9 @@ interface Runtime {
   cron?: Cron;
   events?: EventRunner;
   eventTimer?: ReturnType<typeof setInterval>;
+  activating?: boolean;
+  failures?: number;
+  retryAt?: number;
 }
 
 /**
@@ -46,6 +52,8 @@ export class BotService {
   private connections = new Map<string, Connection>();
   private runtimes = new Map<number, Runtime>();
   private refreshing = false;
+  /** Activations run one guild at a time per connection, so a restart doesn't burst every guild's startup calls at once. */
+  private activationQueues = new Map<Client, Promise<void>>();
 
   constructor(
     readonly db: Db,
@@ -121,7 +129,7 @@ export class BotService {
           this.schedule(existing);
         }
       }
-      if (!existing.active && conn.ready) void this.activate(existing);
+      if (!existing.active && conn.ready && Date.now() >= (existing.retryAt ?? 0)) void this.activate(existing);
       return;
     }
     if (existing) this.dropRuntime(g.id);
@@ -137,8 +145,22 @@ export class BotService {
     this.runtimes.delete(id);
   }
 
+  /** Queues a guild's activation behind the others on the same connection. */
+  private activate(r: Runtime): Promise<void> {
+    if (r.active || r.activating) return Promise.resolve();
+    r.activating = true;
+    const client = r.ctx.client;
+    const next = (this.activationQueues.get(client) ?? Promise.resolve())
+      .then(() => (this.runtimes.get(r.ctx.guild.id) === r ? this.activateNow(r) : undefined))
+      .finally(() => {
+        r.activating = false;
+      });
+    this.activationQueues.set(client, next);
+    return next;
+  }
+
   /** Registers commands in the guild's server, syncs roles, and starts its daily sync. */
-  private async activate(r: Runtime) {
+  private async activateNow(r: Runtime) {
     if (r.active) return;
     const { ctx } = r;
     try {
@@ -150,10 +172,19 @@ export class BotService {
       // Event channels, reminders, attendance checkpoints and archiving.
       r.events = new EventRunner(ctx);
       r.eventTimer = setInterval(() => void r.events?.tick(), EVENT_TICK_MS);
-      await fullSync(ctx);
+      r.failures = 0;
+      r.retryAt = undefined;
     } catch (err) {
-      log.warn(`[${ctx.guild.slug}] Can't reach Discord server ${ctx.serverId} yet (is the bot invited?): ${(err as Error).message}`);
+      r.failures = (r.failures ?? 0) + 1;
+      const wait = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (r.failures - 1));
+      r.retryAt = Date.now() + wait;
+      log.warn(
+        `[${ctx.guild.slug}] Can't reach Discord server ${ctx.serverId} yet (is the bot invited?): ${(err as Error).message}. Trying again in ${Math.round(wait / 60_000)} min.`,
+      );
+      return;
     }
+    // The member sync is part of the queue too, so guilds don't all page through their member lists at once.
+    await fullSync(ctx).catch((e) => log.error(`[${ctx.guild.slug}] startup sync failed`, e));
   }
 
   /** Daily at 04:00 guild time, re-read everyone as a safety net. */
@@ -188,6 +219,11 @@ export class BotService {
     });
     const conn: Connection = { key, token, client, ready: false };
     this.connections.set(key, conn);
+
+    // discord.js waits out rate limits itself; log them so a busy bot shows up in the logs.
+    client.rest.on("rateLimited", (info) => {
+      log.warn(`Connection ${key} rate limited on ${info.method} ${info.route} for ${info.timeToReset}ms${info.global ? " (global)" : ""}`);
+    });
 
     client.once(Events.ClientReady, (c) => {
       conn.ready = true;

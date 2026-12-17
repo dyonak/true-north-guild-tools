@@ -51,7 +51,14 @@ All services use one image built from the `Dockerfile` and read the same `config
 
 ## Audit feed
 
-`recordAudit()` inserts into `audit_log`. The bot polls for rows with no `posted_at` every 5 seconds and posts them to the audit channel, so web actions and Discord actions share one feed and nothing is lost while the bot is offline.
+`recordAudit()` inserts into `audit_log`. The bot polls for rows with no `posted_at` every 5 seconds and posts them to the audit channel, packing as many entries as fit into each message (Discord allows about five messages per five seconds per channel), so web actions and Discord actions share one feed and nothing is lost while the bot is offline.
+
+## Discord rate limits
+
+Discord's limits are per bot token, and refused calls (401, 403, 429) also count toward a per-IP invalid-request limit that bans the server for a while, so both apps avoid sending calls Discord would refuse.
+
+- Web: every Discord REST call goes through `apps/web/src/lib/discord-rest.ts`. It tracks each route's bucket from Discord's headers and waits for a short reset instead of sending, retries a 429 once when the wait is short (a global 429 pauses that token), shares identical GETs already in flight, and throws `DiscordRateLimitError` with the wait when it's long. Reads many page views share are cached per guild with `DiscordCache`, which serves the last good value if a reload is refused: server roles (5 minutes, used by login and Settings) and channels (1 minute).
+- Bot: discord.js queues around rate limits itself; `rateLimited` events are logged per connection. Guild activations (command registration and startup member sync) run one guild at a time per connection, and a guild whose server can't be reached is retried with backoff (1 minute doubling to 30). The role map is built from discord.js's gateway-fed role cache instead of a REST call on every role change. A missing audit channel is looked up again only every 10 minutes.
 
 ## Backups
 

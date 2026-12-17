@@ -30,9 +30,14 @@ export class BotContext {
     return this.client.guilds.cache.get(this.serverId) ?? (await this.client.guilds.fetch(this.serverId));
   }
 
+  /**
+   * Rebuilds the role map. The gateway keeps discord.js's role cache current
+   * (role create/update/delete arrive before our handlers run), so this only
+   * calls Discord when the cache is empty.
+   */
   async refreshRoleMap() {
     const guild = await this.discordGuild();
-    const roles = await guild.roles.fetch();
+    const roles = guild.roles.cache.size ? guild.roles.cache : await guild.roles.fetch();
     this.roleMap = resolveRoleMap(this.guild.settings, [...roles.values()].map((r) => ({ id: r.id, name: r.name })));
     const missing = missingRoles(this.roleMap);
     if (missing.length) log.warn(`[${this.guild.slug}] Discord roles not found for: ${missing.join(", ")}. Check the guild's role settings.`);

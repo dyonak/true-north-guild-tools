@@ -2,8 +2,7 @@ import "server-only";
 import { loadConfig } from "@tn/config";
 import { resolveRoleMap, type RoleMap } from "@tn/core";
 import { listGuildBotTokens, platformDb, type GuildContext } from "@tn/db";
-
-const API = "https://discord.com/api/v10";
+import { DiscordCache, discordGet } from "./discord-rest";
 
 export interface GuildMemberResponse {
   user: { id: string; username: string; global_name: string | null; avatar: string | null };
@@ -15,13 +14,7 @@ export interface GuildMemberResponse {
 
 /** Reads the signed-in user's membership in a Discord server with their own OAuth token (guilds.members.read). */
 export async function fetchOwnGuildMember(accessToken: string, discordGuildId: string): Promise<GuildMemberResponse | null> {
-  const res = await fetch(`${API}/users/@me/guilds/${discordGuildId}/member`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    cache: "no-store",
-  });
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Discord member lookup failed: ${res.status} ${await res.text()}`);
-  return (await res.json()) as GuildMemberResponse;
+  return discordGet<GuildMemberResponse>(`Bearer ${accessToken}`, `/users/@me/guilds/${discordGuildId}/member`, { notFoundNull: true });
 }
 
 /** The guild's own bot token if it brought one, else the shared bot's. */
@@ -31,27 +24,24 @@ export async function botTokenFor(guild: GuildContext): Promise<string> {
   return own ?? config.discord.token;
 }
 
-const roleCache = new Map<number, { map: RoleMap; at: number }>();
+/** The server's role list, shared by logins and the Settings tab; read at most every five minutes. */
+const serverRoles = new DiscordCache<{ id: string; name: string; position: number; managed: boolean }[]>(5 * 60_000);
 
-/** Forgets a guild's cached role map (after its role settings change). */
-export function clearRoleCache(guildId: number) {
-  roleCache.delete(guildId);
+/** The guild's Discord roles (bot token), cached per guild for five minutes; the last list is kept if Discord is rate-limiting. */
+export async function guildRoles(guild: GuildContext) {
+  if (!guild.discordGuildId) return [];
+  return serverRoles.get(guild.id, async () => discordGet(`Bot ${await botTokenFor(guild)}`, `/guilds/${guild.discordGuildId}/roles`));
 }
 
-/** Role ID → app role, from the guild's role list (bot token), cached for five minutes. */
+/** Forgets a guild's cached roles (after its role settings change, or to pick up new roles). */
+export function clearRoleCache(guildId: number) {
+  serverRoles.delete(guildId);
+}
+
+/** Role ID → app role, from the guild's role list. */
 export async function getRoleMap(guild: GuildContext): Promise<RoleMap> {
-  const hit = roleCache.get(guild.id);
-  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.map;
   if (!guild.discordGuildId) return new Map();
-  const res = await fetch(`${API}/guilds/${guild.discordGuildId}/roles`, {
-    headers: { Authorization: `Bot ${await botTokenFor(guild)}` },
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error(`Discord role list failed: ${res.status} ${await res.text()}`);
-  const roles = (await res.json()) as { id: string; name: string }[];
-  const map = resolveRoleMap(guild.settings, roles);
-  roleCache.set(guild.id, { map, at: Date.now() });
-  return map;
+  return resolveRoleMap(guild.settings, await guildRoles(guild));
 }
 
 export function avatarUrl(m: GuildMemberResponse, discordGuildId: string): string {
@@ -63,11 +53,5 @@ export function avatarUrl(m: GuildMemberResponse, discordGuildId: string): strin
 /** Reads someone's membership in a guild's Discord server with the guild's bot. Null if they aren't in it. */
 export async function fetchGuildMemberAsBot(guild: GuildContext, discordId: string): Promise<GuildMemberResponse | null> {
   if (!guild.discordGuildId) return null;
-  const res = await fetch(`${API}/guilds/${guild.discordGuildId}/members/${discordId}`, {
-    headers: { Authorization: `Bot ${await botTokenFor(guild)}` },
-    cache: "no-store",
-  });
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Discord member lookup failed: ${res.status} ${await res.text()}`);
-  return (await res.json()) as GuildMemberResponse;
+  return discordGet<GuildMemberResponse>(`Bot ${await botTokenFor(guild)}`, `/guilds/${guild.discordGuildId}/members/${discordId}`, { notFoundNull: true });
 }

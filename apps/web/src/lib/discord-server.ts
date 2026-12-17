@@ -1,7 +1,8 @@
 import "server-only";
 import type { GuildContext } from "@tn/db";
 import { discordOccurrences, type DiscordRecurrenceRule } from "@tn/core";
-import { botTokenFor } from "./discord";
+import { botTokenFor, guildRoles } from "./discord";
+import { DiscordCache, discordGet as discordRestGet } from "./discord-rest";
 
 export interface DiscordRole {
   id: string;
@@ -16,28 +17,28 @@ export interface DiscordChannel {
   position: number;
 }
 
+/** Bot-token GET through the shared rate-limit-aware client (see discord-rest.ts). */
 async function discordGet<T>(token: string, path: string): Promise<T> {
-  const res = await fetch(`https://discord.com/api/v10${path}`, {
-    headers: { Authorization: `Bot ${token}` },
-    cache: "no-store",
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) throw new Error(`Discord ${path} answered ${res.status}`);
-  return (await res.json()) as T;
+  return discordRestGet<T>(`Bot ${token}`, path);
 }
+
+type ChannelRow = { id: string; name: string; type: number; parent_id: string | null; position: number };
+
+/** The server's channel list, shared by the Settings tab and event forms; read at most once a minute per guild. */
+const serverChannels = new DiscordCache<ChannelRow[]>(60_000);
 
 /**
  * The guild's Discord roles and channels, read with its bot, so the Settings
- * tab can offer pick lists instead of raw IDs. Null when Discord can't be
- * reached or the bot isn't in the server.
+ * tab can offer pick lists instead of raw IDs. Cached (roles five minutes,
+ * channels one minute) so page views don't each call Discord. Null when
+ * Discord can't be reached or the bot isn't in the server.
  */
 export async function discordServerInfo(guild: GuildContext): Promise<{ roles: DiscordRole[]; channels: DiscordChannel[] } | null> {
   if (!guild.discordGuildId) return null;
   try {
-    const token = await botTokenFor(guild);
     const [roles, channels] = await Promise.all([
-      discordGet<{ id: string; name: string; position: number; managed: boolean }[]>(token, `/guilds/${guild.discordGuildId}/roles`),
-      discordGet<{ id: string; name: string; type: number; parent_id: string | null; position: number }[]>(token, `/guilds/${guild.discordGuildId}/channels`),
+      guildRoles(guild),
+      serverChannels.get(guild.id, async () => discordGet<ChannelRow[]>(await botTokenFor(guild), `/guilds/${guild.discordGuildId}/channels`)),
     ]);
     return {
       roles: roles
