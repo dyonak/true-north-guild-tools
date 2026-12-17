@@ -71,6 +71,14 @@ export async function requireOfficer(): Promise<Viewer> {
   return v;
 }
 
+/** Guild Leaders and Guild Admins (and service operators): guild-wide system tools such as the roster import. */
+export async function requireSystemAdmin(): Promise<Viewer> {
+  const v = await getViewer();
+  if (!v) redirect("/");
+  if (!v.access.canManageSystem) redirect("/");
+  return v;
+}
+
 /** Whole-database backups and the Google Drive connection. */
 export async function requireBackupAdmin(): Promise<Viewer> {
   const v = await getViewer();

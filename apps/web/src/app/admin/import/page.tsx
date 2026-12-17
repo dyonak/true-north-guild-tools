@@ -2,11 +2,11 @@ import Link from "next/link";
 import { formatDateTime, listImportBatches } from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
-import { requireOfficer } from "@/lib/viewer";
+import { requireSystemAdmin } from "@/lib/viewer";
 import { uploadImportAction } from "./actions";
 
 export default async function ImportPage() {
-  const viewer = await requireOfficer();
+  const viewer = await requireSystemAdmin();
   const batches = await scoped((db) => listImportBatches(db));
   const tz = viewer.guild.timezone;
   return (
