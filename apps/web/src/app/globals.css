@@ -198,3 +198,5 @@ details.fold > .fold-body { padding: 0.25rem 0 1rem; }
 .ic-meta { color: var(--muted); }
 .ic-foot { display: flex !important; flex-direction: column; border-top: 1px solid var(--border); padding-top: 0.35rem; color: var(--muted); }
 input.hours { width: 7rem; }
+.live-dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--ok); margin-right: 0.25rem; vertical-align: middle; animation: live-pulse 2s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: 0.35; } }
