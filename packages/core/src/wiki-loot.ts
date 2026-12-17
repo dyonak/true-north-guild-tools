@@ -168,10 +168,30 @@ function pieces(html: string): string[] {
   return out;
 }
 
-const STAT_RE = /^([A-Za-z][A-Za-z0-9 .'/()-]{0,30}?):\s*(\S.{0,200})$/;
+const LABEL = "[A-Za-z][A-Za-z0-9 .'/-]{0,24}?";
+const PAIR_RE = new RegExp(`(${LABEL}):\\s*(.*?)(?=\\s+${LABEL}:|$)`, "g");
 const FLAG_RE = /^(?:[A-Z]{3,}(?: [A-Z]{3,})*)$/;
 
-function infoFrom(parts: string[], extraPairs: ItemStat[] = []): ItemInfo {
+/**
+ * Splits one line of a stat card into stats. A line can hold several, as in
+ * "STR: +15 STA: +3" or "Weapon DMG: 32 ATK Delay: 37"; text in brackets
+ * (an effect's details) stays with its stat.
+ */
+export function splitStatLine(line: string): ItemStat[] {
+  const held: string[] = [];
+  // Miraheze sometimes runs the slot into the level: "Slot: SHOULDERSREQUIRED LEVEL: 49".
+  const fixed = line.replace(/(\S)REQUIRED LEVEL:/g, "$1 REQUIRED LEVEL:");
+  const masked = fixed.replace(/\([^)]*\)/g, (m) => `\u0000${held.push(m) - 1}\u0000`);
+  const out: ItemStat[] = [];
+  for (const m of masked.matchAll(PAIR_RE)) {
+    const value = m[2]!.replace(/\u0000(\d+)\u0000/g, (_, i: string) => held[Number(i)]!).trim();
+    const label = m[1]!.trim();
+    if (value) out.push({ label: /^(required )?level$/i.test(label) ? "Required Level" : label, value });
+  }
+  return out;
+}
+
+function infoFrom(lines: string[], extraPairs: ItemStat[] = []): ItemInfo {
   const stats: ItemStat[] = [];
   const flags: string[] = [];
   const seen = new Set<string>();
@@ -182,10 +202,12 @@ function infoFrom(parts: string[], extraPairs: ItemStat[] = []): ItemInfo {
     stats.push({ label, value });
   };
   for (const s of extraPairs) add(s.label, s.value);
-  for (const p of parts) {
-    const m = STAT_RE.exec(p);
-    if (m) add(m[1]!.trim(), m[2]!.trim());
-    else if (FLAG_RE.test(p) && !stats.length) flags.push(...p.split(" "));
+  for (const line of lines) {
+    if (FLAG_RE.test(line)) {
+      if (!stats.length) flags.push(...line.split(" "));
+      continue;
+    }
+    for (const s of splitStatLine(line)) add(s.label, s.value);
   }
   const find = (re: RegExp) => stats.find((s) => re.test(s.label))?.value ?? null;
   const cls = find(/^(class|classes)$/i);
@@ -218,18 +240,32 @@ export function parseMmWikiItem(html: string): ItemInfo {
   return info;
 }
 
-/** Stats from a Miraheze item page's parsed HTML: infobox rows (th/td) and "Label: value" lines. */
+/**
+ * Stats from a Miraheze item page's parsed HTML. The item box has one
+ * "item-stat-row" per line; several stats on a line are split by wide spaces.
+ * Pages without that box fall back to infobox rows (th/td).
+ */
 export function parseMirahezeItem(html: string): ItemInfo {
   const body = html.replace(/<!--[\s\S]*?-->/g, "");
+  const rows = [...body.matchAll(/<div\b[^>]*class="[^"]*\bitem-stat-(?:row|bold)\b[^"]*"[^>]*>([\s\S]*?)<\/div>/gi)];
+  if (rows.length) {
+    const lines: string[] = [];
+    for (const r of rows) {
+      const raw = decodeEntities(r[1]!.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, ""));
+      for (const seg of raw.split("\u2003")) {
+        const line = seg.replace(/\s+/g, " ").trim();
+        if (line) lines.push(line);
+      }
+    }
+    return infoFrom(lines);
+  }
   const pairs: ItemStat[] = [];
   for (const m of body.matchAll(/<tr\b[^>]*>\s*<th\b[^>]*>((?:(?!<\/?t[hdr]\b)[\s\S])*)<\/th>\s*<td\b[^>]*>((?:(?!<\/?t[hdr]\b)[\s\S])*)<\/td>\s*<\/tr>/gi)) {
     const label = text(m[1]!).replace(/:$/, "");
     const value = text(m[2]!);
     if (label && value && label.length <= 30) pairs.push({ label, value });
   }
-  // Only look at lines before the first section heading (the item box), not the article text.
-  const head = body.split(/<h2\b/i)[0]!;
-  return infoFrom(pieces(head), pairs);
+  return infoFrom([], pairs);
 }
 
 /** Fetches an item page and reads its stats. Throws UserError when the page can't be read. */
