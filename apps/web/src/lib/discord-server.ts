@@ -52,3 +52,37 @@ export async function discordServerInfo(guild: GuildContext): Promise<{ roles: D
     return null;
   }
 }
+
+export interface DiscordScheduledEvent {
+  id: string;
+  name: string;
+  start: string;
+  end: string | null;
+  url: string;
+}
+
+/** Events from the server's own Discord Events list (shown read-only on the Schedule). */
+export async function discordScheduledEvents(guild: GuildContext): Promise<DiscordScheduledEvent[]> {
+  if (!guild.discordGuildId) return [];
+  try {
+    const token = await botTokenFor(guild);
+    const rows = await discordGet<{ id: string; name: string; scheduled_start_time: string; scheduled_end_time: string | null }[]>(
+      token,
+      `/guilds/${guild.discordGuildId}/scheduled-events`,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      start: r.scheduled_start_time,
+      end: r.scheduled_end_time,
+      url: `https://discord.com/events/${guild.discordGuildId}/${r.id}`,
+    }));
+  } catch (err) {
+    console.warn(`Could not read Discord events for ${guild.discordGuildId}: ${(err as Error).message}`);
+    return [];
+  }
+}
+
+export function discordChannelUrl(guild: GuildContext, channelId: string) {
+  return `https://discord.com/channels/${guild.discordGuildId}/${channelId}`;
+}

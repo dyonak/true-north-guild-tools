@@ -3,7 +3,7 @@ import { cache } from "react";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { loadConfig } from "@tn/config";
-import { canManageBackups, computeAccess, levelLabel, type Access, type Actor } from "@tn/core";
+import { canCreateEvents, canManageBackups, computeAccess, featureEnabled, levelLabel, type Access, type Actor } from "@tn/core";
 import { members, withGuild, type GuildContext } from "@tn/db";
 import { auth } from "@/auth";
 import { getGuild } from "./site";
@@ -84,5 +84,19 @@ export async function requireBackupAdmin(): Promise<Viewer> {
   const v = await getViewer();
   if (!v) redirect("/");
   if (!v.canManageBackups) redirect("/");
+  return v;
+}
+
+/** Members who can use the events feature (the Settings feature switch). */
+export async function requireEvents(): Promise<Viewer> {
+  const v = await requireMember();
+  if (!featureEnabled(v.guild.settings, "events", v.access)) redirect("/");
+  return v;
+}
+
+/** Officers and Recruiters, with the events feature on for them. */
+export async function requireEventCreator(): Promise<Viewer> {
+  const v = await requireEvents();
+  if (!canCreateEvents(v.access)) redirect("/schedule");
   return v;
 }

@@ -1,6 +1,19 @@
 "use server";
 
-import { addCatalogEntry, addKeyEntry, updateCatalogEntry, updateKeyEntry, UserError, type CatalogKind } from "@tn/core";
+import {
+  addCatalogEntry,
+  addClassGroup,
+  addKeyEntry,
+  saveEventType,
+  setClassGroup,
+  setEventTypeActive,
+  updateCatalogEntry,
+  updateClassGroup,
+  updateKeyEntry,
+  UserError,
+  type CatalogKind,
+} from "@tn/core";
+import { readCap, readRoleSlots } from "@/lib/event-form";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireOfficer } from "@/lib/viewer";
 import { scoped } from "@/lib/site";
@@ -68,5 +81,59 @@ export async function updateKeyEntryAction(_: ActionState, fd: FormData): Promis
       active: active === undefined ? undefined : active === "1",
     }));
     return "Saved.";
+  }, ["/"]);
+}
+
+// ---------------------------------------------------------------------------
+// Event roles (class groups) and event types
+// ---------------------------------------------------------------------------
+
+export async function addClassGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const row = await scoped((db) => addClassGroup(db, v.actor, str(fd, "name") ?? ""));
+    return `Added the role ${row.name}.`;
+  }, ["/"]);
+}
+
+export async function updateClassGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const id = Number(str(fd, "id"));
+    const op = str(fd, "op");
+    await scoped((db) =>
+      updateClassGroup(db, v.actor, id, op === "retire" ? { active: false } : op === "restore" ? { active: true } : op === "default" ? { isDefault: true } : { name: str(fd, "name") }),
+    );
+    return "Saved.";
+  }, ["/"]);
+}
+
+export async function setClassGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const g = str(fd, "groupId");
+    await scoped((db) => setClassGroup(db, v.actor, Number(str(fd, "classId")), g ? Number(g) : null));
+    return "Saved.";
+  }, ["/"]);
+}
+
+export async function saveEventTypeAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const id = str(fd, "id");
+    const op = str(fd, "op");
+    if (id && (op === "retire" || op === "restore")) {
+      await scoped((db) => setEventTypeActive(db, v.actor, Number(id), op === "restore"));
+      return "Saved.";
+    }
+    const row = await scoped((db) =>
+      saveEventType(db, v.actor, id ? Number(id) : null, {
+        name: str(fd, "name") ?? "",
+        description: str(fd, "description"),
+        roleSlots: readRoleSlots(fd),
+        signupCap: readCap(fd),
+      }),
+    );
+    return id ? `Saved ${row.name}.` : `Added ${row.name}.`;
   }, ["/"]);
 }

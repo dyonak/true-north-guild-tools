@@ -1,9 +1,19 @@
-import { listCatalog, MAX_KEY_DESCRIPTION } from "@tn/core";
+import { featureEnabled, listCatalog, listClassGroups, listEventTypes, MAX_KEY_DESCRIPTION, type ClassGroup, type EventType } from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
 import { RaidIcon } from "@/components/RaidIcon";
-import { addEntryAction, addKeyEntryAction, updateEntryAction, updateKeyEntryAction } from "./actions";
+import { RoleSlotsFields } from "@/components/RoleSlotsFields";
+import {
+  addClassGroupAction,
+  addEntryAction,
+  addKeyEntryAction,
+  saveEventTypeAction,
+  setClassGroupAction,
+  updateClassGroupAction,
+  updateEntryAction,
+  updateKeyEntryAction,
+} from "./actions";
 
 const CATS = ["crafting", "gathering", "refining", "utility"] as const;
 
@@ -163,14 +173,170 @@ function KeysSection({ entries }: { entries: KeyEntry[] }) {
   );
 }
 
+function GroupOp({ id, op, label, className = "secondary small" }: { id: number; op: string; label: string; className?: string }) {
+  return (
+    <ActionForm action={updateClassGroupAction}>
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="op" value={op} />
+      <Submit className={className}>{label}</Submit>
+    </ActionForm>
+  );
+}
+
+function EventRolesSection({ groups, classList }: { groups: ClassGroup[]; classList: { id: number; name: string; groupId: number | null; active: boolean }[] }) {
+  const active = groups.filter((g) => g.active);
+  const fallback = groups.find((g) => g.isDefault);
+  return (
+    <div className="grid">
+      <div className="panel">
+        <h3 style={{ marginTop: 0 }}>Roles</h3>
+        <ActionForm action={addClassGroupAction} resetOnSuccess>
+          <div className="row">
+            <label>
+              New role
+              <input name="name" required maxLength={40} />
+            </label>
+            <Submit>Add</Submit>
+          </div>
+        </ActionForm>
+        <table style={{ marginTop: "0.75rem" }}>
+          <tbody>
+            {groups.map((g) => (
+              <tr key={g.id}>
+                <td>
+                  <ActionForm action={updateClassGroupAction}>
+                    <input type="hidden" name="id" value={g.id} />
+                    <div className="row">
+                      <input name="name" defaultValue={g.name} aria-label="Role name" required maxLength={40} />
+                      <Submit className="secondary small">Save</Submit>
+                    </div>
+                  </ActionForm>
+                </td>
+                <td className="nowrap small">
+                  {g.isDefault ? <span className="badge">default</span> : g.active ? <GroupOp id={g.id} op="default" label="Make default" /> : null}
+                </td>
+                <td>
+                  {g.isDefault ? null : g.active ? <GroupOp id={g.id} op="retire" label="Retire" /> : <GroupOp id={g.id} op="restore" label="Restore" className="small" />}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="muted small">
+          A signup&apos;s role comes from its character&apos;s class. Classes not moved to a role count as the default role
+          {fallback ? ` (${fallback.name})` : ""}. Events can override this in their advanced settings.
+        </p>
+      </div>
+      <div className="panel">
+        <h3 style={{ marginTop: 0 }}>Classes by role</h3>
+        <table>
+          <tbody>
+            {classList
+              .filter((c) => c.active)
+              .map((c) => {
+                const current = c.groupId && active.some((g) => g.id === c.groupId) ? c.groupId : fallback?.id;
+                return (
+                  <tr key={c.id}>
+                    <td>{c.name}</td>
+                    <td>
+                      <ActionForm action={setClassGroupAction}>
+                        <input type="hidden" name="classId" value={c.id} />
+                        <div className="row nowrap">
+                          <select name="groupId" defaultValue={current ?? ""} aria-label={`${c.name} role`}>
+                            {active.map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.name}
+                              </option>
+                            ))}
+                          </select>
+                          <Submit className="secondary small">Save</Submit>
+                        </div>
+                      </ActionForm>
+                    </td>
+                  </tr>
+                );
+              })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function EventTypeForm({ type, groups }: { type?: EventType; groups: ClassGroup[] }) {
+  return (
+    <ActionForm action={saveEventTypeAction} resetOnSuccess={!type}>
+      {type ? <input type="hidden" name="id" value={type.id} /> : null}
+      <div className="row">
+        <label>
+          Name
+          <input name="name" defaultValue={type?.name ?? ""} required maxLength={40} />
+        </label>
+        <label>
+          Signup cap
+          <input name="signupCap" type="number" min={1} max={500} defaultValue={type?.signupCap ?? ""} placeholder="none" />
+        </label>
+        <label className="grow">
+          Description
+          <input name="description" defaultValue={type?.description ?? ""} maxLength={1000} />
+        </label>
+      </div>
+      <RoleSlotsFields groups={groups} slots={type?.roleSlots ?? []} />
+      <Submit className={type ? "secondary small" : undefined}>{type ? "Save" : "Add event type"}</Submit>
+    </ActionForm>
+  );
+}
+
+function EventTypesSection({ types, groups }: { types: EventType[]; groups: ClassGroup[] }) {
+  return (
+    <>
+      <div className="panel">
+        <h3 style={{ marginTop: 0 }}>New event type</h3>
+        <EventTypeForm groups={groups} />
+        <p className="muted small">
+          An event type is a starting point: creating an event from it copies its roles and cap, which can then be changed for
+          that event. Leave Allowed blank for no limit.
+        </p>
+      </div>
+      {types.map((t) => (
+        <details key={t.id} className="panel">
+          <summary>
+            <strong>{t.name}</strong>
+            {!t.active ? <span className="badge">retired</span> : null}
+            <span className="muted small"> · {t.roleSlots.length ? t.roleSlots.map((s) => `${groups.find((g) => g.id === s.groupId)?.name ?? "?"} ${s.required}${s.allowed !== null ? `-${s.allowed}` : "+"}`).join(", ") : "no role slots"}{t.signupCap ? ` · cap ${t.signupCap}` : ""}</span>
+          </summary>
+          <EventTypeForm type={t} groups={groups} />
+          <ActionForm action={saveEventTypeAction}>
+            <input type="hidden" name="id" value={t.id} />
+            <input type="hidden" name="op" value={t.active ? "retire" : "restore"} />
+            <Submit className="secondary small">{t.active ? "Retire" : "Restore"}</Submit>
+          </ActionForm>
+        </details>
+      ))}
+    </>
+  );
+}
+
 export default async function CatalogPage() {
-  await requireOfficer();
-  const catalog = await scoped((db) => listCatalog(db, { includeInactive: true }));
+  const viewer = await requireOfficer();
+  const events = featureEnabled(viewer.guild.settings, "events", viewer.access);
+  const [catalog, groups, types] = await scoped((db) =>
+    Promise.all([listCatalog(db, { includeInactive: true }), listClassGroups(db, { includeInactive: true }), listEventTypes(db, { includeInactive: true })]),
+  );
+  const activeGroups = groups.filter((g) => g.active);
   return (
     <>
       <h1>Taxonomy</h1>
       <h2>Keys</h2>
       <KeysSection entries={catalog.keys} />
+      {events ? (
+        <>
+          <h2>Event roles</h2>
+          <EventRolesSection groups={groups} classList={catalog.classes} />
+          <h2>Event types</h2>
+          <EventTypesSection types={types} groups={activeGroups} />
+        </>
+      ) : null}
       <h2>Classes &amp; races</h2>
       <div className="grid">
         <Section title="Classes" kind="class" entries={catalog.classes} />

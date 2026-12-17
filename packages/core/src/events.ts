@@ -1,0 +1,696 @@
+import { and, asc, eq, gte, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
+import type { GuildSettings } from "@tn/config";
+import { characters, classes, eventSeries, eventSignups, events, eventTicks, members, tickAttendance, type Tx } from "@tn/db";
+import type { Access } from "./access";
+import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
+import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, type ClassGroup, type RoleSlot } from "./event-taxonomy";
+import { PermissionError, UserError } from "./errors";
+import { featureEnabled } from "./guild-settings";
+import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
+
+/** Hourly attendance checkpoints stop after this many hours. */
+export const MAX_TICKS = 12;
+export const TICK_MINUTES = 60;
+
+export type EventRow = typeof events.$inferSelect;
+export type SignupStatus = "going" | "tentative" | "declined";
+
+export function tickLabel(idx: number) {
+  return idx === 0 ? "On time" : `Hour ${idx}`;
+}
+
+export const STATUS_LABEL: Record<EventRow["status"], string> = {
+  scheduled: "Scheduled",
+  live: "Active",
+  closed: "Closed",
+  archived: "Archived",
+  cancelled: "Cancelled",
+  awaiting_payout: "Closed",
+  paid: "Closed",
+};
+
+/** Officers and Recruiters create and edit events. */
+export function canCreateEvents(access: Access | null | undefined) {
+  return !!access && (access.isOfficer || access.level === "recruiter");
+}
+
+type GuildLike = { settings: Pick<GuildSettings, "features">; timezone: string };
+
+function requireFeature(guild: GuildLike, access: Access | null | undefined) {
+  if (!featureEnabled(guild.settings, "events", access)) throw new PermissionError("Events aren't turned on for you yet.");
+}
+
+function requireCreator(guild: GuildLike, actor: Actor) {
+  requireFeature(guild, actor.access);
+  if (!canCreateEvents(actor.access)) throw new PermissionError("Only officers and recruiters can create or change events.");
+}
+
+// ---------------------------------------------------------------------------
+// Creating and changing events
+// ---------------------------------------------------------------------------
+
+export interface EventConfig {
+  typeId: number | null;
+  title: string;
+  description: string | null;
+  voiceChannelId: string | null;
+  roleSlots: RoleSlot[];
+  signupCap: number | null;
+  /** class id → class group id, for this event only. */
+  groupOverrides: Record<string, number>;
+}
+
+export interface EventInput extends EventConfig {
+  startAt: Date;
+  repeatWeekly?: boolean;
+}
+
+async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
+  const title = input.title.trim().replace(/\s+/g, " ");
+  if (title.length < 2 || title.length > 80) throw new UserError("Event titles are 2 to 80 characters.");
+  if (input.typeId !== null && !(await getEventType(db, input.typeId))) throw new UserError("Event type not found.");
+  if (input.voiceChannelId && !/^\d{17,20}$/.test(input.voiceChannelId)) throw new UserError("Pick a voice channel from the list.");
+  const groups = new Set((await listClassGroups(db)).map((g) => g.id));
+  const classIds = new Set((await db.select({ id: classes.id }).from(classes)).map((c) => c.id));
+  const overrides: Record<string, number> = {};
+  for (const [cls, grp] of Object.entries(input.groupOverrides ?? {})) {
+    if (classIds.has(Number(cls)) && groups.has(grp)) overrides[cls] = grp;
+  }
+  return {
+    typeId: input.typeId,
+    title,
+    description: input.description?.trim().slice(0, 1500) || null,
+    voiceChannelId: input.voiceChannelId || null,
+    roleSlots: await cleanRoleSlots(db, input.roleSlots),
+    signupCap: cleanCap(input.signupCap),
+    groupOverrides: overrides,
+  };
+}
+
+function configColumns(c: EventConfig) {
+  return {
+    templateId: c.typeId,
+    title: c.title,
+    description: c.description,
+    voiceChannelId: c.voiceChannelId,
+    roleSlots: c.roleSlots,
+    signupCap: c.signupCap,
+    groupOverrides: c.groupOverrides,
+  };
+}
+
+export async function createEvent(db: Tx, actor: Actor, guild: GuildLike, input: EventInput) {
+  requireCreator(guild, actor);
+  const config = await cleanConfig(db, input);
+  if (Number.isNaN(input.startAt.getTime())) throw new UserError("Pick a start date and time.");
+  if (input.startAt.getTime() < Date.now() - 5 * 60_000) throw new UserError("The start time is in the past.");
+  return db.transaction(async (tx) => {
+    let seriesId: number | null = null;
+    if (input.repeatWeekly) {
+      const local = zonedParts(input.startAt, guild.timezone);
+      const [series] = await tx
+        .insert(eventSeries)
+        .values({
+          templateId: config.typeId,
+          title: config.title,
+          config,
+          weekday: local.weekday,
+          startTime: toZonedInputs(input.startAt, guild.timezone).time,
+          voiceChannelId: config.voiceChannelId,
+          createdBy: actor.discordId,
+        })
+        .returning();
+      seriesId = series!.id;
+    }
+    const [row] = await tx
+      .insert(events)
+      .values({
+        ...configColumns(config),
+        seriesId,
+        startAt: input.startAt,
+        testMode: guild.settings.features.events === "admins",
+        createdBy: actor.discordId,
+      })
+      .returning();
+    await recordAudit(tx, actor, {
+      type: "event",
+      action: "event.created",
+      summary: `${actor.name} created the event ${config.title}${input.repeatWeekly ? " (weekly)" : ""}`,
+      entityType: "event",
+      entityId: row!.id,
+      after: { ...config, startAt: input.startAt.toISOString(), repeatWeekly: !!input.repeatWeekly },
+    });
+    return row!;
+  });
+}
+
+export async function getEvent(db: Tx, id: number): Promise<EventRow | undefined> {
+  const [row] = await db.select().from(events).where(eq(events.id, id));
+  return row;
+}
+
+async function requireOpenEvent(db: Tx, id: number) {
+  const ev = await getEvent(db, id);
+  if (!ev) throw new UserError("Event not found.");
+  if (ev.status === "archived" || ev.status === "cancelled") throw new UserError("That event is over.");
+  return ev;
+}
+
+/**
+ * Changes an event. The start time can only change before it starts. With
+ * applyToSeries, future weeks of a weekly event get the same settings.
+ */
+export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: number, input: EventInput, applyToSeries = false) {
+  requireCreator(guild, actor);
+  const before = await requireOpenEvent(db, id);
+  const config = await cleanConfig(db, input);
+  const startChanged = input.startAt.getTime() !== before.startAt.getTime();
+  if (startChanged && before.status !== "scheduled") throw new UserError("The start time can't change after the event has started.");
+  if (startChanged && input.startAt.getTime() < Date.now() - 5 * 60_000) throw new UserError("The start time is in the past.");
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(events)
+      .set({
+        ...configColumns(config),
+        startAt: input.startAt,
+        // A new start time means a new reminder.
+        ...(startChanged ? { reminderSentAt: null } : {}),
+        panelDirtyAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(events.id, id))
+      .returning();
+    if (applyToSeries && before.seriesId) {
+      await tx
+        .update(eventSeries)
+        .set({
+          templateId: config.typeId,
+          title: config.title,
+          config,
+          weekday: zonedParts(input.startAt, guild.timezone).weekday,
+          startTime: toZonedInputs(input.startAt, guild.timezone).time,
+          voiceChannelId: config.voiceChannelId,
+        })
+        .where(eq(eventSeries.id, before.seriesId));
+    }
+    const changes = await rebalance(tx, id);
+    await recordAudit(tx, actor, {
+      type: "event",
+      action: "event.updated",
+      summary: `${actor.name} changed the event ${config.title}${applyToSeries && before.seriesId ? " and its future weeks" : ""}`,
+      entityType: "event",
+      entityId: id,
+      before: configColumns({ ...(before as unknown as EventConfig), typeId: before.templateId, roleSlots: before.roleSlots as RoleSlot[], groupOverrides: before.groupOverrides as Record<string, number> }),
+      after: { ...configColumns(config), startAt: input.startAt.toISOString() },
+    });
+    return { event: row!, ...changes };
+  });
+}
+
+/** Cancels one occurrence. The bot posts a short summary and removes its channel. */
+export async function cancelEvent(db: Tx, actor: Actor, guild: GuildLike, id: number) {
+  requireCreator(guild, actor);
+  const ev = await requireOpenEvent(db, id);
+  if (ev.status !== "scheduled") throw new UserError("Only events that haven't started can be cancelled. Close it instead.");
+  await db.update(events).set({ status: "cancelled", cancelledAt: new Date(), updatedAt: new Date() }).where(eq(events.id, id));
+  await recordAudit(db, actor, { type: "event", action: "event.cancelled", summary: `${actor.name} cancelled the event ${ev.title}`, entityType: "event", entityId: id });
+}
+
+/** Stops a weekly event from making more weeks. Events already created stay. */
+export async function stopRepeat(db: Tx, actor: Actor, guild: GuildLike, id: number) {
+  requireCreator(guild, actor);
+  const ev = await getEvent(db, id);
+  if (!ev?.seriesId) throw new UserError("That event doesn't repeat.");
+  await db.update(eventSeries).set({ active: false }).where(eq(eventSeries.id, ev.seriesId));
+  await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, id));
+  await recordAudit(db, actor, { type: "event", action: "event.repeat_stopped", summary: `${actor.name} stopped ${ev.title} from repeating weekly`, entityType: "event", entityId: id });
+}
+
+/** Officers, or whoever created the event, close it. Signups stop; attendance stays editable until archived. */
+export async function closeEvent(db: Tx, actor: Actor, guild: GuildLike, id: number) {
+  requireFeature(guild, actor.access);
+  const ev = await requireOpenEvent(db, id);
+  if (!actor.access?.isOfficer && actor.discordId !== ev.createdBy) throw new PermissionError("Only officers or the event's creator can close it.");
+  if (ev.status === "closed") throw new UserError("The event is already closed.");
+  if (ev.status !== "live") throw new UserError("The event hasn't started yet. Cancel it instead.");
+  await db.update(events).set({ status: "closed", closedAt: new Date(), closedBy: actor.discordId, panelDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, id));
+  await recordAudit(db, actor, { type: "event", action: "event.closed", summary: `${actor.name} closed the event ${ev.title}`, entityType: "event", entityId: id });
+}
+
+// ---------------------------------------------------------------------------
+// Signups
+// ---------------------------------------------------------------------------
+
+/** Role a character fills at an event: its class's group, unless the event overrides that class. */
+export function groupForClass(classId: number | null, overrides: Record<string, number>, map: Map<number, number>): number | null {
+  if (classId === null) return null;
+  return overrides[String(classId)] ?? map.get(classId) ?? null;
+}
+
+/**
+ * Decides who holds a slot and who waits, first come, first served. Officer-
+ * placed signups keep their slots; then Going signups in the order they
+ * joined, while their role has room and the cap isn't reached.
+ * Returns members who moved off the waitlist (to ping) or onto it.
+ */
+export async function rebalance(tx: Tx, eventId: number): Promise<{ promoted: string[]; waitlisted: string[] }> {
+  const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
+  if (!ev) return { promoted: [], waitlisted: [] };
+  const slots = (ev.roleSlots as RoleSlot[]) ?? [];
+  const rows = await tx
+    .select()
+    .from(eventSignups)
+    .where(and(eq(eventSignups.eventId, eventId), eq(eventSignups.status, "going")))
+    .orderBy(asc(eventSignups.queuedAt), asc(eventSignups.id));
+  const ordered = [...rows.filter((r) => r.forced), ...rows.filter((r) => !r.forced)];
+  const perGroup = new Map<number, number>();
+  let total = 0;
+  const promoted: string[] = [];
+  const waitlisted: string[] = [];
+  for (const r of ordered) {
+    const slot = r.groupId === null ? undefined : slots.find((s) => s.groupId === r.groupId);
+    const used = r.groupId === null ? 0 : (perGroup.get(r.groupId) ?? 0);
+    const fits = r.forced || ((ev.signupCap === null || total < ev.signupCap) && (!slot || slot.allowed === null || used < slot.allowed));
+    if (fits) {
+      total++;
+      if (r.groupId !== null) perGroup.set(r.groupId, used + 1);
+    }
+    if (fits === r.waitlisted) {
+      await tx.update(eventSignups).set({ waitlisted: !fits, updatedAt: new Date() }).where(eq(eventSignups.id, r.id));
+      (fits ? promoted : waitlisted).push(r.memberId);
+    }
+  }
+  if (promoted.length || waitlisted.length) await tx.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, eventId));
+  return { promoted, waitlisted };
+}
+
+/** The characters someone can sign up with. */
+export async function signupCharacters(db: Tx, memberId: string) {
+  return db
+    .select({ id: characters.id, name: characters.name, level: characters.level, className: classes.name, classId: characters.classId })
+    .from(characters)
+    .leftJoin(classes, eq(classes.id, characters.classId))
+    .where(eq(characters.memberId, memberId))
+    .orderBy(asc(characters.name));
+}
+
+export interface SignupResult {
+  status: SignupStatus;
+  waitlisted: boolean;
+  characterName: string | null;
+  groupName: string | null;
+  promoted: string[];
+}
+
+/** Going, Tentative, or Can't make it for yourself. Going and Tentative need one of your characters. */
+export async function setSignup(db: Tx, actor: Actor, guild: GuildLike, eventId: number, status: SignupStatus, characterId: number | null): Promise<SignupResult> {
+  requireFeature(guild, actor.access);
+  if (!actor.access?.isGuildMember || !actor.discordId) throw new PermissionError("Only guild members can sign up.");
+  const memberId = actor.discordId;
+  return db.transaction(async (tx) => {
+    const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
+    if (!ev) throw new UserError("Event not found.");
+    if (ev.status !== "scheduled" && ev.status !== "live") throw new UserError("Signups for this event are closed.");
+
+    let character: { id: number; name: string; classId: number | null } | undefined;
+    if (status !== "declined") {
+      if (characterId === null) throw new UserError("Pick a character.");
+      [character] = await tx
+        .select({ id: characters.id, name: characters.name, classId: characters.classId })
+        .from(characters)
+        .where(and(eq(characters.id, characterId), eq(characters.memberId, memberId)));
+      if (!character) throw new UserError("That isn't one of your characters.");
+    }
+    const groupId = character ? groupForClass(character.classId, ev.groupOverrides as Record<string, number>, await classGroupMap(tx)) : null;
+
+    const [existing] = await tx.select().from(eventSignups).where(and(eq(eventSignups.eventId, eventId), eq(eventSignups.memberId, memberId)));
+    // Your place in line is kept while you stay Going, even if you switch characters.
+    const keepPlace = existing?.status === "going" && status === "going";
+    const values = {
+      status,
+      characterId: character?.id ?? null,
+      groupId,
+      waitlisted: false,
+      forced: keepPlace && existing.groupId === groupId ? existing.forced : false,
+      queuedAt: keepPlace ? existing.queuedAt : new Date(),
+      updatedAt: new Date(),
+    };
+    if (existing) await tx.update(eventSignups).set(values).where(eq(eventSignups.id, existing.id));
+    else await tx.insert(eventSignups).values({ eventId, memberId, ...values });
+    await tx.update(events).set({ panelDirtyAt: new Date(), lastActivityAt: new Date() }).where(eq(events.id, eventId));
+
+    const changes = await rebalance(tx, eventId);
+    const [mine] = await tx.select().from(eventSignups).where(and(eq(eventSignups.eventId, eventId), eq(eventSignups.memberId, memberId)));
+    const groups = await listClassGroups(tx, { includeInactive: true });
+    const groupName = groups.find((g) => g.id === groupId)?.name ?? null;
+    const label = status === "going" ? (mine!.waitlisted ? "Going (waitlist)" : "Going") : status === "tentative" ? "Tentative" : "Can't make it";
+    await recordAudit(tx, actor, {
+      type: "event",
+      action: "event.signup",
+      summary: `${actor.name} signed up for ${ev.title}: ${label}${character ? ` as ${character.name}${groupName ? ` (${groupName})` : ""}` : ""}`,
+      entityType: "event",
+      entityId: eventId,
+      before: existing ? { status: existing.status, characterId: existing.characterId } : undefined,
+      after: { status, characterId: character?.id ?? null, waitlisted: mine!.waitlisted },
+    });
+    return { status, waitlisted: mine!.waitlisted, characterName: character?.name ?? null, groupName, promoted: changes.promoted.filter((m) => m !== memberId) };
+  });
+}
+
+/** Officers move a signup to another role, place it (bypassing limits), or remove it. */
+export async function officerUpdateSignup(
+  db: Tx,
+  actor: Actor,
+  guild: GuildLike,
+  signupId: number,
+  change: { groupId?: number | null; forced?: boolean; remove?: boolean },
+) {
+  requireFeature(guild, actor.access);
+  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change other people's signups.");
+  return db.transaction(async (tx) => {
+    const [s] = await tx.select().from(eventSignups).where(eq(eventSignups.id, signupId));
+    if (!s) throw new UserError("Signup not found.");
+    const ev = await requireOpenEvent(tx, s.eventId);
+    const [m] = await tx.select({ name: members.displayName }).from(members).where(eq(members.discordId, s.memberId));
+    let what: string;
+    if (change.remove) {
+      await tx.delete(eventSignups).where(eq(eventSignups.id, signupId));
+      what = "removed the signup of";
+    } else {
+      const set: Partial<typeof eventSignups.$inferInsert> = { updatedAt: new Date() };
+      if (change.groupId !== undefined) set.groupId = change.groupId;
+      if (change.forced !== undefined) set.forced = change.forced;
+      await tx.update(eventSignups).set(set).where(eq(eventSignups.id, signupId));
+      what = change.forced ? "gave a guaranteed spot to" : change.forced === false ? "removed the guaranteed spot of" : "changed the role of";
+    }
+    await tx.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, s.eventId));
+    const changes = await rebalance(tx, s.eventId);
+    await recordAudit(tx, actor, {
+      type: "event",
+      action: "event.signup_officer",
+      summary: `${actor.name} ${what} ${m?.name ?? s.memberId} for ${ev.title}`,
+      entityType: "event",
+      entityId: s.eventId,
+      before: { groupId: s.groupId, forced: s.forced },
+      after: change,
+    });
+    return changes;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Attendance checkpoints
+// ---------------------------------------------------------------------------
+
+/** Takes an attendance checkpoint from the people in voice. Only roster members are recorded. */
+export async function recordTick(db: Tx, eventId: number, idx: number, voiceMemberIds: string[], voiceCount: number) {
+  return db.transaction(async (tx) => {
+    const [tick] = await tx.insert(eventTicks).values({ eventId, idx, voiceCount }).onConflictDoNothing().returning();
+    if (!tick) return null; // already taken
+    const known = voiceMemberIds.length
+      ? (await tx.select({ id: members.discordId }).from(members).where(inArray(members.discordId, voiceMemberIds))).map((m) => m.id)
+      : [];
+    if (known.length) await tx.insert(tickAttendance).values(known.map((memberId) => ({ tickId: tick.id, memberId, source: "voice" as const })));
+    await tx.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, eventId));
+    const [ev] = await tx.select({ title: events.title }).from(events).where(eq(events.id, eventId));
+    await recordAudit(tx, SYSTEM_ACTOR, {
+      type: "event",
+      action: "event.tick",
+      summary: `${tickLabel(idx)} attendance for ${ev?.title ?? `event ${eventId}`}: ${known.length} on the roster in voice${voiceCount > known.length ? ` (${voiceCount - known.length} others)` : ""}`,
+      entityType: "event",
+      entityId: eventId,
+    });
+    return { tick, recorded: known.length, unknown: voiceCount - known.length };
+  });
+}
+
+export async function listTicks(db: Tx, eventId: number) {
+  return db.select().from(eventTicks).where(eq(eventTicks.eventId, eventId)).orderBy(asc(eventTicks.idx));
+}
+
+/**
+ * Sets which checkpoints a member attended. Members change their own until the
+ * event is archived; officers change anyone's.
+ */
+export async function setTickAttendance(db: Tx, actor: Actor, guild: GuildLike, eventId: number, memberId: string, tickIds: number[]) {
+  requireFeature(guild, actor.access);
+  const self = actor.discordId === memberId;
+  if (!self && !actor.access?.isOfficer) throw new PermissionError("Only officers can change other people's attendance.");
+  if (self && !actor.access?.isGuildMember) throw new PermissionError("Only guild members can record attendance.");
+  const ev = await requireOpenEvent(db, eventId);
+  const ticks = await listTicks(db, eventId);
+  if (!ticks.length) throw new UserError("No attendance has been taken yet.");
+  const wanted = new Set(tickIds.filter((id) => ticks.some((t) => t.id === id)));
+  return db.transaction(async (tx) => {
+    const current = await tx
+      .select({ tickId: tickAttendance.tickId })
+      .from(tickAttendance)
+      .where(and(eq(tickAttendance.memberId, memberId), inArray(tickAttendance.tickId, ticks.map((t) => t.id))));
+    const have = new Set(current.map((c) => c.tickId));
+    const add = [...wanted].filter((id) => !have.has(id));
+    const remove = [...have].filter((id) => !wanted.has(id));
+    if (!add.length && !remove.length) return { added: [], removed: [] };
+    if (add.length) {
+      await tx.insert(tickAttendance).values(add.map((tickId) => ({ tickId, memberId, source: self ? ("self" as const) : ("officer" as const), addedBy: actor.discordId })));
+    }
+    if (remove.length) await tx.delete(tickAttendance).where(and(eq(tickAttendance.memberId, memberId), inArray(tickAttendance.tickId, remove)));
+    await tx.update(events).set({ panelDirtyAt: new Date(), lastActivityAt: new Date() }).where(eq(events.id, eventId));
+    const label = (ids: number[]) => ids.map((id) => tickLabel(ticks.find((t) => t.id === id)!.idx)).join(", ");
+    const [m] = await tx.select({ name: members.displayName }).from(members).where(eq(members.discordId, memberId));
+    const who = self ? "themselves" : (m?.name ?? memberId);
+    const parts = [add.length ? `added ${who} to ${label(add)}` : "", remove.length ? `removed ${who} from ${label(remove)}` : ""].filter(Boolean);
+    await recordAudit(tx, actor, { type: "event", action: "event.attendance", summary: `${actor.name} ${parts.join(" and ")} for ${ev.title}`, entityType: "event", entityId: eventId, after: { memberId, add, remove } });
+    return { added: add, removed: remove };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+export interface SignupView {
+  id: number;
+  memberId: string;
+  memberName: string;
+  characterName: string | null;
+  className: string | null;
+  level: number | null;
+  status: SignupStatus;
+  groupId: number | null;
+  waitlisted: boolean;
+  forced: boolean;
+  queuedAt: Date;
+}
+
+export interface EventView {
+  event: EventRow;
+  groups: ClassGroup[];
+  slots: RoleSlot[];
+  signups: SignupView[];
+  ticks: { id: number; idx: number; label: string; takenAt: Date; voiceCount: number; attendees: { memberId: string; name: string; source: string }[] }[];
+  seriesActive: boolean;
+  typeName: string | null;
+}
+
+export async function eventView(db: Tx, eventId: number): Promise<EventView | null> {
+  const ev = await getEvent(db, eventId);
+  if (!ev) return null;
+  const [groups, signupRows, ticks, attendance, series, type] = await Promise.all([
+    listClassGroups(db, { includeInactive: true }),
+    db
+      .select({
+        id: eventSignups.id,
+        memberId: eventSignups.memberId,
+        memberName: members.displayName,
+        characterName: characters.name,
+        className: classes.name,
+        level: characters.level,
+        status: eventSignups.status,
+        groupId: eventSignups.groupId,
+        waitlisted: eventSignups.waitlisted,
+        forced: eventSignups.forced,
+        queuedAt: eventSignups.queuedAt,
+      })
+      .from(eventSignups)
+      .innerJoin(members, eq(members.discordId, eventSignups.memberId))
+      .leftJoin(characters, eq(characters.id, eventSignups.characterId))
+      .leftJoin(classes, eq(classes.id, characters.classId))
+      .where(eq(eventSignups.eventId, eventId))
+      .orderBy(asc(eventSignups.queuedAt), asc(eventSignups.id)),
+    listTicks(db, eventId),
+    db
+      .select({ tickId: tickAttendance.tickId, memberId: tickAttendance.memberId, name: members.displayName, source: tickAttendance.source })
+      .from(tickAttendance)
+      .innerJoin(eventTicks, eq(eventTicks.id, tickAttendance.tickId))
+      .innerJoin(members, eq(members.discordId, tickAttendance.memberId))
+      .where(eq(eventTicks.eventId, eventId))
+      .orderBy(asc(members.displayName)),
+    ev.seriesId ? db.select({ active: eventSeries.active }).from(eventSeries).where(eq(eventSeries.id, ev.seriesId)) : Promise.resolve([]),
+    ev.templateId ? getEventType(db, ev.templateId) : Promise.resolve(undefined),
+  ]);
+  return {
+    event: ev,
+    groups,
+    slots: (ev.roleSlots as RoleSlot[]) ?? [],
+    signups: signupRows as SignupView[],
+    ticks: ticks.map((t) => ({ ...t, label: tickLabel(t.idx), attendees: attendance.filter((a) => a.tickId === t.id) })),
+    seriesActive: !!series[0]?.active,
+    typeName: type?.name ?? null,
+  };
+}
+
+/** Events starting in [from, to), for the Schedule calendar. Archived and cancelled ones included for history. */
+export async function listEventsBetween(db: Tx, from: Date, to: Date) {
+  return db
+    .select()
+    .from(events)
+    .where(and(gte(events.startAt, from), lt(events.startAt, to)))
+    .orderBy(asc(events.startAt));
+}
+
+/** Upcoming and running events, soonest first. */
+export async function listOpenEvents(db: Tx) {
+  return db.select().from(events).where(inArray(events.status, ["scheduled", "live", "closed"])).orderBy(asc(events.startAt));
+}
+
+// ---------------------------------------------------------------------------
+// What the bot does over time
+// ---------------------------------------------------------------------------
+
+/** Events the bot has work on: no channel yet, running, closed, or cancelled with a channel left over. */
+export async function eventsNeedingWork(db: Tx) {
+  return db
+    .select()
+    .from(events)
+    .where(or(inArray(events.status, ["scheduled", "live", "closed"]), and(eq(events.status, "cancelled"), isNotNull(events.channelId))))
+    .orderBy(asc(events.startAt));
+}
+
+export type EventStep =
+  | { kind: "channel" }
+  | { kind: "reminder" }
+  | { kind: "start" }
+  | { kind: "tick"; idx: number }
+  | { kind: "archive" }
+  | { kind: "remove_cancelled" }
+  | { kind: "panel" };
+
+/**
+ * The next thing the bot should do for an event, given the time and how many
+ * checkpoints exist. Pure, so the timing rules are easy to test.
+ */
+export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "events">, tickCount: number, now = new Date()): EventStep | null {
+  const t = now.getTime();
+  const start = ev.startAt.getTime();
+  if (ev.status === "cancelled") return ev.channelId ? { kind: "remove_cancelled" } : null;
+  if (ev.status === "archived") return null;
+  const archiveAt = start + settings.events.archiveDays * 86_400_000;
+  if ((ev.status === "live" || ev.status === "closed") && t >= archiveAt) return { kind: "archive" };
+  if (!ev.channelId) return { kind: "channel" };
+  if (ev.status === "scheduled") {
+    if (t >= start) return { kind: "start" };
+    const lead = settings.events.reminderMinutes;
+    if (lead > 0 && !ev.reminderSentAt && t >= start - lead * 60_000) return { kind: "reminder" };
+  }
+  if (ev.status === "live" && tickCount === 0) return { kind: "tick", idx: 0 };
+  if (ev.status === "live" && tickCount <= MAX_TICKS && t >= start + tickCount * TICK_MINUTES * 60_000) {
+    return { kind: "tick", idx: tickCount };
+  }
+  if (ev.panelDirtyAt) return { kind: "panel" };
+  return null;
+}
+
+export async function setEventDiscord(db: Tx, eventId: number, ids: { channelId?: string | null; threadId?: string | null; panelMessageId?: string | null }) {
+  await db.update(events).set({ ...ids, updatedAt: new Date() }).where(eq(events.id, eventId));
+}
+
+export async function markReminderSent(db: Tx, eventId: number) {
+  await db.update(events).set({ reminderSentAt: new Date() }).where(eq(events.id, eventId));
+}
+
+export async function clearPanelDirty(db: Tx, eventId: number, seenAt: Date) {
+  // Only clear if nothing changed again since the panel was drawn.
+  await db.update(events).set({ panelDirtyAt: null }).where(and(eq(events.id, eventId), sql`${events.panelDirtyAt} <= ${seenAt}`));
+}
+
+/** Ask the bot to redraw the event's panel on its next pass. */
+export async function markPanelDirty(db: Tx, eventId: number) {
+  await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, eventId));
+}
+
+/** Who to ping for the start reminder. */
+export async function reminderMemberIds(db: Tx, eventId: number) {
+  const rows = await db
+    .select({ id: eventSignups.memberId })
+    .from(eventSignups)
+    .where(and(eq(eventSignups.eventId, eventId), inArray(eventSignups.status, ["going", "tentative"])));
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Marks an event started and, for a weekly event, creates next week's event
+ * from the series settings. Returns the new event, if one was made.
+ */
+export async function startEvent(db: Tx, eventId: number, timezone: string): Promise<EventRow | null> {
+  return db.transaction(async (tx) => {
+    const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
+    if (!ev || ev.status !== "scheduled") return null;
+    await tx.update(events).set({ status: "live", panelDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, eventId));
+    await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.started", summary: `${ev.title} started`, entityType: "event", entityId: eventId });
+    if (!ev.seriesId || ev.nextCreatedAt) return null;
+    const [series] = await tx.select().from(eventSeries).where(eq(eventSeries.id, ev.seriesId));
+    await tx.update(events).set({ nextCreatedAt: new Date() }).where(eq(events.id, eventId));
+    if (!series?.active) return null;
+    const c = series.config as Partial<EventConfig>;
+    const [hh, mm] = series.startTime.split(":").map(Number);
+    let next = addZonedDays(ev.startAt, 7, timezone);
+    const p = zonedParts(next, timezone);
+    // Series edits may have moved the day or time: land on the series' weekday and time.
+    next = addZonedDays(next, (series.weekday - p.weekday + 7) % 7, timezone);
+    const np = zonedParts(next, timezone);
+    next = zonedTimeToUtc(np.year, np.month, np.day, hh!, mm!, timezone);
+    const [row] = await tx
+      .insert(events)
+      .values({
+        templateId: c.typeId ?? series.templateId,
+        seriesId: series.id,
+        title: c.title ?? series.title ?? ev.title,
+        description: c.description ?? null,
+        voiceChannelId: c.voiceChannelId ?? series.voiceChannelId,
+        roleSlots: c.roleSlots ?? [],
+        signupCap: c.signupCap ?? null,
+        groupOverrides: c.groupOverrides ?? {},
+        startAt: next,
+        testMode: ev.testMode,
+        createdBy: series.createdBy,
+      })
+      .returning();
+    await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.created", summary: `Next week's ${row!.title} was created`, entityType: "event", entityId: row!.id });
+    return row!;
+  });
+}
+
+export async function markArchived(db: Tx, eventId: number) {
+  const [ev] = await db.update(events).set({ status: "archived", archivedAt: new Date(), channelId: null, threadId: null, panelMessageId: null }).where(eq(events.id, eventId)).returning();
+  if (ev) await recordAudit(db, SYSTEM_ACTOR, { type: "event", action: "event.archived", summary: `${ev.title} was archived and its channel removed`, entityType: "event", entityId: eventId });
+}
+
+export async function markCancelledRemoved(db: Tx, eventId: number) {
+  await db.update(events).set({ channelId: null, threadId: null, panelMessageId: null }).where(eq(events.id, eventId));
+}
+
+/** A member's own checkpoints at an event (for the My attendance picker). */
+export async function myTickIds(db: Tx, eventId: number, memberId: string) {
+  const rows = await db
+    .select({ tickId: tickAttendance.tickId })
+    .from(tickAttendance)
+    .innerJoin(eventTicks, eq(eventTicks.id, tickAttendance.tickId))
+    .where(and(eq(eventTicks.eventId, eventId), eq(tickAttendance.memberId, memberId)));
+  return rows.map((r) => r.tickId);
+}
+
+export async function findEventByChannel(db: Tx, channelId: string) {
+  const [ev] = await db.select().from(events).where(and(eq(events.channelId, channelId), ne(events.status, "archived")));
+  return ev;
+}
+

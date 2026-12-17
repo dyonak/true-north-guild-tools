@@ -1,0 +1,201 @@
+import { and, asc, eq, sql } from "drizzle-orm";
+import { classes, classGroups, eventTemplates, type Tx } from "@tn/db";
+import { recordAudit, type Actor } from "./audit";
+import { isUniqueViolation, PermissionError, UserError } from "./errors";
+
+/** A role an event wants filled: required = how many it needs, allowed = most it takes (null = no limit). */
+export interface RoleSlot {
+  groupId: number;
+  required: number;
+  allowed: number | null;
+}
+
+export type ClassGroup = typeof classGroups.$inferSelect;
+
+function requireOfficer(actor: Actor) {
+  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change this.");
+}
+
+function cleanName(raw: string, what: string) {
+  const name = raw.trim().replace(/\s+/g, " ");
+  if (name.length < 2 || name.length > 40) throw new UserError(`${what} names are 2 to 40 characters.`);
+  return name;
+}
+
+// ---------------------------------------------------------------------------
+// Class groups (event roles)
+// ---------------------------------------------------------------------------
+
+export async function listClassGroups(db: Tx, { includeInactive = false } = {}) {
+  return db
+    .select()
+    .from(classGroups)
+    .where(includeInactive ? undefined : eq(classGroups.active, true))
+    .orderBy(asc(classGroups.sortOrder), asc(classGroups.id));
+}
+
+/** Class id → group id, with ungrouped classes (or classes in a retired group) in the default group. */
+export async function classGroupMap(db: Tx): Promise<Map<number, number>> {
+  const [groups, cls] = await Promise.all([listClassGroups(db), db.select({ id: classes.id, groupId: classes.groupId }).from(classes)]);
+  const active = new Set(groups.map((g) => g.id));
+  const fallback = groups.find((g) => g.isDefault)?.id;
+  const map = new Map<number, number>();
+  for (const c of cls) {
+    const g = c.groupId && active.has(c.groupId) ? c.groupId : fallback;
+    if (g) map.set(c.id, g);
+  }
+  return map;
+}
+
+export async function addClassGroup(db: Tx, actor: Actor, rawName: string) {
+  requireOfficer(actor);
+  const name = cleanName(rawName, "Role");
+  const [{ max } = { max: 0 }] = await db.select({ max: sql<number>`coalesce(max(${classGroups.sortOrder}), 0)` }).from(classGroups);
+  try {
+    const [row] = await db.insert(classGroups).values({ name, sortOrder: Number(max) + 1 }).returning();
+    await recordAudit(db, actor, { type: "event", action: "class_group.added", summary: `${actor.name} added the event role ${name}`, entityType: "class_group", entityId: row!.id });
+    return row!;
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new UserError(`There is already a role called ${name}.`);
+    throw err;
+  }
+}
+
+export async function updateClassGroup(db: Tx, actor: Actor, id: number, patch: { name?: string; active?: boolean; isDefault?: boolean }) {
+  requireOfficer(actor);
+  const [g] = await db.select().from(classGroups).where(eq(classGroups.id, id));
+  if (!g) throw new UserError("Role not found.");
+  const set: Partial<typeof classGroups.$inferInsert> = {};
+  if (patch.name !== undefined) set.name = cleanName(patch.name, "Role");
+  if (patch.active !== undefined) {
+    if (!patch.active && g.isDefault) throw new UserError(`${g.name} is the default role. Make another role the default first.`);
+    set.active = patch.active;
+  }
+  if (patch.isDefault) {
+    await db.update(classGroups).set({ isDefault: false }).where(eq(classGroups.isDefault, true));
+    set.isDefault = true;
+    set.active = true;
+  }
+  try {
+    await db.update(classGroups).set(set).where(eq(classGroups.id, id));
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new UserError(`There is already a role called ${set.name}.`);
+    throw err;
+  }
+  const what =
+    patch.active === false ? `retired the event role ${g.name}` : patch.active ? `restored the event role ${g.name}` : patch.isDefault ? `made ${g.name} the default event role` : `renamed the event role ${g.name} to ${set.name}`;
+  await recordAudit(db, actor, { type: "event", action: "class_group.updated", summary: `${actor.name} ${what}`, entityType: "class_group", entityId: id, before: { name: g.name, active: g.active, isDefault: g.isDefault }, after: set });
+}
+
+/** Moves a class to a role. null = the default role. */
+export async function setClassGroup(db: Tx, actor: Actor, classId: number, groupId: number | null) {
+  requireOfficer(actor);
+  const [c] = await db.select().from(classes).where(eq(classes.id, classId));
+  if (!c) throw new UserError("Class not found.");
+  let groupName = "the default role";
+  if (groupId !== null) {
+    const [g] = await db.select().from(classGroups).where(and(eq(classGroups.id, groupId), eq(classGroups.active, true)));
+    if (!g) throw new UserError("Role not found.");
+    groupName = g.name;
+    if (g.isDefault) groupId = null;
+  }
+  await db.update(classes).set({ groupId }).where(eq(classes.id, classId));
+  await recordAudit(db, actor, { type: "event", action: "class.group_changed", summary: `${actor.name} moved ${c.name} to ${groupName}`, entityType: "class", entityId: classId, before: { groupId: c.groupId }, after: { groupId } });
+}
+
+// ---------------------------------------------------------------------------
+// Event types (stored in event_templates)
+// ---------------------------------------------------------------------------
+
+export type EventType = typeof eventTemplates.$inferSelect & { roleSlots: RoleSlot[] };
+
+export async function listEventTypes(db: Tx, { includeInactive = false } = {}): Promise<EventType[]> {
+  const rows = await db
+    .select()
+    .from(eventTemplates)
+    .where(includeInactive ? undefined : eq(eventTemplates.active, true))
+    .orderBy(asc(eventTemplates.name));
+  return rows.map((r) => ({ ...r, roleSlots: (r.roleSlots as RoleSlot[]) ?? [] }));
+}
+
+export async function getEventType(db: Tx, id: number): Promise<EventType | undefined> {
+  const [r] = await db.select().from(eventTemplates).where(eq(eventTemplates.id, id));
+  return r ? { ...r, roleSlots: (r.roleSlots as RoleSlot[]) ?? [] } : undefined;
+}
+
+/** Validates role slots against the guild's active roles: drops empty rows, checks numbers. */
+export async function cleanRoleSlots(db: Tx, slots: RoleSlot[]): Promise<RoleSlot[]> {
+  const groups = await listClassGroups(db);
+  const ids = new Set(groups.map((g) => g.id));
+  const out: RoleSlot[] = [];
+  for (const s of slots) {
+    if (!ids.has(s.groupId)) continue;
+    const required = Math.max(0, Math.floor(s.required || 0));
+    const allowed = s.allowed === null || s.allowed === undefined || Number.isNaN(s.allowed) ? null : Math.floor(s.allowed);
+    if (required > 100 || (allowed !== null && (allowed < 0 || allowed > 100))) throw new UserError("Role counts must be between 0 and 100.");
+    if (allowed !== null && allowed < required) {
+      const name = groups.find((g) => g.id === s.groupId)!.name;
+      throw new UserError(`${name}: the number allowed can't be less than the number required.`);
+    }
+    if (required === 0 && allowed === null) continue;
+    out.push({ groupId: s.groupId, required, allowed });
+  }
+  return out;
+}
+
+export function cleanCap(cap: number | null | undefined): number | null {
+  if (cap === null || cap === undefined || Number.isNaN(cap)) return null;
+  if (!Number.isInteger(cap) || cap < 1 || cap > 500) throw new UserError("The signup cap must be between 1 and 500.");
+  return cap;
+}
+
+export interface EventTypeInput {
+  name: string;
+  description?: string | null;
+  roleSlots: RoleSlot[];
+  signupCap: number | null;
+  active?: boolean;
+}
+
+export async function saveEventType(db: Tx, actor: Actor, id: number | null, input: EventTypeInput) {
+  requireOfficer(actor);
+  const values = {
+    name: cleanName(input.name, "Event type"),
+    description: input.description?.trim().slice(0, 1000) || null,
+    roleSlots: await cleanRoleSlots(db, input.roleSlots),
+    signupCap: cleanCap(input.signupCap),
+    ...(input.active !== undefined ? { active: input.active } : {}),
+    updatedAt: new Date(),
+  };
+  try {
+    if (id === null) {
+      const [row] = await db.insert(eventTemplates).values(values).returning();
+      await recordAudit(db, actor, { type: "event", action: "event_type.added", summary: `${actor.name} added the event type ${values.name}`, entityType: "event_type", entityId: row!.id, after: values });
+      return row!;
+    }
+    const [before] = await db.select().from(eventTemplates).where(eq(eventTemplates.id, id));
+    if (!before) throw new UserError("Event type not found.");
+    const [row] = await db.update(eventTemplates).set(values).where(eq(eventTemplates.id, id)).returning();
+    const verb = input.active === false ? "retired" : input.active === true && !before.active ? "restored" : "changed";
+    await recordAudit(db, actor, {
+      type: "event",
+      action: "event_type.updated",
+      summary: `${actor.name} ${verb} the event type ${values.name}`,
+      entityType: "event_type",
+      entityId: id,
+      before: { name: before.name, description: before.description, roleSlots: before.roleSlots, signupCap: before.signupCap, active: before.active },
+      after: values,
+    });
+    return row!;
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new UserError(`There is already an event type called ${values.name}.`);
+    throw err;
+  }
+}
+
+export async function setEventTypeActive(db: Tx, actor: Actor, id: number, active: boolean) {
+  requireOfficer(actor);
+  const [row] = await db.update(eventTemplates).set({ active, updatedAt: new Date() }).where(eq(eventTemplates.id, id)).returning();
+  if (!row) throw new UserError("Event type not found.");
+  await recordAudit(db, actor, { type: "event", action: "event_type.updated", summary: `${actor.name} ${active ? "restored" : "retired"} the event type ${row.name}`, entityType: "event_type", entityId: id, after: { active } });
+}
