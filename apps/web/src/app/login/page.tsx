@@ -1,4 +1,4 @@
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { loadConfig } from "@tn/config";
 import { normalizeHost, platformDb, platformUrl, resolveHost } from "@tn/db";
@@ -23,17 +23,35 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     for (const [k, v] of Object.entries(sp)) if (typeof one(v) === "string") qs.set(k, one(v)!);
     redirect(`${home}/login${qs.size ? `?${qs}` : ""}`);
   }
-  const site = cleanSiteHost(one(sp.site));
-  const next = safeNext(one(sp.next));
+  // Auth.js sends failed logins here with ?error=... and no site, so fall back
+  // to the guild this browser last started a login for.
+  const error = one(sp.error);
+  const last = error && !sp.site ? readLastLogin((await cookies()).get(LAST_LOGIN)?.value) : null;
+  const site = cleanSiteHost(one(sp.site) ?? last?.site);
+  const next = safeNext(one(sp.next) ?? last?.next);
   const target = site ? await resolveHost(platformDb(), site, loadConfig().platform) : null;
   const guildName = target?.kind === "guild" ? target.guild.name : null;
   const after = guildName ? `/api/handoff?${new URLSearchParams({ site: site!, next })}` : "/account";
 
   if (await getAccount()) redirect(after);
+  const remember = JSON.stringify({ site: site ?? "", next });
 
   return (
     <div className="center">
       <h1>Log in to {guildName ?? "DKPHall"}</h1>
+      {error && (
+        <div className="panel">
+          <p style={{ marginTop: 0 }}>
+            <strong>That login didn&apos;t finish.</strong> Please try again.
+          </p>
+          <p className="muted small" style={{ marginBottom: 0 }}>
+            This happens when Discord sends you back to a different browser than the one you started in, for
+            example when a link opened inside the Discord app hands off to your phone&apos;s browser, or when the
+            Discord page was left open for more than 15 minutes. Open this page in your normal browser and log in
+            from there.
+          </p>
+        </div>
+      )}
       <p className="muted">
         {guildName
           ? `You'll log in with Discord here once, then go straight back to ${guildName}.`
@@ -42,6 +60,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <form
         action={async () => {
           "use server";
+          (await cookies()).set(LAST_LOGIN, remember, { httpOnly: true, sameSite: "lax", secure: true, maxAge: 3600, path: "/login" });
           await signIn("discord", { redirectTo: after });
         }}
       >
@@ -49,4 +68,21 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       </form>
     </div>
   );
+}
+
+const LAST_LOGIN = "dkp-last-login";
+
+function readLastLogin(raw: string | undefined): { site?: string; next?: string } | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!v || typeof v !== "object") return null;
+    const o = v as Record<string, unknown>;
+    return {
+      site: typeof o.site === "string" && o.site ? o.site : undefined,
+      next: typeof o.next === "string" ? o.next : undefined,
+    };
+  } catch {
+    return null;
+  }
 }

@@ -48,7 +48,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => {
         authorization: { params: { scope: "identify guilds.members.read" } },
       }),
     ],
-    pages: { signIn: "/" },
+    // With a base domain, failed logins land on the DKPHall login page with a
+    // "try again" message instead of Auth.js's bare "Server error" page.
+    pages: { signIn: "/", ...(platformUrl(config) ? { error: "/login" } : {}) },
     callbacks: {
       async signIn({ account, profile }) {
         if (!account?.access_token || !profile?.id) return false;
