@@ -1,5 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import { classes, classGroups, eventTemplates, mobs, type Tx } from "@tn/db";
+import { classes, classGroups, eventTemplates, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
 
@@ -149,33 +149,32 @@ export function cleanCap(cap: number | null | undefined): number | null {
   return cap;
 }
 
+/**
+ * An event type is a kind of event (World Mob Raid, Guild Meeting, ...): a name
+ * and description only. The mob, roles and cap are set on each event.
+ */
 export interface EventTypeInput {
   name: string;
   description?: string | null;
-  roleSlots: RoleSlot[];
-  signupCap: number | null;
-  /** Optional mob events of this type are for. */
-  mobId?: number | null;
   active?: boolean;
 }
 
 export async function saveEventType(db: Tx, actor: Actor, id: number | null, input: EventTypeInput) {
   requireOfficer(actor);
-  const mobId = input.mobId ?? null;
-  if (mobId !== null && !(await db.select({ id: mobs.id }).from(mobs).where(eq(mobs.id, mobId))).length) throw new UserError("Mob not found.");
   const values = {
     name: cleanName(input.name, "Event type"),
-    mobId,
     description: input.description?.trim().slice(0, 1000) || null,
-    roleSlots: await cleanRoleSlots(db, input.roleSlots),
-    signupCap: cleanCap(input.signupCap),
+    // Older types carried these; they now live on each event.
+    mobId: null,
+    roleSlots: [] as RoleSlot[],
+    signupCap: null,
     ...(input.active !== undefined ? { active: input.active } : {}),
     updatedAt: new Date(),
   };
   try {
     if (id === null) {
       const [row] = await db.insert(eventTemplates).values(values).returning();
-      await recordAudit(db, actor, { type: "event", action: "event_type.added", summary: `${actor.name} added the event type ${values.name}`, entityType: "event_type", entityId: row!.id, after: values });
+      await recordAudit(db, actor, { type: "event", action: "event_type.added", summary: `${actor.name} added the event type ${values.name}`, entityType: "event_type", entityId: row!.id, after: { name: values.name, description: values.description } });
       return row!;
     }
     const [before] = await db.select().from(eventTemplates).where(eq(eventTemplates.id, id));
@@ -188,8 +187,8 @@ export async function saveEventType(db: Tx, actor: Actor, id: number | null, inp
       summary: `${actor.name} ${verb} the event type ${values.name}`,
       entityType: "event_type",
       entityId: id,
-      before: { name: before.name, mobId: before.mobId, description: before.description, roleSlots: before.roleSlots, signupCap: before.signupCap, active: before.active },
-      after: values,
+      before: { name: before.name, description: before.description, active: before.active },
+      after: { name: values.name, description: values.description, ...(input.active !== undefined ? { active: input.active } : {}) },
     });
     return row!;
   } catch (err) {

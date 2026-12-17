@@ -97,15 +97,19 @@ describe("mobs", () => {
     expect(await listMobs(await guildDb(2))).toHaveLength(0);
   });
 
-  it("event types and events can be tied to a mob", async () => {
+  it("events are tied to a mob; event types are not", async () => {
     const mob = await addMob(db, officer, { name: "Lord Ga'Duuz" });
-    const type = await saveEventType(db, officer, null, { name: "Ga'Duuz raid", roleSlots: [], signupCap: null, mobId: mob.id });
-    expect(type.mobId).toBe(mob.id);
-    const base = { typeId: type.id, title: "Ga'Duuz", description: null, voiceChannelId: null, roleSlots: [], signupCap: null, groupOverrides: {}, startAt: new Date(Date.now() + 3600_000) };
+    const type = await saveEventType(db, officer, null, { name: "World Mob Raid", description: "Open-world raid targets" });
+    expect(type.mobId).toBeNull();
+    expect(type.roleSlots).toEqual([]);
+    const base = { typeId: type.id, title: "", description: null, voiceChannelId: null, roleSlots: [], signupCap: null, groupOverrides: {}, startAt: new Date(Date.now() + 3600_000) };
     const ev = await createEvent(db, officer, guild, { ...base, mobId: mob.id });
     expect((await db.select().from(events).where(eq(events.id, ev.id)))[0]!.mobId).toBe(mob.id);
+    // A blank title takes the type's name.
+    expect(ev.title).toBe("World Mob Raid");
     const none = await createEvent(db, officer, guild, base);
     expect(none.mobId).toBeNull();
+    await expect(createEvent(db, officer, guild, { ...base, typeId: null })).rejects.toThrow(/title/);
     await expect(createEvent(db, officer, guild, { ...base, mobId: 99999 })).rejects.toThrow(/Mob not found/);
   });
 });
