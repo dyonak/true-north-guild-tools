@@ -8,6 +8,7 @@ import {
   createCharacter,
   createEvent,
   discordEventStep,
+  getEvent,
   getEventImage,
   markDiscordEvent,
   saveEventImage,
@@ -16,6 +17,9 @@ import {
   eventView,
   listClassGroups,
   nextEventStep,
+  claimInterestNudge,
+  releaseInterestNudge,
+  markSynopsisPosted,
   officerUpdateSignup,
   parseZonedDateTime,
   recordTick,
@@ -168,6 +172,35 @@ describe("events", () => {
     expect(text).toContain("Hour 1");
   });
 
+  it("records a missed checkpoint with nobody in it, for members to fill in", async () => {
+    const ev = await createEvent(db, officer, guild, input());
+    await startEvent(db, ev.id, TZ);
+    const t0 = (await recordTick(db, ev.id, 0, [A, B], 2, true))!;
+    expect(t0.recorded).toBe(0);
+    expect(t0.tick.missed).toBe(true);
+    expect(t0.tick.voiceCount).toBe(0);
+    await setTickAttendance(db, a, guild, ev.id, A, [t0.tick.id]);
+    const view = (await eventView(db, ev.id))!;
+    expect(view.ticks[0]!.label).toBe("On time (missed)");
+    expect(view.ticks[0]!.attendees.map((x) => x.memberId)).toEqual([A]);
+  });
+
+  it("sends the Interested DM once per person and event, even across restarts", async () => {
+    const ev = await createEvent(db, officer, guild, input());
+    expect(await claimInterestNudge(db, ev.id, A)).toBe(true);
+    expect(await claimInterestNudge(db, ev.id, A)).toBe(false);
+    expect(await claimInterestNudge(db, ev.id, "399999999999999999")).toBe(true); // not on the roster: still remembered
+    await releaseInterestNudge(db, ev.id, A);
+    expect(await claimInterestNudge(db, ev.id, A)).toBe(true);
+  });
+
+  it("remembers that the archive synopsis was posted", async () => {
+    const ev = await createEvent(db, officer, guild, input());
+    expect(ev.synopsisPostedAt).toBeNull();
+    await markSynopsisPosted(db, ev.id);
+    expect((await getEvent(db, ev.id))!.synopsisPostedAt).toBeInstanceOf(Date);
+  });
+
   it("closes for officers or the creator; signups stop but attendance stays editable", async () => {
     const ev = await createEvent(db, recruiter, guild, input());
     await expect(closeEvent(db, recruiter, guild, ev.id)).rejects.toThrow(/hasn't started/);
@@ -212,6 +245,8 @@ describe("event timing", () => {
     id: 1,
     status: "scheduled",
     channelId: "1",
+    panelMessageId: "2",
+    threadId: "3",
     reminderSentAt: null,
     panelDirtyAt: null,
     startAt: new Date("2026-12-20T01:00:00Z"),
@@ -224,14 +259,32 @@ describe("event timing", () => {
     expect(nextEventStep(base, settings, 0, at("2026-12-20T00:45:00Z"))).toEqual({ kind: "reminder" });
     expect(nextEventStep(base, settings, 0, at("2026-12-20T01:00:00Z"))).toEqual({ kind: "start" });
     const live = { ...base, status: "live" } as typeof base;
-    expect(nextEventStep(live, settings, 0, at("2026-12-20T01:00:30Z"))).toEqual({ kind: "tick", idx: 0 });
+    expect(nextEventStep(live, settings, 0, at("2026-12-20T01:00:30Z"))).toEqual({ kind: "tick", idx: 0, missed: false });
     expect(nextEventStep(live, settings, 1, at("2026-12-20T01:59:00Z"))).toBeNull();
-    expect(nextEventStep(live, settings, 1, at("2026-12-20T02:00:00Z"))).toEqual({ kind: "tick", idx: 1 });
+    expect(nextEventStep(live, settings, 1, at("2026-12-20T02:00:00Z"))).toEqual({ kind: "tick", idx: 1, missed: false });
     expect(nextEventStep(live, settings, 13, at("2026-12-20T20:00:00Z"))).toBeNull();
     const closed = { ...base, status: "closed" } as typeof base;
     expect(nextEventStep(closed, settings, 1, at("2026-12-20T05:00:00Z"))).toBeNull();
     expect(nextEventStep(closed, settings, 1, at("2027-01-03T01:00:00Z"))).toEqual({ kind: "archive" });
     expect(nextEventStep({ ...base, status: "cancelled" } as typeof base, settings, 0)).toEqual({ kind: "remove_cancelled" });
+  });
+
+  it("finishes a half-made channel after a restart instead of making another", () => {
+    const now = at("2026-12-19T00:00:00Z");
+    expect(nextEventStep({ ...base, panelMessageId: null }, settings, 0, now)).toEqual({ kind: "channel" });
+    expect(nextEventStep({ ...base, threadId: null }, settings, 0, now)).toEqual({ kind: "channel" });
+  });
+
+  it("marks checkpoints the bot was offline for as missed, and reads voice only for the current one", () => {
+    const live = { ...base, status: "live" } as typeof base;
+    // Bot came back 2h30m after the start with no checkpoints taken.
+    const back = at("2026-12-20T03:30:00Z");
+    expect(nextEventStep(live, settings, 0, back)).toEqual({ kind: "tick", idx: 0, missed: true });
+    expect(nextEventStep(live, settings, 1, back)).toEqual({ kind: "tick", idx: 1, missed: true });
+    expect(nextEventStep(live, settings, 2, back)).toEqual({ kind: "tick", idx: 2, missed: false });
+    expect(nextEventStep(live, settings, 3, back)).toBeNull();
+    // A checkpoint taken a little late is still read from voice.
+    expect(nextEventStep(live, settings, 1, at("2026-12-20T02:40:00Z"))).toEqual({ kind: "tick", idx: 1, missed: false });
   });
 
   it("keeps a Discord event in step: create, update, start, complete, cancel", () => {

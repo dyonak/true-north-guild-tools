@@ -1,6 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import type { AppConfig } from "@tn/config";
@@ -67,5 +69,15 @@ describe("backup and restore", () => {
     expect(live).toHaveLength(2);
     await service.reconcile();
     expect((await db.select().from(backups)).filter((b) => !b.deletedAt)).toHaveLength(2);
+  });
+
+  it("cleans up a dump cut off by a restart and knows when the last backup was", async () => {
+    const part = path.join(dir, ".truenorth-2026-12-18T03-00-00-000Z-scheduled.dump.part");
+    await writeFile(part, "half a dump");
+    await service.reconcile();
+    expect(existsSync(part)).toBe(false);
+    const last = await service.lastBackupAt();
+    expect(last).toBeInstanceOf(Date);
+    expect(Date.now() - last!.getTime()).toBeLessThan(60_000);
   });
 });

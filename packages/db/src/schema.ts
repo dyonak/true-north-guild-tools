@@ -604,6 +604,8 @@ export const events = pgTable("events", {
   closedBy: discordId("closed_by"),
   cancelledAt: ts("cancelled_at"),
   archivedAt: ts("archived_at"),
+  /** The archive synopsis was posted (so a retry after a failed channel delete or a restart doesn't post it twice). */
+  synopsisPostedAt: ts("synopsis_posted_at"),
   /** Set when the panel needs redrawing by the bot. */
   panelDirtyAt: ts("panel_dirty_at"),
   createdBy: discordId("created_by"),
@@ -649,8 +651,25 @@ export const eventTicks = pgTable(
     takenAt: ts("taken_at").notNull().defaultNow(),
     /** People in voice at the snapshot (including those not on the roster). */
     voiceCount: integer("voice_count").notNull().default(0),
+    /** The bot was offline when this checkpoint was due: nobody was read from voice; members add themselves. */
+    missed: boolean("missed").notNull().default(false),
   },
   (t) => [uniqueIndex("event_ticks_event_idx_uq").on(t.eventId, t.idx)],
+);
+
+/** Who has already been sent the "Interested doesn't sign you up" DM for an event, so a bot restart doesn't send it again. */
+export const eventInterestNudges = pgTable(
+  "event_interest_nudges",
+  {
+    guildId: guildId(),
+    eventId: integer("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    /** Discord user id; may not be on the roster. */
+    memberId: discordId("member_id").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.memberId] })],
 );
 
 export const tickAttendance = pgTable(
@@ -787,6 +806,7 @@ export const GUILD_TABLES = [
   "event_signups",
   "event_ticks",
   "tick_attendance",
+  "event_interest_nudges",
   "tracking_sessions",
   "item_awards",
   "dkp_ledger",

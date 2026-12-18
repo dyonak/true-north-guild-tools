@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EventView } from "@tn/core";
 import type { BotContext } from "../src/context";
-import { channelName, renderPanel } from "../src/events";
+import { channelName, messageNonce, renderPanel } from "../src/events";
+import { auditNonce } from "../src/audit-feed";
 
 const start = new Date("2026-12-21T02:00:00Z"); // Sun Dec 20, 8 PM Chicago
 
@@ -51,5 +52,17 @@ describe("event channel and panel", () => {
     const panel = renderPanel(view({ status: "closed" }), ctx);
     const buttons = panel.components[0]!.toJSON().components as { disabled?: boolean }[];
     expect(buttons.every((b) => b.disabled)).toBe(true);
+  });
+});
+
+describe("message nonces", () => {
+  it("fit Discord's 25 characters and are stable for the same message", () => {
+    const n = messageNonce("p", 123456, "1452013459836928061");
+    expect(n.length).toBeLessThanOrEqual(25);
+    expect(n).toBe(messageNonce("p", 123456, "1452013459836928061"));
+    expect(n).not.toBe(messageNonce("p", 123456, "1452013459836928062"));
+    expect(messageNonce("s", 99999999, 12).length).toBeLessThanOrEqual(25);
+    expect(auditNonce([2147483647, 2147483600]).length).toBeLessThanOrEqual(25);
+    expect(auditNonce([5, 9])).not.toBe(auditNonce([5, 10]));
   });
 });

@@ -60,6 +60,19 @@ Discord's limits are per bot token, and refused calls (401, 403, 429) also count
 - Web: every Discord REST call goes through `apps/web/src/lib/discord-rest.ts`. It tracks each route's bucket from Discord's headers and waits for a short reset instead of sending, retries a 429 once when the wait is short (a global 429 pauses that token), shares identical GETs already in flight, and throws `DiscordRateLimitError` with the wait when it's long. Reads many page views share are cached per guild with `DiscordCache`, which serves the last good value if a reload is refused: server roles (5 minutes, used by login and Settings) and channels (1 minute).
 - Bot: discord.js queues around rate limits itself; `rateLimited` events are logged per connection. Guild activations (command registration and startup member sync) run one guild at a time per connection, and a guild whose server can't be reached is retried with backoff (1 minute doubling to 30). The role map is built from discord.js's gateway-fed role cache instead of a REST call on every role change. A missing audit channel is looked up again only every 10 minutes.
 
+## Restarts
+
+Any container (or the whole server) can stop at any moment without duplicating or losing anything:
+
+- All state lives in Postgres (named volume `pgdata`) or `./backups`. The web app is stateless (JWT sessions, login tickets in the database); its caches are only in memory and refill.
+- The bot's work is driven by database columns, not memory. Each Discord side effect is saved right after it happens: an event's channel id before its panel, the panel id before its thread, the synopsis flag before the channel is deleted. A restart part way through finishes the set instead of starting over. A new event channel carries `tn-event:<id>` in its topic and a Discord event links its channel, so one made just before a crash is found and reused.
+- Messages that might be retried (panel, reminder, checkpoint notes, synopsis, audit feed) are sent with a Discord nonce, which makes Discord return the first message instead of posting a second one for a few minutes.
+- The panel is only reposted when Discord says it was deleted (Unknown Message); any other error is retried.
+- Attendance checkpoints that came due while the bot was offline are recorded as missed (nobody credited from voice) so members add themselves with My attendance; only the current checkpoint reads voice.
+- The Interested DM is remembered per person and event in `event_interest_nudges`.
+- A guild goes active only after its role map is loaded, so early member updates can't mark everyone departed.
+- On SIGTERM the bot and backup worker finish the step or backup in progress (Compose runs them under `init` with a 30 s grace period). The backup worker removes half-written `.part` dumps, marks interrupted jobs failed, and takes the daily backup at start if it was down when one was due.
+
 ## Backups
 
 - `pg_dump --format=custom` of everything except `backups`, `backup_jobs`, and `backup_state` (and their sequences). Leaving those out means a restore never rewinds the list of backups, the job that is running the restore, or the Google Drive connection.

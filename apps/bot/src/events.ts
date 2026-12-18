@@ -17,6 +17,7 @@ import {
   type User,
 } from "discord.js";
 import {
+  claimInterestNudge,
   clearPanelDirty,
   closeEvent,
   DISCORD_EVENT_STATUS,
@@ -35,6 +36,8 @@ import {
   markCancelledRemoved,
   markPanelDirty,
   markReminderSent,
+  markSynopsisPosted,
+  releaseInterestNudge,
   myTickIds,
   nextEventStep,
   recordTick,
@@ -152,16 +155,29 @@ async function fetchText(guild: Guild, id: string | null | undefined): Promise<T
   }
 }
 
-async function post(channel: GuildTextBasedChannel | null, content: string, userIds: string[] = []) {
-  if (!channel) return;
-  await channel.send({ content, allowedMentions: { users: userIds } });
+/**
+ * A nonce for a message the bot may have to retry. Discord drops a second
+ * message with the same nonce from the same bot for a few minutes and returns
+ * the first, so a send that timed out (but went through) or a restart right
+ * after a send doesn't leave a duplicate. Discord allows up to 25 characters.
+ */
+export function messageNonce(kind: string, ...parts: (number | string)[]): string {
+  const b36 = (p: number | string) => (typeof p === "number" ? p.toString(36) : /^\d+$/.test(p) ? BigInt(p).toString(36) : p);
+  return [kind, ...parts.map(b36)].join(".").slice(0, 25);
 }
 
+async function post(channel: GuildTextBasedChannel | null, content: string, userIds: string[] = [], nonce?: string) {
+  if (!channel) return;
+  await channel.send({ content, allowedMentions: { users: userIds }, ...(nonce ? { nonce, enforceNonce: true } : {}) });
+}
+
+/** Marker in an event channel's topic, so a channel made just before a restart is found again instead of made twice. */
+export const channelMarker = (eventId: number) => `tn-event:${eventId}`;
+
 export class EventRunner {
-  private busy = false;
+  private busy: Promise<void> | null = null;
+  private stopping = false;
   private warned = new Set<string>();
-  /** event:user pairs already sent the Interested nudge (since the bot started). */
-  private nudged = new Set<string>();
 
   constructor(private readonly ctx: BotContext) {}
 
@@ -172,20 +188,28 @@ export class EventRunner {
   }
 
   async tick() {
-    if (this.busy || this.ctx.guild.settings.features.events === "off") return;
-    this.busy = true;
-    try {
+    if (this.busy || this.stopping || this.ctx.guild.settings.features.events === "off") return;
+    const run = (async () => {
       const list = await this.ctx.run((db) => eventsNeedingWork(db));
       for (const ev of list) {
+        if (this.stopping) return;
         try {
           await this.work(ev);
         } catch (err) {
           log.error(`[${this.ctx.guild.slug}] event ${ev.id} step failed`, err);
         }
       }
-    } finally {
-      this.busy = false;
-    }
+    })();
+    this.busy = run.catch((err) => log.error(`[${this.ctx.guild.slug}] event pass failed`, err)).finally(() => {
+      this.busy = null;
+    });
+    await this.busy;
+  }
+
+  /** Stop starting new steps and wait for the one in progress, so a shutdown doesn't cut a step in half. */
+  async stop() {
+    this.stopping = true;
+    await this.busy;
   }
 
   /** Does every step that is due for one event, in order. */
@@ -198,13 +222,14 @@ export class EventRunner {
       if (!step) return;
       // A step that comes back again made no progress (Discord error, missing channel): retry next pass.
       const key = step.kind === "tick" ? `tick:${step.idx}` : step.kind === "discord_event" ? `discord:${step.action}` : step.kind;
+      if (this.stopping) return;
       if (done.has(key)) return;
       done.add(key);
       const seen = new Date();
       if (step.kind === "channel") await this.createChannel(ev);
       else if (step.kind === "reminder") await this.remind(ev);
       else if (step.kind === "start") await this.start(ev);
-      else if (step.kind === "tick") await this.takeTick(ev, step.idx);
+      else if (step.kind === "tick") await this.takeTick(ev, step.idx, step.missed);
       else if (step.kind === "archive") await this.archive(ev);
       else if (step.kind === "remove_cancelled") await this.removeCancelled(ev);
       else if (step.kind === "panel") await this.refreshPanel(ev, seen);
@@ -212,7 +237,7 @@ export class EventRunner {
       const next = await this.ctx.run((db) => getEvent(db, ev.id));
       if (!next) return;
       // Stop if a step couldn't make progress (missing category, Discord error).
-      if (step.kind === "channel" && !next.channelId) return;
+      if (step.kind === "channel" && (!next.channelId || !next.panelMessageId || !next.threadId)) return;
       ev = next;
     }
   }
@@ -222,20 +247,86 @@ export class EventRunner {
     return ev.testMode ? ch.eventTestCategory : ch.eventCategory;
   }
 
+  /**
+   * Makes the event channel, its pinned panel and its discussion thread. Each
+   * piece is saved the moment it exists and the next pass carries on from
+   * there, so a crash, restart or Discord error part way through never leaves
+   * a second channel, panel or thread behind.
+   */
   private async createChannel(ev: EventRow) {
+    let channel = ev.channelId ? await this.channelOf(ev) : null;
+    if (!channel) {
+      channel = await this.findOrMakeChannel(ev);
+      if (!channel) return;
+      const saved = await this.ctx.run((db) => getEvent(db, ev.id));
+      if (!saved) return;
+      ev = saved;
+    }
+    if (!ev.panelMessageId) {
+      await this.lockChannel(channel);
+      const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
+      const panel = await channel.send({ ...renderPanel(view, this.ctx), nonce: messageNonce("p", ev.id, channel.id), enforceNonce: true });
+      await this.ctx.run((db) => setEventDiscord(db, ev.id, { panelMessageId: panel.id }));
+      if (!panel.pinned) await panel.pin().catch(() => {});
+    }
+    if (!ev.threadId) {
+      const name = `💬 ${ev.title}`.slice(0, 100);
+      const me = this.ctx.client.user?.id;
+      // A thread made just before a restart is still there: use it. The gateway
+      // hands over active threads at login, so the cache has it without a request.
+      let thread = channel.threads.cache.find((t) => t.ownerId === me && t.name === name && !t.archived);
+      if (!thread) {
+        thread = await channel.threads.create({ name, autoArchiveDuration: 10080, reason: "Event discussion" });
+        await this.ctx.run((db) => setEventDiscord(db, ev.id, { threadId: thread!.id }));
+        await thread.send({
+          content: `Chat about **${ev.title}** here. Sign up with the buttons in <#${channel.id}>.`,
+          allowedMentions: { parse: [] },
+          nonce: messageNonce("t", ev.id, thread.id),
+          enforceNonce: true,
+        });
+      } else {
+        await this.ctx.run((db) => setEventDiscord(db, ev.id, { threadId: thread!.id }));
+      }
+      // Redraw so the panel links the thread.
+      await this.ctx.run((db) => markPanelDirty(db, ev.id));
+    }
+  }
+
+  /** The event's channel: one already made for it (found by the topic marker), or a new one. */
+  private async findOrMakeChannel(ev: EventRow): Promise<TextChannel | null> {
     const parent = this.categoryFor(ev);
     if (!parent) {
       // Never put a test event in a public place: wait for the category to be set.
       this.warnOnce(`cat:${ev.testMode}`, `No ${ev.testMode ? "test " : ""}event category set in Settings; event channels wait until it is.`);
-      return;
+      return null;
     }
     const guild = await this.ctx.discordGuild();
+    const marker = channelMarker(ev.id);
+    const existing = guild.channels.cache.find((c) => c.type === ChannelType.GuildText && c.topic?.includes(marker)) as TextChannel | undefined;
+    if (existing) {
+      log.info(`[${this.ctx.guild.slug}] event ${ev.id}: found its channel #${existing.name} from before a restart; using it`);
+      // Its panel and thread, if any, aren't known: look for a panel the bot already pinned there.
+      const pins = await existing.messages.fetchPinned().catch(() => null);
+      const me = this.ctx.client.user?.id;
+      const panel = pins?.find((m) => m.author.id === me && m.components.some((row) => JSON.stringify(row.toJSON()).includes(`ev:signup:${ev.id}:`)));
+      await this.ctx.run((db) => setEventDiscord(db, ev.id, { channelId: existing.id, panelMessageId: panel?.id ?? null, threadId: null }));
+      return existing;
+    }
     const channel = await guild.channels.create({
       name: channelName(ev, this.ctx.guild.timezone),
       type: ChannelType.GuildText,
       parent,
+      topic: `Sign up with the buttons in the pinned message. (${marker})`,
       reason: `Event ${ev.id}: ${ev.title}`,
     });
+    // Save it before anything else can fail, so the next pass never makes a second one.
+    await this.ctx.run((db) => setEventDiscord(db, ev.id, { channelId: channel.id, panelMessageId: null, threadId: null }));
+    return channel;
+  }
+
+  /** Channel permissions. Safe to repeat; done again whenever the panel is (re)posted so a restart can't skip it. */
+  private async lockChannel(channel: TextChannel) {
+    const guild = channel.guild;
     // Only the bot posts in the event channel, so the panel stays on top; people talk in the thread.
     await channel.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: false, SendMessagesInThreads: true, CreatePublicThreads: false, CreatePrivateThreads: false });
     // The bot keeps full use of its channel even inside a hidden category.
@@ -249,14 +340,6 @@ export class EventRunner {
       CreatePublicThreads: true,
       SendMessagesInThreads: true,
     });
-    const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
-    const panel = await channel.send(renderPanel(view, this.ctx));
-    await panel.pin().catch(() => {});
-    const thread = await channel.threads.create({ name: `💬 ${ev.title}`.slice(0, 100), autoArchiveDuration: 10080, reason: "Event discussion" });
-    await thread.send({ content: `Chat about **${ev.title}** here. Sign up with the buttons in <#${channel.id}>.`, allowedMentions: { parse: [] } });
-    await this.ctx.run((db) => setEventDiscord(db, ev.id, { channelId: channel.id, threadId: thread.id, panelMessageId: panel.id }));
-    // Redraw so the panel links the thread.
-    await this.ctx.run((db) => markPanelDirty(db, ev.id));
   }
 
   private async channelOf(ev: EventRow) {
@@ -281,9 +364,11 @@ export class EventRunner {
       // Anything else (a timeout, a rate limit, a permission problem) is retried
       // on the next pass instead of leaving a second panel in the channel.
       if ((err as { code?: number }).code !== 10008) throw err; // Unknown Message
-      const msg = await channel.send(renderPanel(view, this.ctx));
-      await msg.pin().catch(() => {});
+      // The nonce is tied to the lost panel, so two redraws racing here (a button
+      // press and the timed pass) still make only one replacement.
+      const msg = await channel.send({ ...renderPanel(view, this.ctx), nonce: messageNonce("p", ev.id, ev.panelMessageId), enforceNonce: true });
       await this.ctx.run((db) => setEventDiscord(db, ev.id, { panelMessageId: msg.id }));
+      if (!msg.pinned) await msg.pin().catch(() => {});
     }
     await this.ctx.run((db) => clearPanelDirty(db, ev.id, seenAt));
   }
@@ -292,7 +377,7 @@ export class EventRunner {
     const ids = await this.ctx.run((db) => reminderMemberIds(db, ev.id));
     const channel = await this.channelOf(ev);
     if (ids.length) {
-      await post(channel, `⏰ **${ev.title}** starts <t:${unix(ev.startAt)}:R>. ${ids.map((id) => `<@${id}>`).join(" ")}`, ids);
+      await post(channel, `⏰ **${ev.title}** starts <t:${unix(ev.startAt)}:R>. ${ids.map((id) => `<@${id}>`).join(" ")}`, ids, messageNonce("r", ev.id));
     }
     await this.ctx.run((db) => markReminderSent(db, ev.id));
   }
@@ -302,21 +387,26 @@ export class EventRunner {
     if (next) log.info(`[${this.ctx.guild.slug}] created next week's event ${next.id} (${next.title})`);
   }
 
-  private async takeTick(ev: EventRow, idx: number) {
+  private async takeTick(ev: EventRow, idx: number, missed = false) {
     const guild = await this.ctx.discordGuild();
     const voiceId = ev.voiceChannelId ?? this.ctx.guild.settings.channels.raidVoice;
     let ids: string[] = [];
-    if (voiceId) {
+    if (missed) {
+      // The bot was offline when this checkpoint was due; don't credit whoever is in voice now.
+    } else if (voiceId) {
       const voice = guild.channels.cache.get(voiceId) ?? (await guild.channels.fetch(voiceId).catch(() => null));
       if (voice && voice.isVoiceBased()) ids = [...voice.members.filter((m) => !m.user.bot).keys()];
     } else {
       this.warnOnce("voice", "No raid voice channel set in Settings and the event has none; attendance checkpoints will be empty.");
     }
-    const result = await this.ctx.run((db) => recordTick(db, ev.id, idx, ids, ids.length));
+    const result = await this.ctx.run((db) => recordTick(db, ev.id, idx, ids, ids.length, missed));
     if (!result) return;
     const channel = await this.channelOf(ev);
     const label = idx === 0 ? "On time" : `Hour ${idx}`;
-    await post(channel, `📋 **${label}** attendance taken: ${result.recorded} in voice. Missed it? Use **My attendance** in the panel above.`);
+    const text = missed
+      ? `📋 **${label}** attendance was missed because the bot was offline. If you were there, add yourself with **My attendance** in the panel above.`
+      : `📋 **${label}** attendance taken: ${result.recorded} in voice. Missed it? Use **My attendance** in the panel above.`;
+    await post(channel, text, [], messageNonce("k", ev.id, idx));
   }
 
   private async archiveChannel(ev: EventRow): Promise<TextChannel | null> {
@@ -340,9 +430,15 @@ export class EventRunner {
     if (ev.discordEventId && (ev.discordEventStatus ?? 1) < DISCORD_EVENT_STATUS.completed) {
       await this.syncDiscordEvent(ev, "complete").catch((e) => log.warn(`[${this.ctx.guild.slug}] event ${ev.id}: couldn't complete Discord event: ${(e as Error).message}`));
     }
-    const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
-    const target = await this.archiveChannel(ev);
-    for (const part of eventSynopsis(view, this.ctx.guild.timezone)) await post(target, part);
+    if (!ev.synopsisPostedAt) {
+      const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
+      const target = await this.archiveChannel(ev);
+      const parts = eventSynopsis(view, this.ctx.guild.timezone);
+      for (const [i, part] of parts.entries()) await post(target, part, [], messageNonce("s", ev.id, i));
+      // Recorded before the channel is deleted: if the delete fails or the bot
+      // restarts, the next pass only retries the delete.
+      await this.ctx.run((db) => markSynopsisPosted(db, ev.id));
+    }
     const guild = await this.ctx.discordGuild();
     const channel = await fetchText(guild, ev.channelId);
     if (channel) await channel.delete(`Event ${ev.id} archived`);
@@ -377,6 +473,19 @@ export class EventRunner {
     const S = DISCORD_EVENT_STATUS;
     try {
       if (action === "create") {
+        // A Discord event made just before a restart, before its id was saved:
+        // adopt it rather than make a second one. Ours link the event channel.
+        const me = this.ctx.client.user?.id;
+        const orphan = ev.channelId
+          ? guild.scheduledEvents.cache.find(
+              (e) => e.creatorId === me && !!e.description?.includes(`/${ev.channelId}`) && (e.status === GuildScheduledEventStatus.Scheduled || e.status === GuildScheduledEventStatus.Active),
+            )
+          : undefined;
+        if (orphan) {
+          log.info(`[${this.ctx.guild.slug}] event ${ev.id}: found its Discord event from before a restart; using it`);
+          await this.ctx.run((db) => markDiscordEvent(db, ev.id, { discordEventId: orphan.id, status: orphan.status }));
+          return;
+        }
         const created = await guild.scheduledEvents.create({
           ...(await this.discordEventFields(ev)),
           privacyLevel: GuildScheduledEventPrivacyLevel.GuildOnly,
@@ -423,18 +532,24 @@ export class EventRunner {
     if (user.bot) return;
     const ev = await this.ctx.run((db) => findEventByDiscordEvent(db, discordEventId));
     if (!ev || !ev.channelId || (ev.status !== "scheduled" && ev.status !== "live")) return;
-    const key = `${ev.id}:${user.id}`;
-    if (this.nudged.has(key)) return;
-    this.nudged.add(key);
     const status = await this.ctx.run((db) => memberSignupStatus(db, ev.id, user.id));
     if (status === "going" || status === "tentative") return;
+    // One DM per person per event, remembered in the database so a restart (or
+    // clicking Interested off and on) doesn't send it again.
+    if (!(await this.ctx.run((db) => claimInterestNudge(db, ev.id, user.id)))) return;
     const link = `https://discord.com/channels/${this.ctx.serverId}/${ev.channelId}`;
-    await user
-      .send({
+    try {
+      await user.send({
         content: `Thanks for your interest in **${ev.title}** (<t:${unix(ev.startAt)}:F>). Clicking Interested doesn't sign you up. To sign up, use the Going or Tentative buttons in the event channel: ${link}`,
         allowedMentions: { parse: [] },
-      })
-      .catch(() => {}); // DMs closed: nothing more we can do.
+      });
+    } catch (err) {
+      // DMs closed (50007): nothing more we can do, and trying again won't help.
+      // Anything else (Discord busy) frees the claim so the next click tries again.
+      if ((err as { code?: number }).code !== 50007) {
+        await this.ctx.run((db) => releaseInterestNudge(db, ev.id, user.id)).catch(() => {});
+      }
+    }
   }
 
   private async removeCancelled(ev: EventRow) {

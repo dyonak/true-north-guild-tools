@@ -65,16 +65,26 @@ export class BotService {
     return [...this.runtimes.values()].filter((r) => r.active).map((r) => r.ctx);
   }
 
+  private refreshTimer?: ReturnType<typeof setInterval>;
+
   async start() {
     await this.refresh();
-    setInterval(() => void this.refresh(), REFRESH_MS);
+    this.refreshTimer = setInterval(() => void this.refresh(), REFRESH_MS);
   }
 
-  async stop() {
+  /**
+   * Stops timers, lets any event step that is half done finish (so a restart
+   * never cuts one between its Discord call and the database write), then
+   * disconnects.
+   */
+  async stop(graceMs = 15_000) {
+    if (this.refreshTimer) clearInterval(this.refreshTimer);
     for (const r of this.runtimes.values()) {
       r.cron?.stop();
       if (r.eventTimer) clearInterval(r.eventTimer);
     }
+    const draining = Promise.all([...this.runtimes.values()].map((r) => r.events?.stop()));
+    await Promise.race([draining, new Promise((resolve) => setTimeout(resolve, graceMs))]);
     for (const c of this.connections.values()) await c.client.destroy();
   }
 
@@ -142,6 +152,7 @@ export class BotService {
     const r = this.runtimes.get(id);
     r?.cron?.stop();
     if (r?.eventTimer) clearInterval(r.eventTimer);
+    void r?.events?.stop();
     this.runtimes.delete(id);
   }
 
@@ -166,6 +177,10 @@ export class BotService {
     try {
       const guild = await ctx.discordGuild();
       await guild.commands.set(commandPayload());
+      // The role map must be ready before the guild goes active: member updates
+      // that arrive with an empty map would look like everyone lost their roles
+      // and mark the whole roster departed until the startup sync put it back.
+      await ctx.refreshRoleMap();
       r.active = true;
       log.info(`[${ctx.guild.slug}] Serving ${guild.name} (${commandPayload().length} commands)`);
       this.schedule(r);

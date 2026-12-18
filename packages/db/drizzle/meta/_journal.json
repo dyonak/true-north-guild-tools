@@ -92,6 +92,13 @@
       "when": 1797541803044,
       "tag": "0012_event_type_requires_mob",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797555840520,
+      "tag": "0013_restart_safety",
+      "breakpoints": true
     }
   ]
 }
