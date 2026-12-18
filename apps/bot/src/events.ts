@@ -113,7 +113,7 @@ export function renderPanel(view: EventView, ctx: BotContext) {
   const lines = [`🗓️ <t:${unix(ev.startAt)}:F> (<t:${unix(ev.startAt)}:R>)`];
   if (voice) lines.push(`🔊 <#${voice}>`);
   if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
-  else if (ev.status === "live") lines.push(`**Active** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/item add\`.`);
+  else if (ev.status === "live") lines.push(`**Active** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/item add\` in the discussion thread.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
   if (ev.mobId) {
     lines.push(
@@ -428,7 +428,7 @@ export class EventRunner {
     const who = [officerRole ? `<@&${officerRole}>` : null, ...users.map((u) => `<@${u}>`)].filter(Boolean).join(" ");
     if (channel) {
       await channel.send({
-        content: `⏳ ${who} **${ev.title}** closes <t:${unix(closeAt)}:R>. Record any items with \`/item add\` before then; once it's closed, items are locked.`,
+        content: `⏳ ${who} **${ev.title}** closes <t:${unix(closeAt)}:R>. Record any items with \`/item add\` in the discussion thread before then; once it's closed, items are locked.`,
         allowedMentions: { users, roles: officerRole ? [officerRole] : [] },
         nonce: messageNonce("w", ev.id),
         enforceNonce: true,

@@ -4,7 +4,7 @@ import type { BotContext } from "../context";
 
 export const itemCommand = new SlashCommandBuilder()
   .setName("item")
-  .setDescription("Look up items, and record drops in an event's channel")
+  .setDescription("Look up items, and record drops in an event's discussion thread")
   .addSubcommand((s) =>
     s
       .setName("add")
@@ -41,7 +41,7 @@ export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>
 
 async function eventHere(ctx: BotContext, channelId: string) {
   const ev = await ctx.run((db) => eventForChannel(db, channelId));
-  if (!ev) throw new UserError("Adding and removing items works only in an event's channel.");
+  if (!ev) throw new UserError("Items can only be added or removed in an event's channel or its discussion thread.");
   return ev;
 }
 
