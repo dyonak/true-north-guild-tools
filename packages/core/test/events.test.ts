@@ -6,6 +6,9 @@ import {
   addZonedDays,
   inferTod,
   popMob,
+  changeEventType,
+  mobWindow,
+  upcomingList,
   recordTod,
   recordBatphone,
   addEventLoot,
@@ -366,6 +369,46 @@ describe("events", () => {
     expect(await inferTod(db, ev, "close")).toBeNull();
     await expect(recordBatphone(db, b, guild, "   ")).rejects.toThrow(/Write the message/);
     expect(await recordBatphone(db, b, guild, " Train in 10 ")).toBe("Train in 10");
+  });
+
+  it("retypes a batphone raid from its thread, for officers and whoever sent it", async () => {
+    await db.insert(mobs).values({ name: "Vyzzar" });
+    await db.insert(eventTemplates).values([{ name: "Hourly Raid", description: "Long raid" }, { name: "Dungeon Crawl", description: "x", requiresMob: true }]);
+    const pop = await popMob(db, a, guild, "Vyzzar", true);
+    await expect(changeEventType(db, b, guild, pop.event!, "Hourly Raid")).rejects.toThrow(/officers or the event's creator/);
+    await expect(changeEventType(db, a, guild, pop.event!, "Nope")).rejects.toThrow(/no event type called/);
+    await expect(changeEventType(db, a, guild, pop.event!, "single raid event")).rejects.toThrow(/already/);
+    const r = await changeEventType(db, a, guild, pop.event!, "hourly raid");
+    expect(r).toMatchObject({ type: { name: "Hourly Raid" }, from: "Single Raid Event" });
+    const ev = (await getEvent(db, pop.event!.id))!;
+    expect(ev.templateId).toBe(r.type.id);
+    expect(ev.panelDirtyAt).toBeInstanceOf(Date);
+    // A type that needs a mob can't go on an event without one.
+    const plain = await createEvent(db, officer, guild, input());
+    await expect(changeEventType(db, officer, guild, plain, "Dungeon Crawl")).rejects.toThrow(/need a mob/);
+  });
+
+  it("lists the next 24 hours: running and upcoming events, and mob spawn windows", async () => {
+    const now = new Date();
+    const h = (n: number) => new Date(now.getTime() + n * 3_600_000);
+    expect(mobWindow({ respawnMinutes: null, varianceMinutes: 0, lastDeathAt: now })).toBeNull();
+    expect(mobWindow({ respawnMinutes: 600, varianceMinutes: 60, lastDeathAt: h(-10) })).toEqual({ opensAt: h(-1), closesAt: h(1) });
+    await db.insert(mobs).values([
+      { name: "In Window", respawnMinutes: 600, varianceMinutes: 60, lastDeathAt: h(-10) },
+      { name: "Later Today", respawnMinutes: 600, varianceMinutes: 0, lastDeathAt: h(-4) },
+      { name: "Tomorrow", respawnMinutes: 3000, varianceMinutes: 0, lastDeathAt: h(-1) },
+      { name: "Long Gone", respawnMinutes: 60, varianceMinutes: 0, lastDeathAt: h(-48) },
+    ]);
+    await createEvent(db, officer, guild, input({ title: "Soon Raid", startAt: h(3) }));
+    await createEvent(db, officer, guild, input({ title: "Next Week", startAt: h(30) }));
+    const r = await upcomingList(db, b, guild, now);
+    const names = r.windows.map((w) => w.name);
+    expect(names).toContain("In Window");
+    expect(names).toContain("Later Today");
+    expect(names).not.toContain("Tomorrow");
+    expect(names).not.toContain("Long Gone");
+    expect(names.indexOf("In Window")).toBeLessThan(names.indexOf("Later Today"));
+    expect(r.events.map((e) => e.title)).toEqual(["Soon Raid"]);
   });
 
   it("sets a rough time of death from the close when a mob event has none", async () => {

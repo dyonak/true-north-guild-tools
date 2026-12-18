@@ -109,6 +109,7 @@ export function renderPanel(view: EventView, ctx: BotContext) {
   const by = signupsByRole(view);
   const voice = ev.voiceChannelId ?? ctx.guild.settings.channels.raidVoice;
   const lines = [`🗓️ <t:${unix(ev.startAt)}:F> (<t:${unix(ev.startAt)}:R>)`];
+  if (view.typeName) lines.unshift(`🏷️ ${view.typeName}`);
   if (voice) lines.push(`🔊 <#${voice}>`);
   if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   else if (ev.status === "live") lines.push(`**Active** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/item add\` in the discussion thread.`);
