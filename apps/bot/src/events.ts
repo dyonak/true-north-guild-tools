@@ -25,7 +25,6 @@ import {
   noShowMemberIds,
   claimInterestNudge,
   clearPanelDirty,
-  closeEvent,
   DISCORD_EVENT_STATUS,
   findEventByDiscordEvent,
   getEventImage,
@@ -73,7 +72,6 @@ const ID = {
   pick: (id: number, s: SignupStatus) => `ev:pick:${id}:${s}`,
   attendance: (id: number) => `ev:att:${id}`,
   ticks: (id: number) => `ev:ticks:${id}`,
-  close: (id: number) => `ev:close:${id}`,
 };
 
 const STATUS_WORD: Record<SignupStatus, string> = { going: "Going", tentative: "Tentative", declined: "Can't make it" };
@@ -161,7 +159,6 @@ export function renderPanel(view: EventView, ctx: BotContext) {
   const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(ID.attendance(ev.id)).setLabel("My attendance").setStyle(ButtonStyle.Primary).setDisabled(!view.ticks.length),
   );
-  if (ev.status === "live") row2.addComponents(new ButtonBuilder().setCustomId(ID.close(ev.id)).setLabel("Close event").setStyle(ButtonStyle.Secondary));
   return { embeds: [embed], components: [row1, row2], allowedMentions: { parse: [] as never[] } };
 }
 
@@ -761,11 +758,8 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
   }
 
   if (interaction.isButton() && action === "close") {
-    await interaction.deferReply(ephemeral);
-    await ctx.run((db) => closeEvent(db, actor, ctx.guild, eventId));
-    await interaction.editReply("Event closed. Signups are stopped; people can still fix their attendance until it's archived.");
-    const channel = interaction.channel;
-    if (channel?.isSendable()) await channel.send({ content: `🔒 **${ev.title}** was closed by ${interaction.member.displayName}.`, allowedMentions: { parse: [] } });
+    // Old panels may still show the retired Close button until they redraw.
+    await interaction.reply({ ...ephemeral, content: "Events close on their own 24 hours after they start." });
     return redraw();
   }
 }

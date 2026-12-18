@@ -3,7 +3,6 @@
 import { redirect } from "next/navigation";
 import {
   cancelEvent,
-  closeEvent,
   createEvent,
   officerUpdateSignup,
   parseZonedDateTime,
@@ -79,11 +78,6 @@ export async function eventOpAction(_: ActionState, fd: FormData): Promise<Actio
   return runAction(async () => {
     const id = Number(str(fd, "id"));
     const op = str(fd, "op");
-    if (op === "close") {
-      const v = await requireEvents();
-      await scoped((db) => closeEvent(db, v.actor, v.guild, id));
-      return "Event closed. Signups are stopped; attendance can still be fixed until it's archived.";
-    }
     const v = await requireEventCreator();
     if (op === "cancel") {
       await scoped((db) => cancelEvent(db, v.actor, v.guild, id));
