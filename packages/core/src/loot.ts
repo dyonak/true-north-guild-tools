@@ -6,6 +6,7 @@ import { PermissionError, UserError } from "./errors";
 import { canEditEvent, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { saveItemInfo } from "./items";
+import { inferTod } from "./pop";
 import { fetchWikiItem, wikiKind, type ItemInfo } from "./wiki-loot";
 
 export type LootRow = typeof eventLoot.$inferSelect;
@@ -136,10 +137,12 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
     entityId: eventId,
     after: { name: item.name, itemId: item.itemId, url: item.url, character: character.name, memberId: character.memberId },
   });
+  // The first item at a mob's event is when it died, unless someone entered a time of death.
+  const todSet = await inferTod(db, ev, "item");
   if (item.added) {
     await recordAudit(db, actor, { type: "event", action: "item.added", summary: `${actor.name} added ${item.name} to the item list from its wiki link`, entityType: "item", entityId: item.itemId!, after: { name: item.name, url: item.url } });
   }
-  return { loot: row!, event: ev, known: item.itemId !== null, added: !!item.added };
+  return { loot: row!, event: ev, known: item.itemId !== null, added: !!item.added, todSet };
 }
 
 /** Takes back an item recorded by mistake, while the event is still running. */

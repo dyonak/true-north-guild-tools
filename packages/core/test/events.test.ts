@@ -1,9 +1,13 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { characters, classes, classGroups, eventSignups, events, items, members, type Db } from "@tn/db";
+import { characters, classes, classGroups, eventSignups, events, eventTemplates, items, members, mobs, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   addZonedDays,
+  inferTod,
+  popMob,
+  recordTod,
+  recordBatphone,
   addEventLoot,
   customRolesOf,
   listEventLoot,
@@ -324,6 +328,58 @@ describe("events", () => {
     expect(view.signups.find((s) => s.memberId === B)!.groupId).toBe(await groupId("Healer"));
   });
 
+  it("pops a mob: the batphone opens one Single Raid Event, and the time of death comes from /tod, the first item, or the close", async () => {
+    const [mob] = await db.insert(mobs).values({ name: "Lord Ga'Duuz" }).returning();
+    await expect(popMob(db, a, guild, "Nobody Here", true)).rejects.toThrow(/no mob called/);
+    const quiet = await popMob(db, a, guild, "lord ga'duuz", false);
+    expect(quiet.event).toBeNull();
+    expect((await db.select().from(mobs).where(eq(mobs.id, mob!.id)))[0]!.isUp).toBe(true);
+    const pop = await popMob(db, a, guild, "Lord Ga'Duuz", true);
+    expect(pop.event).toMatchObject({ title: "Lord Ga'Duuz", mobId: mob!.id, batphone: true, createdBy: A, reminderMinutes: 0 });
+    const [type] = await db.select().from(eventTemplates).where(eq(eventTemplates.id, pop.event!.templateId!));
+    expect(type!.name).toBe("Single Raid Event");
+    const again = await popMob(db, b, guild, "Lord Ga'Duuz", true);
+    expect(again.existing).toBe(true);
+    expect(again.event!.id).toBe(pop.event!.id);
+    // Test mode while events are only for Guild Admins.
+    expect((await popMob(db, actorFor(ADMIN, []), adminsOnly, "Lord Ga'Duuz", false)).testMode).toBe(true);
+
+    await startEvent(db, pop.event!.id, TZ);
+    // The first item sets the time of death when nobody entered one.
+    // Items are recorded by officers (or a recruiter who popped it).
+    await expect(addEventLoot(db, a, guild, pop.event!.id, "Shiny Thing", "Annclr")).rejects.toThrow(/officers or the event's creator/);
+    const first = await addEventLoot(db, officer, guild, pop.event!.id, "Shiny Thing", "Annclr");
+    expect(first.todSet).toBeInstanceOf(Date);
+    let ev = (await getEvent(db, pop.event!.id))!;
+    expect(ev.todSource).toBe("item");
+    expect((await addEventLoot(db, officer, guild, pop.event!.id, "Other Thing", "Annclr")).todSet).toBeNull();
+    // /tod replaces an inferred time.
+    const tod = await recordTod(db, b, guild, "Lord Ga'Duuz", 5);
+    expect(tod.event!.id).toBe(ev.id);
+    ev = (await getEvent(db, ev.id))!;
+    expect(ev.todSource).toBe("tod");
+    expect(Math.abs(ev.todAt!.getTime() - (Date.now() - 5 * 60_000))).toBeLessThan(5000);
+    const [m] = await db.select().from(mobs).where(eq(mobs.id, mob!.id));
+    expect(m!.lastDeathBy).toBe(B);
+    expect(m!.isUp).toBe(false);
+    await expect(recordTod(db, b, guild, "Lord Ga'Duuz", 2000)).rejects.toThrow(/0 to 1440/);
+    // Already set: the close doesn't change it.
+    expect(await inferTod(db, ev, "close")).toBeNull();
+    await expect(recordBatphone(db, b, guild, "   ")).rejects.toThrow(/Write the message/);
+    expect(await recordBatphone(db, b, guild, " Train in 10 ")).toBe("Train in 10");
+  });
+
+  it("sets a rough time of death from the close when a mob event has none", async () => {
+    const [mob] = await db.insert(mobs).values({ name: "Wyrm" }).returning();
+    const ev = await createEvent(db, officer, guild, input({ mobId: mob!.id }));
+    await startEvent(db, ev.id, TZ);
+    const closedAt = new Date();
+    const at = await inferTod(db, (await getEvent(db, ev.id))!, "close", closedAt);
+    expect(at).toEqual(closedAt);
+    expect((await getEvent(db, ev.id))!.todSource).toBe("close");
+    expect((await db.select().from(mobs).where(eq(mobs.id, mob!.id)))[0]!.lastDeathAt).toEqual(closedAt);
+  });
+
   it("stores an event image, and an edit asks for the Discord event to be updated", async () => {
     const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
     const imageId = await saveEventImage(db, officer, { contentType: "image/png", bytes: png });
@@ -381,6 +437,12 @@ describe("event timing", () => {
     expect(nextEventStep(noted, settings, 13, at("2027-01-02T01:00:00Z"))).toEqual({ kind: "no_show_ping" });
     expect(nextEventStep({ ...noted, noShowPingedAt: new Date() }, settings, 13, at("2027-01-02T02:00:00Z"))).toBeNull();
     expect(nextEventStep(noted, settings, 13, at("2027-01-03T01:00:00Z"))).toEqual({ kind: "archive" });
+  });
+
+  it("posts the time-of-death note once on batphone events", () => {
+    const pop = { ...base, status: "live", batphone: true, todNoteAt: null, closeWarnedAt: null } as typeof base;
+    expect(nextEventStep(pop, settings, 1, at("2026-12-20T01:10:00Z"))).toEqual({ kind: "tod_note" });
+    expect(nextEventStep({ ...pop, todNoteAt: new Date() }, settings, 1, at("2026-12-20T01:10:00Z"))).toBeNull();
   });
 
   it("uses the event's own reminder time when it has one (0 = none)", () => {

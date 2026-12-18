@@ -105,6 +105,22 @@ const EVENTS_SECTION: GuideSection = {
       example: "/item remove entry:Robe of Shifting Sand → Thorin",
     },
     {
+      command: "/pop",
+      what: "A mob just spawned. With batphone:True it sends an @everyone batphone and opens a Single Raid Event with its own channel; with batphone:False it only marks the mob as up.",
+      example: "/pop mob:Lord Ga'Duuz batphone:True",
+    },
+    {
+      command: "/tod",
+      what: "Record a mob's time of death, now or some minutes ago. It's saved on the mob's raid event too.",
+      example: "/tod mob:Lord Ga'Duuz minutes_ago:5",
+      note: "If nobody records one, the first item added with /item add sets it, or else the time the event closed (marked as rough).",
+    },
+    {
+      command: "/batphone",
+      what: "Send any message to the batphone channel with an @everyone ping, signed with your name.",
+      example: "/batphone message:Train to Wyrm Lair in 10, bring fire resist",
+    },
+    {
       command: "Close event",
       what: "Stops signups once the event is over. Officers and the event's creator only. Events also close on their own 24 hours after they start.",
       example: "Click Close event",
