@@ -4,6 +4,8 @@ import { classGroups, eventSignups, members, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   addZonedDays,
+  canEditEvent,
+  cancelEvent,
   closeEvent,
   createCharacter,
   createEvent,
@@ -210,6 +212,22 @@ describe("events", () => {
     await closeEvent(db, recruiter, guild, ev.id);
     await expect(setSignup(db, a, guild, ev.id, "going", chars.annWar!)).rejects.toThrow(/closed/);
     await setTickAttendance(db, a, guild, ev.id, A, [t0.tick.id]);
+  });
+
+  it("lets officers and the event's creator edit it, and nobody else", async () => {
+    const ev = await createEvent(db, recruiter, guild, input());
+    const otherRecruiter = actorFor("300000000000000009", ["recruiter"], "Rex");
+    expect(canEditEvent(officer.access, OFFICER, ev)).toBe(true);
+    expect(canEditEvent(recruiter.access, RECRUITER, ev)).toBe(true);
+    expect(canEditEvent(otherRecruiter.access, otherRecruiter.discordId, ev)).toBe(false);
+    expect(canEditEvent(a.access, A, ev)).toBe(false);
+    expect(canEditEvent(actorFor(ADMIN, []).access, ADMIN, ev)).toBe(true);
+    await expect(updateEvent(db, otherRecruiter, guild, ev.id, input({ title: "Hijack" }))).rejects.toThrow(/officers or the event's creator/);
+    await expect(cancelEvent(db, otherRecruiter, guild, ev.id)).rejects.toThrow(/officers or the event's creator/);
+    await updateEvent(db, recruiter, guild, ev.id, input({ title: "Renamed" }));
+    expect((await getEvent(db, ev.id))!.title).toBe("Renamed");
+    await updateEvent(db, officer, guild, ev.id, input({ title: "Officer edit" }));
+    expect((await getEvent(db, ev.id))!.title).toBe("Officer edit");
   });
 
   it("stores an event image, and an edit asks for the Discord event to be updated", async () => {

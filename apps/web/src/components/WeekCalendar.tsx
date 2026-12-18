@@ -1,33 +1,98 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+export interface CalendarRole {
+  name: string;
+  going: number;
+  required: number;
+  allowed: number | null;
+}
 
 export interface CalendarItem {
   key: string;
+  kind: "event" | "discord";
   title: string;
   start: string;
-  /** Where clicking goes: the event's Discord channel, or the Discord event. */
+  /** End time, when known (Discord events). Our events show as one hour. */
+  end?: string | null;
+  /** No specific time: shown in the lane above the hours. */
+  allDay?: boolean;
+  /** "View in Discord": the Discord event, or our event's channel. Null until the channel exists. */
   href: string | null;
-  kind: "event" | "discord";
-  status?: string;
+  /** Shown to the event's creator and officers. */
   editHref?: string;
-  signups?: number;
+  status?: string;
+  test?: boolean;
+  repeats?: boolean;
+  typeName?: string | null;
+  mobName?: string | null;
+  description?: string | null;
+  location?: string | null;
+  imageUrl?: string | null;
+  interested?: number | null;
+  going?: number;
+  tentative?: number;
+  waitlist?: number;
+  cap?: number | null;
+  roles?: CalendarRole[];
 }
 
-const DAY_MS = 86_400_000;
+const HOUR_PX = 48;
+const DEFAULT_MINUTES = 60;
+const MIN_BLOCK_MINUTES = 30;
 
 function localDayKey(d: Date) {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
+function minutesIntoDay(d: Date) {
+  return d.getHours() * 60 + d.getMinutes();
+}
+
+/** Places a day's timed items side by side where they overlap. */
+function layoutDay(items: CalendarItem[]) {
+  const sorted = [...items].sort((a, b) => a.start.localeCompare(b.start));
+  const placed: { item: CalendarItem; top: number; height: number; col: number; cols: number }[] = [];
+  let cluster: typeof placed = [];
+  let clusterEnd = -1;
+  const ends: number[] = [];
+  const flush = () => {
+    const cols = Math.max(1, ...cluster.map((p) => p.col + 1));
+    for (const p of cluster) p.cols = cols;
+    cluster = [];
+    ends.length = 0;
+  };
+  for (const item of sorted) {
+    const s = new Date(item.start);
+    const startMin = minutesIntoDay(s);
+    const rawEnd = item.end ? (new Date(item.end).getTime() - s.getTime()) / 60_000 : DEFAULT_MINUTES;
+    const endMin = Math.min(24 * 60, startMin + Math.max(MIN_BLOCK_MINUTES, rawEnd));
+    if (startMin >= clusterEnd) flush();
+    let col = ends.findIndex((e) => e <= startMin);
+    if (col === -1) col = ends.length;
+    ends[col] = endMin;
+    clusterEnd = Math.max(clusterEnd, endMin);
+    const p = { item, top: (startMin / 60) * HOUR_PX, height: ((endMin - startMin) / 60) * HOUR_PX, col, cols: 1 };
+    cluster.push(p);
+    placed.push(p);
+  }
+  flush();
+  return placed;
+}
+
 /**
- * One week, Sunday to Saturday, in the viewer's own time zone. weekOf is any
- * date in the week (YYYY-MM-DD); items outside the week are ignored.
+ * One week, Sunday to Saturday, with an hour grid in the viewer's own time
+ * zone. Untimed items sit in a lane above the hours. Clicking an item opens
+ * its details.
  */
 export function WeekCalendar({ weekOf, items }: { weekOf: string; items: CalendarItem[] }) {
   // Drawn in the browser only: the server doesn't know the viewer's time zone.
   const [mounted, setMounted] = useState(false);
+  const [open, setOpen] = useState<CalendarItem | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => setMounted(true), []);
+
   const { days, tz } = useMemo(() => {
     const [y, m, d] = weekOf.split("-").map(Number);
     const anchor = new Date(y!, m! - 1, d!);
@@ -36,62 +101,217 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
     return { days: list, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
   }, [weekOf]);
 
+  const { timed, untimed, firstHour } = useMemo(() => {
+    const t = new Map<string, CalendarItem[]>();
+    const u = new Map<string, CalendarItem[]>();
+    let first = 24;
+    const inWeek = new Set(days.map(localDayKey));
+    for (const it of items) {
+      const s = new Date(it.start);
+      const k = localDayKey(s);
+      if (!inWeek.has(k)) continue;
+      const target = it.allDay ? u : t;
+      target.set(k, [...(target.get(k) ?? []), it]);
+      if (!it.allDay) first = Math.min(first, s.getHours());
+    }
+    return { timed: t, untimed: u, firstHour: first };
+  }, [items, days]);
+
+  // Start the view at 8 AM, or earlier if something starts earlier.
+  useEffect(() => {
+    if (!mounted || !scroller.current) return;
+    const hour = Math.max(0, Math.min(8, firstHour) - 1);
+    scroller.current.scrollTop = hour * HOUR_PX;
+  }, [mounted, firstHour, weekOf]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
   if (!mounted) return <div className="week-loading muted">Loading the calendar…</div>;
-  const byDay = new Map<string, CalendarItem[]>();
-  for (const it of items) {
-    const k = localDayKey(new Date(it.start));
-    byDay.set(k, [...(byDay.get(k) ?? []), it]);
-  }
   const today = localDayKey(new Date());
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  const hourLabel = new Intl.DateTimeFormat(undefined, { hour: "numeric" });
   const dayName = new Intl.DateTimeFormat(undefined, { weekday: "short" });
   const dayNum = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+  const hasUntimed = untimed.size > 0;
 
   return (
     <>
-      <div className="week">
-        {days.map((d) => {
-          const k = localDayKey(d);
-          const list = (byDay.get(k) ?? []).sort((a, b) => a.start.localeCompare(b.start));
-          return (
-            <div key={k} className={`week-day${k === today ? " today" : ""}`}>
-              <div className="week-head">
-                <strong>{dayName.format(d)}</strong> <span className="muted">{dayNum.format(d)}</span>
-              </div>
-              {list.map((it) => {
-                const body = (
-                  <>
-                    <span className="week-time">{time.format(new Date(it.start))}</span>
-                    <span className="week-title">{it.title}</span>
-                    {it.kind === "discord" ? <span className="badge">Discord event</span> : null}
-                    {it.status && it.status !== "Scheduled" ? <span className="badge">{it.status}</span> : null}
-                    {it.signups !== undefined ? <span className="muted small">{it.signups} going</span> : null}
-                  </>
-                );
-                return (
-                  <div key={it.key} className={`week-item ${it.kind}`}>
-                    {it.href ? (
-                      <a href={it.href} target="_blank" rel="noreferrer">
-                        {body}
-                      </a>
-                    ) : (
-                      <div>{body}</div>
-                    )}
-                    {it.editHref ? (
-                      <a className="small" href={it.editHref}>
-                        Edit
-                      </a>
-                    ) : null}
-                  </div>
-                );
-              })}
+      <div className="cal">
+        <div className="cal-row cal-head">
+          <div className="cal-gutter" />
+          {days.map((d) => (
+            <div key={localDayKey(d)} className={`cal-dayhead${localDayKey(d) === today ? " today" : ""}`}>
+              <strong>{dayName.format(d)}</strong> <span className="muted">{dayNum.format(d)}</span>
             </div>
-          );
-        })}
+          ))}
+        </div>
+        {hasUntimed ? (
+          <div className="cal-row cal-lane">
+            <div className="cal-gutter muted small">No set time</div>
+            {days.map((d) => (
+              <div key={localDayKey(d)} className="cal-lane-day">
+                {(untimed.get(localDayKey(d)) ?? []).map((it) => (
+                  <button key={it.key} type="button" className={`cal-chip ${it.kind}`} onClick={() => setOpen(it)} title={it.title}>
+                    {it.title}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <div className="cal-scroll" ref={scroller}>
+          <div className="cal-row cal-body" style={{ height: 24 * HOUR_PX }}>
+            <div className="cal-gutter cal-hours">
+              {Array.from({ length: 24 }, (_, h) => (
+                <span key={h} style={{ top: h * HOUR_PX }}>
+                  {h === 0 ? "" : hourLabel.format(new Date(2000, 0, 1, h))}
+                </span>
+              ))}
+            </div>
+            {days.map((d) => {
+              const k = localDayKey(d);
+              return (
+                <div key={k} className={`cal-col${k === today ? " today" : ""}`} style={{ backgroundSize: `100% ${HOUR_PX}px` }}>
+                  {layoutDay(timed.get(k) ?? []).map(({ item: it, top, height, col, cols }) => (
+                    <div
+                      key={it.key}
+                      role="button"
+                      tabIndex={0}
+                      className={`cal-item ${it.kind}${it.test ? " test" : ""}${it.editHref ? " has-edit" : ""}`}
+                      style={{ top, height: height - 2, left: `calc(${(col / cols) * 100}% + 2px)`, width: `calc(${100 / cols}% - 4px)` }}
+                      onClick={() => setOpen(it)}
+                      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(it)}
+                      title={it.title}
+                    >
+                      <span className="cal-time">{time.format(new Date(it.start))}</span>
+                      <span className="cal-title">{it.title}</span>
+                      {height >= 40 && it.going !== undefined ? <span className="cal-meta">{it.going} going</span> : null}
+                      {it.editHref ? (
+                        <a className="cal-edit" href={it.editHref} onClick={(e) => e.stopPropagation()}>
+                          Edit
+                        </a>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
-      <p className="muted small">Times are in your time zone ({tz}).</p>
+      <p className="muted small">Times are in your time zone ({tz}). Click an event for details.</p>
+      {open ? <EventDetail item={open} onClose={() => setOpen(null)} /> : null}
     </>
   );
 }
 
-export { DAY_MS };
+function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () => void }) {
+  const when = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  const endFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  const start = new Date(it.start);
+  const end = it.end ? new Date(it.end) : null;
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={it.title} onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="modal-close" onClick={onClose} aria-label="Close">
+          ×
+        </button>
+        {it.imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={it.imageUrl} alt="" className="modal-image" />
+        ) : null}
+        <h2 style={{ margin: "0 0 0.25rem" }}>{it.title}</h2>
+        <p className="modal-badges">
+          {it.kind === "discord" ? <span className="badge">Discord event</span> : null}
+          {it.status ? <span className="badge">{it.status}</span> : null}
+          {it.test ? <span className="badge">test</span> : null}
+          {it.repeats ? <span className="badge">weekly</span> : null}
+        </p>
+        <dl className="modal-facts">
+          <dt>When</dt>
+          <dd>
+            {it.allDay ? new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(start) : when.format(start)}
+            {end && !it.allDay ? ` to ${endFmt.format(end)}` : null}
+          </dd>
+          {it.typeName ? (
+            <>
+              <dt>Type</dt>
+              <dd>{it.typeName}</dd>
+            </>
+          ) : null}
+          {it.mobName ? (
+            <>
+              <dt>Mob</dt>
+              <dd>{it.mobName}</dd>
+            </>
+          ) : null}
+          {it.location ? (
+            <>
+              <dt>Where</dt>
+              <dd>{it.location}</dd>
+            </>
+          ) : null}
+          {it.going !== undefined ? (
+            <>
+              <dt>Signups</dt>
+              <dd>
+                {it.going} going{it.cap ? ` of ${it.cap}` : ""}
+                {it.tentative ? ` · ${it.tentative} tentative` : ""}
+                {it.waitlist ? ` · ${it.waitlist} waitlisted` : ""}
+              </dd>
+            </>
+          ) : null}
+          {it.interested !== null && it.interested !== undefined ? (
+            <>
+              <dt>Interested</dt>
+              <dd>{it.interested}</dd>
+            </>
+          ) : null}
+        </dl>
+        {it.roles && it.roles.length ? (
+          <table className="modal-roles">
+            <thead>
+              <tr>
+                <th>Role</th>
+                <th>Going</th>
+                <th>Needed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {it.roles.map((r) => (
+                <tr key={r.name}>
+                  <td>{r.name}</td>
+                  <td>
+                    {r.going}
+                    {r.allowed !== null ? ` / ${r.allowed}` : ""}
+                  </td>
+                  <td>{r.going < r.required ? `${r.required - r.going} more` : r.required ? "✓" : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+        {it.description ? <p className="modal-description">{it.description}</p> : null}
+        <div className="modal-actions">
+          {it.editHref ? (
+            <a className="button secondary" href={it.editHref}>
+              Edit
+            </a>
+          ) : null}
+          {it.href ? (
+            <a className="button" href={it.href} target="_blank" rel="noreferrer">
+              View in Discord
+            </a>
+          ) : (
+            <span className="muted small">The Discord channel isn&apos;t made yet.</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -55,7 +55,18 @@ export async function discordServerInfo(guild: GuildContext): Promise<{ roles: D
   }
 }
 
-type ScheduledEventRow = { id: string; name: string; status: number; scheduled_start_time: string; recurrence_rule: DiscordRecurrenceRule | null };
+type ScheduledEventRow = {
+  id: string;
+  name: string;
+  status: number;
+  description?: string | null;
+  scheduled_start_time: string;
+  scheduled_end_time: string | null;
+  image?: string | null;
+  user_count?: number;
+  entity_metadata?: { location?: string } | null;
+  recurrence_rule: DiscordRecurrenceRule | null;
+};
 
 /** Discord rate-limits this list tightly, so it's read at most once a minute per server and shared by every page view. */
 const EVENTS_TTL_MS = 60_000;
@@ -69,7 +80,7 @@ async function scheduledEventRows(guild: GuildContext): Promise<ScheduledEventRo
   if (pending) return pending;
   const load = (async () => {
     try {
-      const rows = await discordGet<ScheduledEventRow[]>(await botTokenFor(guild), `/guilds/${guild.discordGuildId}/scheduled-events`);
+      const rows = await discordGet<ScheduledEventRow[]>(await botTokenFor(guild), `/guilds/${guild.discordGuildId}/scheduled-events?with_user_count=true`);
       eventsCache.set(guild.id, { at: Date.now(), rows });
       return rows;
     } catch (err) {
@@ -91,6 +102,13 @@ export interface DiscordScheduledEvent {
   discordId: string;
   name: string;
   start: string;
+  /** End of this occurrence, if Discord has one. */
+  end: string | null;
+  description: string | null;
+  location: string | null;
+  imageUrl: string | null;
+  /** How many clicked Interested. */
+  interested: number | null;
   url: string;
 }
 
@@ -107,8 +125,20 @@ export async function discordScheduledEvents(guild: GuildContext, from: Date, to
     for (const r of rows) {
       // 3 completed, 4 cancelled. A recurring event stays scheduled between occurrences.
       if (r.status === 4 || (r.status === 3 && !r.recurrence_rule)) continue;
+      const length = r.scheduled_end_time ? new Date(r.scheduled_end_time).getTime() - new Date(r.scheduled_start_time).getTime() : null;
       for (const start of discordOccurrences(r, from, to, guild.timezone)) {
-        events.push({ id: `${r.id}-${start.getTime()}`, discordId: r.id, name: r.name, start: start.toISOString(), url: `https://discord.com/events/${guild.discordGuildId}/${r.id}` });
+        events.push({
+          id: `${r.id}-${start.getTime()}`,
+          discordId: r.id,
+          name: r.name,
+          start: start.toISOString(),
+          end: length && length > 0 ? new Date(start.getTime() + length).toISOString() : null,
+          description: r.description?.trim() || null,
+          location: r.entity_metadata?.location ?? null,
+          imageUrl: r.image ? `https://cdn.discordapp.com/guild-events/${r.id}/${r.image}.png?size=600` : null,
+          interested: typeof r.user_count === "number" ? r.user_count : null,
+          url: `https://discord.com/events/${guild.discordGuildId}/${r.id}`,
+        });
       }
     }
     return { events, error: null };

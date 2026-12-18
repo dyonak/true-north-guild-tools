@@ -41,6 +41,18 @@ function requireFeature(guild: GuildLike, access: Access | null | undefined) {
   if (!featureEnabled(guild.settings, "events", access)) throw new PermissionError("Events aren't turned on for you yet.");
 }
 
+/** Who may edit, cancel, or stop repeating an event: officers (and Guild Leaders/Admins), or whoever created it. */
+export function canEditEvent(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy">) {
+  if (!access) return false;
+  if (access.isOfficer || access.isGuildAdmin || access.isSuperAdmin) return true;
+  return !!actorId && ev.createdBy === actorId && canCreateEvents(access);
+}
+
+function requireEditor(guild: GuildLike, actor: Actor, ev: Pick<EventRow, "createdBy">) {
+  requireFeature(guild, actor.access);
+  if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can change it.");
+}
+
 function requireCreator(guild: GuildLike, actor: Actor) {
   requireFeature(guild, actor.access);
   if (!canCreateEvents(actor.access)) throw new PermissionError("Only officers and recruiters can create or change events.");
@@ -176,8 +188,8 @@ async function requireOpenEvent(db: Tx, id: number) {
  * applyToSeries, future weeks of a weekly event get the same settings.
  */
 export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: number, input: EventInput, applyToSeries = false) {
-  requireCreator(guild, actor);
   const before = await requireOpenEvent(db, id);
+  requireEditor(guild, actor, before);
   const config = await cleanConfig(db, input);
   const startChanged = input.startAt.getTime() !== before.startAt.getTime();
   if (startChanged && before.status !== "scheduled") throw new UserError("The start time can't change after the event has started.");
@@ -226,8 +238,8 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
 
 /** Cancels one occurrence. The bot posts a short summary and removes its channel. */
 export async function cancelEvent(db: Tx, actor: Actor, guild: GuildLike, id: number) {
-  requireCreator(guild, actor);
   const ev = await requireOpenEvent(db, id);
+  requireEditor(guild, actor, ev);
   if (ev.status !== "scheduled") throw new UserError("Only events that haven't started can be cancelled. Close it instead.");
   await db.update(events).set({ status: "cancelled", cancelledAt: new Date(), updatedAt: new Date() }).where(eq(events.id, id));
   await recordAudit(db, actor, { type: "event", action: "event.cancelled", summary: `${actor.name} cancelled the event ${ev.title}`, entityType: "event", entityId: id });
@@ -235,9 +247,9 @@ export async function cancelEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
 
 /** Stops a weekly event from making more weeks. Events already created stay. */
 export async function stopRepeat(db: Tx, actor: Actor, guild: GuildLike, id: number) {
-  requireCreator(guild, actor);
   const ev = await getEvent(db, id);
   if (!ev?.seriesId) throw new UserError("That event doesn't repeat.");
+  requireEditor(guild, actor, ev);
   await db.update(eventSeries).set({ active: false }).where(eq(eventSeries.id, ev.seriesId));
   await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, id));
   await recordAudit(db, actor, { type: "event", action: "event.repeat_stopped", summary: `${actor.name} stopped ${ev.title} from repeating weekly`, entityType: "event", entityId: id });

@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { and, eq, sql } from "drizzle-orm";
-import { canCreateEvents, listEventsBetween, STATUS_LABEL, toZonedInputs } from "@tn/core";
+import { ne, sql } from "drizzle-orm";
+import { canCreateEvents, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
 import { eventSignups } from "@tn/db";
 import { WeekCalendar, type CalendarItem } from "@/components/WeekCalendar";
 import { discordChannelUrl, discordScheduledEvents } from "@/lib/discord-server";
@@ -24,17 +24,21 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const to = new Date(new Date(`${week}T00:00:00Z`).getTime() + 9 * DAY);
   const canCreate = canCreateEvents(viewer.access);
 
-  const [rows, counts, discord] = await Promise.all([
+  const [rows, counts, types, mobs, groups, discord] = await Promise.all([
     scoped((db) => listEventsBetween(db, from, to)),
     scoped((db) =>
       db
-        .select({ eventId: eventSignups.eventId, n: sql<number>`count(*)::int` })
+        .select({ eventId: eventSignups.eventId, status: eventSignups.status, waitlisted: eventSignups.waitlisted, groupId: eventSignups.groupId, n: sql<number>`count(*)::int` })
         .from(eventSignups)
-        .where(and(eq(eventSignups.status, "going"), eq(eventSignups.waitlisted, false)))
-        .groupBy(eventSignups.eventId),
+        .where(ne(eventSignups.status, "declined"))
+        .groupBy(eventSignups.eventId, eventSignups.status, eventSignups.waitlisted, eventSignups.groupId),
     ),
+    scoped((db) => listEventTypes(db, { includeInactive: true })),
+    scoped((db) => listMobs(db, { includeInactive: true })),
+    scoped((db) => listClassGroups(db, { includeInactive: true })),
     discordScheduledEvents(guild, from, to),
   ]);
+  const sum = (eventId: number, pick: (c: (typeof counts)[number]) => boolean) => counts.filter((c) => c.eventId === eventId && pick(c)).reduce((a, c) => a + c.n, 0);
   // Test events (made before the switch reached Everyone) are only for officers and Guild Admins.
   const visible = rows.filter((e) => e.status !== "cancelled" && (!e.testMode || viewer.access.isOfficer || viewer.access.isGuildAdmin || viewer.access.isSuperAdmin));
   const ownDiscordIds = new Set(rows.map((e) => e.discordEventId).filter(Boolean));
@@ -46,11 +50,38 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       href: e.channelId ? discordChannelUrl(guild, e.channelId) : null,
       kind: "event" as const,
       status: STATUS_LABEL[e.status],
-      signups: counts.find((c) => c.eventId === e.id)?.n ?? 0,
-      editHref: canCreate && e.status !== "archived" ? `/schedule/${e.id}` : undefined,
+      test: e.testMode,
+      repeats: !!e.seriesId,
+      typeName: types.find((t) => t.id === e.templateId)?.name ?? null,
+      mobName: mobs.find((m) => m.id === e.mobId)?.name ?? null,
+      description: e.description || null,
+      imageUrl: e.imageId ? `/api/event-image/${e.imageId}` : null,
+      going: sum(e.id, (c) => c.status === "going" && !c.waitlisted),
+      tentative: sum(e.id, (c) => c.status === "tentative"),
+      waitlist: sum(e.id, (c) => c.waitlisted),
+      cap: e.signupCap,
+      roles: ((e.roleSlots as RoleSlot[]) ?? []).map((r) => ({
+        name: groups.find((g) => g.id === r.groupId)?.name ?? "Role",
+        going: sum(e.id, (c) => c.status === "going" && !c.waitlisted && c.groupId === r.groupId),
+        required: r.required,
+        allowed: r.allowed,
+      })),
+      editHref: canEditEvent(viewer.access, viewer.discordId, e) && e.status !== "archived" ? `/schedule/${e.id}` : undefined,
     })),
     // A Discord event the bot made for one of our events is the same event: show it once.
-    ...discord.events.filter((d) => !ownDiscordIds.has(d.discordId)).map((d) => ({ key: `d${d.id}`, title: d.name, start: d.start, href: d.url, kind: "discord" as const })),
+    ...discord.events.filter((d) => !ownDiscordIds.has(d.discordId)).map((d) => ({
+      key: `d${d.id}`,
+      title: d.name,
+      start: d.start,
+      end: d.end,
+      allDay: !!d.end && new Date(d.end).getTime() - new Date(d.start).getTime() >= 23 * 3_600_000,
+      href: d.url,
+      kind: "discord" as const,
+      description: d.description,
+      location: d.location,
+      imageUrl: d.imageUrl,
+      interested: d.interested,
+    })),
   ];
 
   return (
@@ -67,7 +98,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       {discord.error && (viewer.access.isGuildAdmin || viewer.access.isSuperAdmin) ? (
         <p className="msg error">Couldn&apos;t read this server&apos;s Discord Events: {discord.error}</p>
       ) : null}
-      <p className="muted small">Click an event to open its Discord channel, where you sign up.</p>
+      <p className="muted small">Signups happen in each event&apos;s Discord channel: open an event and use View in Discord.</p>
     </>
   );
 }
