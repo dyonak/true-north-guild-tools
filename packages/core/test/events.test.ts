@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { classGroups, eventSignups, members, type Db } from "@tn/db";
+import { characters, classGroups, eventSignups, members, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   addZonedDays,
@@ -117,6 +117,26 @@ describe("events", () => {
     const admin = actorFor(ADMIN, []);
     const ev = await createEvent(db, admin, adminsOnly, input());
     expect(ev.testMode).toBe(true);
+  });
+
+  it("lets under-level characters sign up but flags them, and checks the minimum level", async () => {
+    await expect(createEvent(db, officer, guild, input({ minLevel: 39 }))).rejects.toThrow(/between 40 and 60/);
+    const ev = await createEvent(db, officer, guild, input({ minLevel: 50 }));
+    expect(ev.minLevel).toBe(50);
+    await db.update(characters).set({ level: 45 }).where(eq(characters.id, chars.annCleric!));
+    await db.update(characters).set({ level: 55 }).where(eq(characters.id, chars.boDruid!));
+    const ann = await setSignup(db, a, guild, ev.id, "going", chars.annCleric!);
+    expect(ann.status).toBe("going");
+    expect(ann.levelWarning).toBe("low");
+    expect(ann.characterLevel).toBe(45);
+    expect((await setSignup(db, b, guild, ev.id, "going", chars.boDruid!)).levelWarning).toBeNull();
+    // No level on the roster: also worth a check.
+    expect((await setSignup(db, c, guild, ev.id, "tentative", chars.cyWiz!)).levelWarning).toBe("missing");
+    expect((await setSignup(db, a, guild, ev.id, "declined", null)).levelWarning).toBeNull();
+    // Clearing the minimum on edit.
+    await updateEvent(db, officer, guild, ev.id, input({ minLevel: null }));
+    expect((await getEvent(db, ev.id))!.minLevel).toBeNull();
+    expect((await setSignup(db, a, guild, ev.id, "going", chars.annCleric!)).levelWarning).toBeNull();
   });
 
   it("fills role slots first come, first served, with a waitlist that moves up", async () => {

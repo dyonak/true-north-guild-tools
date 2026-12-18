@@ -15,7 +15,7 @@ import {
   type EventInput,
 } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
-import { readCap, readGroupOverrides, readMobId, readRoleSlots } from "@/lib/event-form";
+import { readCap, readMinLevel, readGroupOverrides, readMobId, readRoleSlots } from "@/lib/event-form";
 import { scoped } from "@/lib/site";
 import { requireEventCreator, requireEvents } from "@/lib/viewer";
 
@@ -31,6 +31,7 @@ function readEvent(fd: FormData, timezone: string): EventInput {
     voiceChannelId: str(fd, "voiceChannelId") || null,
     roleSlots: readRoleSlots(fd),
     signupCap: readCap(fd),
+    minLevel: readMinLevel(fd),
     groupOverrides: readGroupOverrides(fd),
     startAt,
     repeatWeekly: fd.get("repeatWeekly") === "on",

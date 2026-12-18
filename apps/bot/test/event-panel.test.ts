@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventView } from "@tn/core";
 import type { BotContext } from "../src/context";
-import { channelName, messageNonce, renderPanel } from "../src/events";
+import { channelName, levelNote, messageNonce, renderPanel } from "../src/events";
 import { auditNonce } from "../src/audit-feed";
 
 const start = new Date("2026-12-21T02:00:00Z"); // Sun Dec 20, 8 PM Chicago
@@ -64,5 +64,19 @@ describe("message nonces", () => {
     expect(messageNonce("s", 99999999, 12).length).toBeLessThanOrEqual(25);
     expect(auditNonce([2147483647, 2147483600]).length).toBeLessThanOrEqual(25);
     expect(auditNonce([5, 9])).not.toBe(auditNonce([5, 10]));
+  });
+});
+
+describe("level note", () => {
+  const base = { minLevel: 50, characterLevel: 45, characterName: "Annclr" };
+  it("tells under-level signups to check My characters", () => {
+    const note = levelNote({ ...base, levelWarning: "low" }, "https://truenorth.page/")!;
+    expect(note).toContain("level 50+");
+    expect(note).toContain("**Annclr** is level 45");
+    expect(note).toContain("https://truenorth.page/characters");
+    expect(levelNote({ ...base, characterLevel: null, levelWarning: "missing" }, "https://x.test")).toContain("has no level");
+  });
+  it("says nothing otherwise", () => {
+    expect(levelNote({ ...base, levelWarning: null }, "https://x.test")).toBeNull();
   });
 });

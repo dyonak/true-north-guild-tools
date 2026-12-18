@@ -576,6 +576,8 @@ export const events = pgTable("events", {
   roleSlots: jsonb("role_slots").notNull().default([]),
   /** Optional limit on Going signups. */
   signupCap: integer("signup_cap"),
+  /** Optional minimum character level (40-60). Lower characters may still sign up; they're told to check their roster level. */
+  minLevel: integer("min_level"),
   /** This event only: class id → class group id, overriding the Taxonomy groups. */
   groupOverrides: jsonb("group_overrides").notNull().default({}),
   startAt: ts("start_at").notNull(),

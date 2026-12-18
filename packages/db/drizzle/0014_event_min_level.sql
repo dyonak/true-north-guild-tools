@@ -1,0 +1,1 @@
+ALTER TABLE "events" ADD COLUMN "min_level" integer;

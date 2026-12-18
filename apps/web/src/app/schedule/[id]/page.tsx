@@ -98,7 +98,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       <h2>Signups</h2>
       <div className="panel">
         <p className="small muted">
-          {by.going.length} going{ev.signupCap ? ` of ${ev.signupCap}` : ""} · {by.tentative.length} tentative · {by.declined.length} can&apos;t make it
+          {by.going.length} going{ev.signupCap ? ` of ${ev.signupCap}` : ""}{ev.minLevel ? ` (level ${ev.minLevel}+)` : ""} · {by.tentative.length} tentative · {by.declined.length} can&apos;t make it
           {by.waitlist.length ? ` · ${by.waitlist.length} waiting` : ""}
         </p>
         <table>
@@ -269,6 +269,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
               voiceChannelId: ev.voiceChannelId,
               roleSlots: view.slots,
               signupCap: ev.signupCap,
+              minLevel: ev.minLevel,
               groupOverrides: ev.groupOverrides as Record<string, number>,
               imageId: ev.imageId,
             }}

@@ -55,6 +55,7 @@ import {
   zonedParts,
   type EventRow,
   type EventView,
+  type SignupResult,
   type SignupStatus,
 } from "@tn/core";
 import type { BotContext } from "./context";
@@ -124,6 +125,7 @@ export function renderPanel(view: EventView, ctx: BotContext) {
   }
   if (ev.threadId) embed.addFields({ name: "Discussion", value: `<#${ev.threadId}>` });
   const footer = [`${by.going.length} going${ev.signupCap ? ` of ${ev.signupCap}` : ""}`];
+  if (ev.minLevel) footer.push(`level ${ev.minLevel}+`);
   if (ev.seriesId && view.seriesActive) footer.push("repeats weekly");
   embed.setFooter({ text: footer.join(" · ") });
 
@@ -596,6 +598,7 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
       await interaction.deferReply(ephemeral);
       const r = await ctx.run((db) => setSignup(db, actor, ctx.guild, eventId, status, chars[0]!.id));
       await interaction.editReply(signupMessage(ev.title, r.status, r.characterName, r.groupName, r.waitlisted));
+      await sendLevelNote(ctx, interaction, r);
       await announcePromotions(ctx, ev, r.promoted);
       return redraw();
     }
@@ -622,6 +625,7 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     await interaction.deferUpdate();
     const r = await ctx.run((db) => setSignup(db, actor, ctx.guild, eventId, status, Number(interaction.values[0])));
     await interaction.editReply({ content: signupMessage(ev.title, r.status, r.characterName, r.groupName, r.waitlisted), components: [] });
+    await sendLevelNote(ctx, interaction, r);
     await announcePromotions(ctx, ev, r.promoted);
     return redraw();
   }
@@ -670,6 +674,19 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     if (channel?.isSendable()) await channel.send({ content: `🔒 **${ev.title}** was closed by ${interaction.member.displayName}.`, allowedMentions: { parse: [] } });
     return redraw();
   }
+}
+
+/** After a signup is confirmed: a private heads-up when the character looks under the event's minimum level. */
+export function levelNote(r: Pick<SignupResult, "levelWarning" | "minLevel" | "characterLevel" | "characterName">, webUrl: string) {
+  if (!r.levelWarning || r.minLevel === null) return null;
+  const who = r.characterName ? `**${r.characterName}**` : "Your character";
+  const level = r.levelWarning === "low" ? `is level ${r.characterLevel} on the roster` : "has no level on the roster";
+  return `ℹ️ This event is for level ${r.minLevel}+ and ${who} ${level}. You're still signed up. If the roster level is out of date, fix it on your My characters page: ${webUrl.replace(/\/$/, "")}/characters`;
+}
+
+async function sendLevelNote(ctx: BotContext, interaction: ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached">, r: SignupResult) {
+  const content = levelNote(r, ctx.config.web.url);
+  if (content) await interaction.followUp({ ...ephemeral, content }).catch((e) => log.error("level note failed", e));
 }
 
 function signupMessage(title: string, status: SignupStatus, character: string | null, group: string | null, waitlisted: boolean) {

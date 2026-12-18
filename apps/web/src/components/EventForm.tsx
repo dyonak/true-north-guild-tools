@@ -13,6 +13,7 @@ export interface EventFormValues {
   voiceChannelId: string | null;
   roleSlots: RoleSlot[];
   signupCap: number | null;
+  minLevel: number | null;
   groupOverrides: Record<string, number>;
   imageId: number | null;
 }
@@ -146,10 +147,22 @@ export function EventForm({
             Signup cap (total Going)
             <input name="signupCap" type="number" min={1} max={500} defaultValue={values.signupCap ?? ""} placeholder="none" />
           </label>
+          <label>
+            Minimum level
+            <select name="minLevel" defaultValue={values.minLevel ?? ""}>
+              <option value="">(none)</option>
+              {Array.from({ length: 21 }, (_, i) => 40 + i).map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
         <p className="muted small">
           Required is how many the event needs; Allowed is the most it takes (blank = no limit). Signups past a full role or the cap
-          go on a waitlist, first come, first served.
+          go on a waitlist, first come, first served. Characters under the minimum level can still sign up; they get a private note to
+          check their level on My characters.
         </p>
         <details open={overridden}>
           <summary>Advanced: change which role a class fills for this event</summary>
