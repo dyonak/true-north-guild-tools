@@ -2,7 +2,8 @@
 
 import { redirect } from "next/navigation";
 import {
-  cancelEvent,
+  deleteEvent,
+  deleteSeries,
   createEvent,
   officerUpdateSignup,
   parseZonedDateTime,
@@ -79,9 +80,13 @@ export async function eventOpAction(_: ActionState, fd: FormData): Promise<Actio
     const id = Number(str(fd, "id"));
     const op = str(fd, "op");
     const v = await requireEventCreator();
-    if (op === "cancel") {
-      await scoped((db) => cancelEvent(db, v.actor, v.guild, id));
-      return "Event cancelled. The bot removes its channel within a minute.";
+    if (op === "delete") {
+      const r = await scoped((db) => deleteEvent(db, v.actor, v.guild, id));
+      redirect(`/schedule?deleted=${r.next ? "week" : "1"}`);
+    }
+    if (op === "delete-series") {
+      await scoped((db) => deleteSeries(db, v.actor, v.guild, id));
+      redirect("/schedule?deleted=series");
     }
     if (op === "stop-repeat") {
       await scoped((db) => stopRepeat(db, v.actor, v.guild, id));

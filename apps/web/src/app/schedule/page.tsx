@@ -14,7 +14,7 @@ function shift(date: string, days: number) {
   return new Date(d.getTime() + days * DAY).toISOString().slice(0, 10);
 }
 
-export default async function SchedulePage({ searchParams }: { searchParams: Promise<{ week?: string }> }) {
+export default async function SchedulePage({ searchParams }: { searchParams: Promise<{ week?: string; deleted?: string }> }) {
   const viewer = await requireEvents();
   const { guild } = viewer;
   const sp = await searchParams;
@@ -87,6 +87,12 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
 
   return (
     <>
+      {sp.deleted ? (
+        <p className="msg ok">
+          {sp.deleted === "series" ? "Weekly event deleted; it won't repeat." : sp.deleted === "week" ? "This week's event was cancelled; next week's is on the calendar." : "Event deleted."} The bot
+          removes the Discord channel and Discord event within a minute.
+        </p>
+      ) : null}
       <div className="week-nav">
         <h1 style={{ margin: 0 }}>Events</h1>
         <span className="spacer" />

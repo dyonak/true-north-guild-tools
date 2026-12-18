@@ -38,7 +38,7 @@ import {
   getEvent,
   listTicks,
   markArchived,
-  markCancelledRemoved,
+  purgeDeletedEvent,
   markPanelDirty,
   markReminderSent,
   markSynopsisPosted,
@@ -597,8 +597,9 @@ export class EventRunner {
       }
       const current = ev.discordEventStatus ?? S.scheduled;
       if (action === "cancel") {
-        await guild.scheduledEvents.edit(id, { status: GuildScheduledEventStatus.Canceled });
-        await this.ctx.run((db) => markDiscordEvent(db, ev.id, { status: S.cancelled }));
+        // The event was deleted: delete its Discord event too (works in any state, even active or ended).
+        await guild.scheduledEvents.delete(id);
+        await this.ctx.run((db) => markDiscordEvent(db, ev.id, { discordEventId: "", status: S.cancelled }));
         return;
       }
       // Discord only goes scheduled → active → completed.
@@ -649,8 +650,8 @@ export class EventRunner {
   private async removeCancelled(ev: EventRow) {
     const guild = await this.ctx.discordGuild();
     const channel = await fetchText(guild, ev.channelId);
-    if (channel) await channel.delete(`Event ${ev.id} cancelled`);
-    await this.ctx.run((db) => markCancelledRemoved(db, ev.id));
+    if (channel) await channel.delete(`Event ${ev.id} deleted`);
+    await this.ctx.run((db) => purgeDeletedEvent(db, ev.id));
   }
 }
 
