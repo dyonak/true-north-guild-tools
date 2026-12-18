@@ -16,7 +16,6 @@ import {
   autoCloseEvent,
   canEditEvent,
   cancelEvent,
-  closeEvent,
   createCharacter,
   createEvent,
   discordEventStep,
@@ -233,13 +232,13 @@ describe("events", () => {
     expect((await getEvent(db, ev.id))!.synopsisPostedAt).toBeInstanceOf(Date);
   });
 
-  it("closes for officers or the creator; signups stop but attendance stays editable", async () => {
+  it("closes only on its own once live; signups stop but attendance stays editable", async () => {
     const ev = await createEvent(db, recruiter, guild, input());
-    await expect(closeEvent(db, recruiter, guild, ev.id)).rejects.toThrow(/hasn't started/);
+    await autoCloseEvent(db, ev.id);
+    expect((await getEvent(db, ev.id))!.status).toBe("scheduled");
     await startEvent(db, ev.id, TZ);
     const t0 = (await recordTick(db, ev.id, 0, [], 0))!;
-    await expect(closeEvent(db, a, guild, ev.id)).rejects.toThrow(/officers or the event's creator/);
-    await closeEvent(db, recruiter, guild, ev.id);
+    await autoCloseEvent(db, ev.id);
     await expect(setSignup(db, a, guild, ev.id, "going", chars.annWar!)).rejects.toThrow(/closed/);
     await setTickAttendance(db, a, guild, ev.id, A, [t0.tick.id]);
   });

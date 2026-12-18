@@ -90,7 +90,6 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       {open ? (
         <div className="row" style={{ marginBottom: "1rem" }}>
           {ev.status === "scheduled" ? <Op id={ev.id} op="cancel" label="Cancel event" confirm="Cancel this event? Its Discord channel is removed." /> : null}
-          {ev.status === "live" ? <Op id={ev.id} op="close" label="Close event" confirm="Close this event? Signups stop; attendance stays editable until it's archived." /> : null}
           {ev.seriesId && view.seriesActive ? <Op id={ev.id} op="stop-repeat" label="Stop repeating" confirm="Stop creating this event every week? Weeks already created stay." /> : null}
         </div>
       ) : null}

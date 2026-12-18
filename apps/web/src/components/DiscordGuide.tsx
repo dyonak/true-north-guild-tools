@@ -126,9 +126,9 @@ const EVENTS_SECTION: GuideSection = {
       example: "/batphone message:Train to Wyrm Lair in 10, bring fire resist",
     },
     {
-      command: "Close event",
-      what: "Stops signups once the event is over. Officers and the event's creator only. Events also close on their own 24 hours after they start.",
-      example: "Click Close event",
+      command: "Event closing",
+      what: "Events close on their own 24 hours after they start; there's no close button. Signups and items lock, and people can still fix their attendance until the event is archived.",
+      example: "The bot warns in the event channel 3 hours before it closes",
       note: "Chat about an event in its discussion thread; only the bot posts in the event channel.",
     },
   ],

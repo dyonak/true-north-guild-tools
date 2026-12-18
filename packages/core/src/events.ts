@@ -411,7 +411,7 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
 export async function cancelEvent(db: Tx, actor: Actor, guild: GuildLike, id: number) {
   const ev = await requireOpenEvent(db, id);
   requireEditor(guild, actor, ev);
-  if (ev.status !== "scheduled") throw new UserError("Only events that haven't started can be cancelled. Close it instead.");
+  if (ev.status !== "scheduled") throw new UserError("Only events that haven't started can be cancelled. It closes on its own 24 hours after it starts.");
   await db.update(events).set({ status: "cancelled", cancelledAt: new Date(), updatedAt: new Date() }).where(eq(events.id, id));
   await recordAudit(db, actor, { type: "event", action: "event.cancelled", summary: `${actor.name} cancelled the event ${ev.title}`, entityType: "event", entityId: id });
 }
@@ -424,17 +424,6 @@ export async function stopRepeat(db: Tx, actor: Actor, guild: GuildLike, id: num
   await db.update(eventSeries).set({ active: false }).where(eq(eventSeries.id, ev.seriesId));
   await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, id));
   await recordAudit(db, actor, { type: "event", action: "event.repeat_stopped", summary: `${actor.name} stopped ${ev.title} from repeating weekly`, entityType: "event", entityId: id });
-}
-
-/** Officers, or whoever created the event, close it. Signups stop; attendance stays editable until archived. */
-export async function closeEvent(db: Tx, actor: Actor, guild: GuildLike, id: number) {
-  requireFeature(guild, actor.access);
-  const ev = await requireOpenEvent(db, id);
-  if (!actor.access?.isOfficer && actor.discordId !== ev.createdBy) throw new PermissionError("Only officers or the event's creator can close it.");
-  if (ev.status === "closed") throw new UserError("The event is already closed.");
-  if (ev.status !== "live") throw new UserError("The event hasn't started yet. Cancel it instead.");
-  await db.update(events).set({ status: "closed", closedAt: new Date(), closedBy: actor.discordId, panelDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, id));
-  await recordAudit(db, actor, { type: "event", action: "event.closed", summary: `${actor.name} closed the event ${ev.title}`, entityType: "event", entityId: id });
 }
 
 /** The bot closes an event 24 hours after it starts. Loot locks; attendance stays editable until the archive. */
