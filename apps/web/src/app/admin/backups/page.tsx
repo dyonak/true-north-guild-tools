@@ -4,7 +4,8 @@ import { platformDb } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { driveCallbackUrl } from "@/lib/drive";
 import { requireBackupAdmin } from "@/lib/viewer";
-import { backupNowAction, clearGoogleAction, disconnectDriveAction, restoreAction, saveGoogleAction, uploadBackupAction } from "./actions";
+import { DriveSetup, type DriveStage } from "@/components/DriveSetup";
+import { backupNowAction, restoreAction, uploadBackupAction } from "./actions";
 
 function size(n: number | null) {
   if (!n) return "—";
@@ -25,12 +26,13 @@ export default async function BackupsPage({ searchParams }: { searchParams: Prom
     getState<DriveState>(db, DRIVE_STATE_KEY),
     googleCredentials(db, config),
   ]);
+  const stage: DriveStage = !creds ? "unconfigured" : !drive ? "signin" : drive.verifiedAt && drive.folderId ? "done" : "verify";
   const busy = jobs.some((j) => j.status === "queued" || j.status === "running");
 
   return (
     <>
       <h1>Backups</h1>
-      {sp.drive ? <p className="panel">{sp.drive}</p> : null}
+      {sp.drive ? <p className="panel msg error">{sp.drive}</p> : null}
 
       <div className="grid">
         <div className="panel">
@@ -46,71 +48,19 @@ export default async function BackupsPage({ searchParams }: { searchParams: Prom
 
         <div className="panel">
           <h2 style={{ marginTop: 0 }}>Google Drive</h2>
-          {!creds ? (
-            <p className="muted">
-              To copy backups off-site, create a Google OAuth client (Web application) with the redirect URI{" "}
-              <code>{driveCallbackUrl()}</code>, then enter its client ID and secret below.
-            </p>
-          ) : drive ? (
-            <>
-              <p>
-                Connected{drive.email ? ` as ${drive.email}` : ""} by {drive.connectedBy}. Each backup is uploaded to the
-                folder <strong>{drive.folderName}</strong>
-                {drive.folderId ? (
-                  <>
-                    {" "}
-                    (<a href={`https://drive.google.com/drive/folders/${drive.folderId}`} target="_blank" rel="noreferrer">open</a>)
-                  </>
-                ) : null}
-                .
-              </p>
-              <ActionForm action={disconnectDriveAction} confirm="Stop uploading backups to Google Drive?">
-                <Submit className="secondary">Disconnect</Submit>
-              </ActionForm>
-            </>
-          ) : (
-            <form action="/api/drive/connect" method="get" className="row">
-              <label>
-                Folder name to create
-                <input name="folder" defaultValue="True North Guild Backups" />
-              </label>
-              <button>Connect Google Drive</button>
-            </form>
-          )}
+          <DriveSetup
+            stage={stage}
+            callbackUrl={driveCallbackUrl()}
+            clientId={creds?.clientId ?? ""}
+            credsSource={creds?.source ?? null}
+            email={drive?.email}
+            folderId={drive?.folderId}
+            folderName={drive?.folderName}
+            connectedBy={drive?.connectedBy}
+            tz={tz}
+            restorePhrase={RESTORE_PHRASE}
+          />
         </div>
-      </div>
-
-      <div className="panel">
-        <h2 style={{ marginTop: 0 }}>Google OAuth client</h2>
-        <p className="muted small">
-          Used to connect Google Drive. In Google Cloud Console, create an OAuth client of type Web application with the
-          redirect URI <code>{driveCallbackUrl()}</code>.{" "}
-          {creds?.source === "config" ? "The current client comes from config.yml; saving here replaces it." : null}
-        </p>
-        <ActionForm action={saveGoogleAction}>
-          <div className="row">
-            <label>
-              Client ID
-              <input name="clientId" defaultValue={creds?.clientId ?? ""} placeholder="1234-abc.apps.googleusercontent.com" size={48} autoComplete="off" required />
-            </label>
-            <label>
-              Client secret
-              <input
-                name="clientSecret"
-                type="password"
-                autoComplete="new-password"
-                placeholder={creds ? "Saved. Leave blank to keep it" : ""}
-                required={!creds}
-              />
-            </label>
-            <Submit>Save</Submit>
-          </div>
-        </ActionForm>
-        {creds?.source === "web" ? (
-          <ActionForm action={clearGoogleAction} confirm="Remove the Google OAuth client? Drive uploads stop until a new one is saved.">
-            <Submit className="secondary small">Remove</Submit>
-          </ActionForm>
-        ) : null}
       </div>
 
       <h2>Backups</h2>

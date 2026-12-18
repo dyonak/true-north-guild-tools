@@ -4,15 +4,15 @@ import { NextResponse } from "next/server";
 import { getViewer } from "@/lib/viewer";
 import { DRIVE_SCOPE, oauthClient } from "@/lib/drive";
 
-export async function GET(req: Request) {
+/** Sends the browser to Google's sign-in and consent screen. */
+export async function GET() {
   const v = await getViewer();
   if (!v?.canManageBackups) return new NextResponse("Forbidden", { status: 403 });
   const client = await oauthClient();
-  if (!client) return new NextResponse("Enter the Google OAuth client on the Backups page first.", { status: 400 });
-  const folder = new URL(req.url).searchParams.get("folder")?.trim() || "True North Guild Backups";
+  if (!client) return new NextResponse("Configure Google Drive on the Backups page first.", { status: 400 });
   const state = randomBytes(16).toString("hex");
   const jar = await cookies();
-  jar.set("tn_drive_state", JSON.stringify({ state, folder }), { httpOnly: true, sameSite: "lax", maxAge: 600, path: "/" });
+  jar.set("tn_drive_state", state, { httpOnly: true, sameSite: "lax", maxAge: 600, path: "/" });
   const url = client.generateAuthUrl({ access_type: "offline", prompt: "consent", scope: [DRIVE_SCOPE, "email"], state });
   return NextResponse.redirect(url);
 }

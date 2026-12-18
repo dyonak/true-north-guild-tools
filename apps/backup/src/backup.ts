@@ -63,13 +63,14 @@ export class BackupService {
   async uploadToDrive(backupId: number, filename: string) {
     const drive = await getState<DriveState>(this.db, DRIVE_STATE_KEY);
     const creds = await googleCredentials(this.db, this.config);
-    if (!drive || !creds) return;
+    // Wait until setup on the Backups page has made the folder and passed its test write.
+    if (!drive?.folderId || !drive.verifiedAt || !creds) return;
     try {
       const auth = new google.auth.OAuth2(creds.clientId, creds.clientSecret);
       auth.setCredentials({ refresh_token: drive.refreshToken });
       const api = google.drive({ version: "v3", auth });
       const res = await api.files.create({
-        requestBody: { name: filename, parents: drive.folderId ? [drive.folderId] : undefined },
+        requestBody: { name: filename, parents: [drive.folderId] },
         media: { mimeType: "application/octet-stream", body: createReadStream(path.join(this.dir, filename)) },
         fields: "id",
       });
