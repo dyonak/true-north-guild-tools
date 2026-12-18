@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
-import { characters, classes, eventImages, eventSeries, eventSignups, events, eventTicks, members, tickAttendance, type Tx } from "@tn/db";
+import { characters, classes, eventImages, eventSeries, eventInterestNudges, eventSignups, events, eventTicks, members, tickAttendance, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, type ClassGroup, type RoleSlot } from "./event-taxonomy";
@@ -428,10 +428,19 @@ export async function officerUpdateSignup(
 // Attendance checkpoints
 // ---------------------------------------------------------------------------
 
-/** Takes an attendance checkpoint from the people in voice. Only roster members are recorded. */
-export async function recordTick(db: Tx, eventId: number, idx: number, voiceMemberIds: string[], voiceCount: number) {
+/**
+ * Takes an attendance checkpoint from the people in voice. Only roster members
+ * are recorded. A missed checkpoint (the bot was offline when it was due) is
+ * recorded with nobody in it, so members can add themselves with My attendance
+ * instead of everyone in voice now being credited for an hour that has passed.
+ */
+export async function recordTick(db: Tx, eventId: number, idx: number, voiceMemberIds: string[], voiceCount: number, missed = false) {
+  if (missed) {
+    voiceMemberIds = [];
+    voiceCount = 0;
+  }
   return db.transaction(async (tx) => {
-    const [tick] = await tx.insert(eventTicks).values({ eventId, idx, voiceCount }).onConflictDoNothing().returning();
+    const [tick] = await tx.insert(eventTicks).values({ eventId, idx, voiceCount, missed }).onConflictDoNothing().returning();
     if (!tick) return null; // already taken
     const known = voiceMemberIds.length
       ? (await tx.select({ id: members.discordId }).from(members).where(inArray(members.discordId, voiceMemberIds))).map((m) => m.id)
@@ -442,7 +451,9 @@ export async function recordTick(db: Tx, eventId: number, idx: number, voiceMemb
     await recordAudit(tx, SYSTEM_ACTOR, {
       type: "event",
       action: "event.tick",
-      summary: `${tickLabel(idx)} attendance for ${ev?.title ?? `event ${eventId}`}: ${known.length} on the roster in voice${voiceCount > known.length ? ` (${voiceCount - known.length} others)` : ""}`,
+      summary: missed
+        ? `${tickLabel(idx)} attendance for ${ev?.title ?? `event ${eventId}`} was missed (the bot was offline); members can add themselves`
+        : `${tickLabel(idx)} attendance for ${ev?.title ?? `event ${eventId}`}: ${known.length} on the roster in voice${voiceCount > known.length ? ` (${voiceCount - known.length} others)` : ""}`,
       entityType: "event",
       entityId: eventId,
     });
@@ -559,7 +570,7 @@ export async function eventView(db: Tx, eventId: number): Promise<EventView | nu
     groups,
     slots: (ev.roleSlots as RoleSlot[]) ?? [],
     signups: signupRows as SignupView[],
-    ticks: ticks.map((t) => ({ ...t, label: tickLabel(t.idx), attendees: attendance.filter((a) => a.tickId === t.id) })),
+    ticks: ticks.map((t) => ({ ...t, label: t.missed ? `${tickLabel(t.idx)} (missed)` : tickLabel(t.idx), attendees: attendance.filter((a) => a.tickId === t.id) })),
     seriesActive: !!series[0]?.active,
     typeName: type?.name ?? null,
   };
@@ -596,7 +607,7 @@ export type EventStep =
   | { kind: "channel" }
   | { kind: "reminder" }
   | { kind: "start" }
-  | { kind: "tick"; idx: number }
+  | { kind: "tick"; idx: number; missed: boolean }
   | { kind: "archive" }
   | { kind: "remove_cancelled" }
   | { kind: "panel" }
@@ -643,15 +654,21 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
   if (ev.status === "archived") return null;
   const archiveAt = start + settings.events.archiveDays * 86_400_000;
   if ((ev.status === "live" || ev.status === "closed") && t >= archiveAt) return { kind: "archive" };
-  if (!ev.channelId) return { kind: "channel" };
+  // Channel, panel and thread are made one at a time and each is saved as soon
+  // as it exists, so a restart part way through finishes the set instead of
+  // starting a second channel.
+  if (!ev.channelId || !ev.panelMessageId || !ev.threadId) return { kind: "channel" };
   if (ev.status === "scheduled") {
     if (t >= start) return { kind: "start" };
     const lead = settings.events.reminderMinutes;
     if (lead > 0 && !ev.reminderSentAt && t >= start - lead * 60_000) return { kind: "reminder" };
   }
-  if (ev.status === "live" && tickCount === 0) return { kind: "tick", idx: 0 };
-  if (ev.status === "live" && tickCount <= MAX_TICKS && t >= start + tickCount * TICK_MINUTES * 60_000) {
-    return { kind: "tick", idx: tickCount };
+  // A checkpoint is "missed" when the next one is already due too: the bot was
+  // offline through it, so reading voice now would credit the wrong hour.
+  const tickDue = (idx: number) => start + idx * TICK_MINUTES * 60_000;
+  if (ev.status === "live" && tickCount === 0) return { kind: "tick", idx: 0, missed: t >= tickDue(1) };
+  if (ev.status === "live" && tickCount <= MAX_TICKS && t >= tickDue(tickCount)) {
+    return { kind: "tick", idx: tickCount, missed: tickCount < MAX_TICKS && t >= tickDue(tickCount + 1) };
   }
   if (discord) return { kind: "discord_event", action: discord };
   if (ev.panelDirtyAt) return { kind: "panel" };
@@ -769,6 +786,25 @@ export async function startEvent(db: Tx, eventId: number, timezone: string): Pro
 export async function markArchived(db: Tx, eventId: number) {
   const [ev] = await db.update(events).set({ status: "archived", archivedAt: new Date(), channelId: null, threadId: null, panelMessageId: null }).where(eq(events.id, eventId)).returning();
   if (ev) await recordAudit(db, SYSTEM_ACTOR, { type: "event", action: "event.archived", summary: `${ev.title} was archived and its channel removed`, entityType: "event", entityId: eventId });
+}
+
+/** The archive synopsis is in the archive channel; never post it again. */
+export async function markSynopsisPosted(db: Tx, eventId: number) {
+  await db.update(events).set({ synopsisPostedAt: new Date() }).where(eq(events.id, eventId));
+}
+
+/**
+ * Claims the one "Interested doesn't sign you up" DM for a person and event.
+ * True the first time only, across bot restarts.
+ */
+export async function claimInterestNudge(db: Tx, eventId: number, memberId: string): Promise<boolean> {
+  const rows = await db.insert(eventInterestNudges).values({ eventId, memberId }).onConflictDoNothing().returning({ eventId: eventInterestNudges.eventId });
+  return rows.length > 0;
+}
+
+/** Undo a claim when the DM couldn't be sent for a reason worth retrying. */
+export async function releaseInterestNudge(db: Tx, eventId: number, memberId: string) {
+  await db.delete(eventInterestNudges).where(and(eq(eventInterestNudges.eventId, eventId), eq(eventInterestNudges.memberId, memberId)));
 }
 
 export async function markCancelledRemoved(db: Tx, eventId: number) {

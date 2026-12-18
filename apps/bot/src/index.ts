@@ -8,9 +8,13 @@ const config = loadConfig();
 const db = platformDb();
 const service = new BotService(db, config);
 
+let auditFeed: { stop(): Promise<void> } | undefined;
+let shuttingDown = false;
 async function shutdown(signal: string) {
-  log.info(`${signal} received, shutting down`);
-  await service.stop();
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log.info(`${signal} received, finishing work in progress and shutting down`);
+  await Promise.all([service.stop(), auditFeed?.stop()]);
   await closeDb();
   process.exit(0);
 }
@@ -18,4 +22,4 @@ process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
 
 await service.start();
-startAuditFeed(db, () => service.activeGuilds());
+auditFeed = startAuditFeed(db, () => service.activeGuilds());

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { google } from "googleapis";
 import type { AppConfig } from "@tn/config";
 import { DRIVE_STATE_KEY, getState, googleCredentials, isValidBackupFilename, recordAudit, SYSTEM_ACTOR, type DriveState } from "@tn/core";
@@ -106,10 +106,24 @@ export class BackupService {
     }
   }
 
+  /** When the newest automatic or manual backup was taken, if any. */
+  async lastBackupAt(): Promise<Date | null> {
+    const [row] = await this.db
+      .select({ createdAt: backups.createdAt })
+      .from(backups)
+      .where(and(isNull(backups.deletedAt), inArray(backups.kind, ["scheduled", "manual", "pre_restore"])))
+      .orderBy(desc(backups.createdAt))
+      .limit(1);
+    return row?.createdAt ?? null;
+  }
+
   /** Makes the table match the files on disk (after a move to a new server, or manual cleanup). */
   async reconcile() {
     await mkdir(this.dir, { recursive: true });
-    const files = (await readdir(this.dir)).filter(isValidBackupFilename);
+    const all = await readdir(this.dir);
+    // A dump cut off by a restart leaves its temporary file behind; it is never a usable backup.
+    for (const f of all) if (f.startsWith(".") && f.endsWith(".dump.part")) await rm(path.join(this.dir, f), { force: true });
+    const files = all.filter(isValidBackupFilename);
     const rows = await this.db.select().from(backups).where(isNull(backups.deletedAt));
     const known = new Set(rows.map((r) => r.filename));
     for (const f of files) {

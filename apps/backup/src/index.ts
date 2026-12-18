@@ -30,11 +30,19 @@ async function claimJob() {
 }
 
 let busy = false;
-async function processJobs() {
-  if (busy) return;
+let stopping = false;
+let current: Promise<void> | null = null;
+function processJobs() {
+  if (busy || stopping) return current ?? Promise.resolve();
+  current = runJobs().finally(() => {
+    current = null;
+  });
+  return current;
+}
+async function runJobs() {
   busy = true;
   try {
-    for (let job = await claimJob(); job; job = await claimJob()) {
+    for (let job = stopping ? undefined : await claimJob(); job; job = stopping ? undefined : await claimJob()) {
       log(`Running ${job.type} job ${job.id}`);
       try {
         if (job.type === "backup") {
@@ -80,12 +88,22 @@ async function main() {
     .where(inArray(backupJobs.status, ["running"]));
   await service.reconcile();
 
-  const [hh, mm] = config.backups.time.split(":").map(Number);
-  new Cron(`${mm} ${hh} * * *`, { timezone: config.timezone, protect: true }, async () => {
+  const queueBackup = async () => {
     const [active] = await db.select().from(backupJobs).where(and(inArray(backupJobs.status, ["queued", "running"]))).limit(1);
     if (!active) await db.insert(backupJobs).values({ type: "backup" });
+  };
+  const [hh, mm] = config.backups.time.split(":").map(Number);
+  const cron = new Cron(`${mm} ${hh} * * *`, { timezone: config.timezone, protect: true }, async () => {
+    await queueBackup();
     void processJobs();
   });
+  // If the worker was down when the daily backup was due, take it now rather than skip a day.
+  const last = await service.lastBackupAt();
+  const due = cron.previousRuns(1)[0];
+  if (!last || (due && last < due)) {
+    log(`No backup since ${last?.toISOString() ?? "ever"}; taking the missed daily backup now.`);
+    await queueBackup();
+  }
   log(`Backup worker ready. Daily backup at ${config.backups.time} ${config.timezone}, keeping ${config.backups.retention}.`);
 
   setInterval(processJobs, 3000);
@@ -94,7 +112,13 @@ async function main() {
 
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.on(sig, async () => {
+    if (stopping) return;
+    stopping = true;
     log(`${sig}, shutting down`);
+    // Let a backup in progress finish (a restore runs in one transaction, so
+    // cutting it off leaves the database as it was; the job is marked failed
+    // on the next start).
+    await Promise.race([current, new Promise((r) => setTimeout(r, 25_000))]);
     await closeDb();
     process.exit(0);
   });

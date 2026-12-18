@@ -39,7 +39,13 @@ services:
 
   bot:
     <<: *app
-    command: ["pnpm", "--filter", "@tn/bot", "start"]
+    # Run tsx directly (not through pnpm) so Docker's stop signal reaches the
+    # bot and it can finish what it is doing; init forwards the signal.
+    working_dir: /app/apps/bot
+    command: ["/app/node_modules/.bin/tsx", "src/index.ts"]
+    init: true
+    # Time to finish an event step in progress before Docker kills the bot.
+    stop_grace_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -58,7 +64,11 @@ services:
 
   backup:
     <<: *app
-    command: ["pnpm", "--filter", "@tn/backup", "start"]
+    working_dir: /app/apps/backup
+    command: ["/app/node_modules/.bin/tsx", "src/index.ts"]
+    init: true
+    # Time to finish a backup in progress before Docker kills the worker.
+    stop_grace_period: 30s
     volumes:
       - ./config.yml:/config/config.yml:ro
       - ./backups:/backups

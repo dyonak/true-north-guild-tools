@@ -48,8 +48,16 @@ export function startAuditFeed(db: Db, guilds: () => BotContext[]) {
     return fetched;
   };
 
-  const tick = async () => {
-    if (running) return;
+  let current: Promise<void> | null = null;
+  let stopped = false;
+  const tick = () => {
+    if (running || stopped) return current ?? Promise.resolve();
+    current = pass().finally(() => {
+      current = null;
+    });
+    return current;
+  };
+  const pass = async () => {
     running = true;
     try {
       const ready = new Map<number, TextChannel>();
@@ -73,7 +81,10 @@ export function startAuditFeed(db: Db, guilds: () => BotContext[]) {
         for (const batch of packAudit(guildRows)) {
           const ids = batch.map((r) => r.id);
           try {
-            await ready.get(guildId)!.send({ content: batch.map(formatAudit).join("\n"), allowedMentions: { parse: [] } });
+            // The nonce makes a retry of the same batch (after a timeout that
+            // actually went through, or a restart before postedAt was saved)
+            // come back as the message already sent instead of a duplicate.
+            await ready.get(guildId)!.send({ content: batch.map(formatAudit).join("\n"), allowedMentions: { parse: [] }, nonce: auditNonce(ids), enforceNonce: true });
             await db.update(auditLog).set({ postedAt: new Date() }).where(inArray(auditLog.id, ids));
           } catch (err) {
             log.error(`Posting audit entries ${ids.join(", ")} failed`, err);
@@ -91,8 +102,21 @@ export function startAuditFeed(db: Db, guilds: () => BotContext[]) {
       running = false;
     }
   };
-  setInterval(tick, POLL_MS);
+  const timer = setInterval(() => void tick(), POLL_MS);
   void tick();
+  return {
+    /** Stop polling and let a post in progress record that it was posted. */
+    async stop() {
+      stopped = true;
+      clearInterval(timer);
+      await current;
+    },
+  };
+}
+
+/** One nonce per batch (first and last row id), at most 25 characters. */
+export function auditNonce(ids: number[]): string {
+  return `a.${ids[0]!.toString(36)}.${ids[ids.length - 1]!.toString(36)}`;
 }
 
 /** Splits rows (oldest first) into groups whose lines fit in one Discord message. */
