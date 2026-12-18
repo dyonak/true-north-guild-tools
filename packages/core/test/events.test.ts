@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { characters, classes, classGroups, eventSignups, events, eventTemplates, items, members, mobs, type Db } from "@tn/db";
+import { characters, classes, classGroups, eventLoot, eventSignups, events, eventTicks, eventTemplates, items, members, mobs, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   addZonedDays,
@@ -18,7 +18,8 @@ import {
   removeEventLoot,
   autoCloseEvent,
   canEditEvent,
-  cancelEvent,
+  deleteEvent,
+  purgeDeletedEvent,
   createCharacter,
   createEvent,
   discordEventStep,
@@ -246,6 +247,24 @@ describe("events", () => {
     await setTickAttendance(db, a, guild, ev.id, A, [t0.tick.id]);
   });
 
+  it("deletes an event before or after it starts, but not once archived", async () => {
+    const ev = await createEvent(db, recruiter, guild, input());
+    await setSignup(db, a, guild, ev.id, "going", chars.annWar!);
+    await startEvent(db, ev.id, TZ);
+    const t0 = (await recordTick(db, ev.id, 0, [A], 1))!;
+    await addEventLoot(db, officer, guild, ev.id, "Shiny Thing", "Annclr");
+    await deleteEvent(db, recruiter, guild, ev.id);
+    expect((await getEvent(db, ev.id))!.status).toBe("cancelled");
+    // Signups, attendance and items are gone right away.
+    expect(await db.select().from(eventSignups).where(eq(eventSignups.eventId, ev.id))).toEqual([]);
+    expect(await db.select().from(eventTicks).where(eq(eventTicks.id, t0.tick.id))).toEqual([]);
+    expect(await db.select().from(eventLoot).where(eq(eventLoot.eventId, ev.id))).toEqual([]);
+    await expect(deleteEvent(db, officer, guild, ev.id)).rejects.toThrow(/over/);
+    // Once the bot has cleared Discord, the row goes too.
+    await purgeDeletedEvent(db, ev.id);
+    expect(await getEvent(db, ev.id)).toBeUndefined();
+  });
+
   it("lets officers and the event's creator edit it, and nobody else", async () => {
     const ev = await createEvent(db, recruiter, guild, input());
     const otherRecruiter = actorFor("300000000000000009", ["recruiter"], "Rex");
@@ -255,7 +274,7 @@ describe("events", () => {
     expect(canEditEvent(a.access, A, ev)).toBe(false);
     expect(canEditEvent(actorFor(ADMIN, []).access, ADMIN, ev)).toBe(true);
     await expect(updateEvent(db, otherRecruiter, guild, ev.id, input({ title: "Hijack" }))).rejects.toThrow(/officers or the event's creator/);
-    await expect(cancelEvent(db, otherRecruiter, guild, ev.id)).rejects.toThrow(/officers or the event's creator/);
+    await expect(deleteEvent(db, otherRecruiter, guild, ev.id)).rejects.toThrow(/officers or the event's creator/);
     await updateEvent(db, recruiter, guild, ev.id, input({ title: "Renamed" }));
     expect((await getEvent(db, ev.id))!.title).toBe("Renamed");
     await updateEvent(db, officer, guild, ev.id, input({ title: "Officer edit" }));
@@ -553,6 +572,10 @@ describe("event timing", () => {
     // A cancelled event cancels its Discord event before its channel goes.
     expect(nextEventStep({ ...made, status: "cancelled" } as typeof base, on, 0)).toEqual({ kind: "discord_event", action: "cancel" });
     expect(nextEventStep({ ...made, status: "cancelled", discordEventStatus: 4 } as typeof base, on, 0)).toEqual({ kind: "remove_cancelled" });
+    // Deleting a running or ended event deletes its Discord event too; once gone, the channel goes.
+    expect(discordEventStep({ ...made, status: "cancelled", discordEventStatus: 2 } as typeof base, on)).toBe("cancel");
+    expect(discordEventStep({ ...made, status: "cancelled", discordEventStatus: 3 } as typeof base, on)).toBe("cancel");
+    expect(nextEventStep({ ...made, status: "cancelled", discordEventId: "" } as typeof base, on, 0)).toEqual({ kind: "remove_cancelled" });
   });
 });
 

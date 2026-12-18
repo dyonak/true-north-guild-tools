@@ -89,7 +89,6 @@ export default async function EventPage({ params, searchParams }: { params: Prom
 
       {open ? (
         <div className="row" style={{ marginBottom: "1rem" }}>
-          {ev.status === "scheduled" ? <Op id={ev.id} op="cancel" label="Cancel event" confirm="Cancel this event? Its Discord channel is removed." /> : null}
           {ev.seriesId && view.seriesActive ? <Op id={ev.id} op="stop-repeat" label="Stop repeating" confirm="Stop creating this event every week? Weeks already created stay." /> : null}
         </div>
       ) : null}
@@ -315,6 +314,20 @@ export default async function EventPage({ params, searchParams }: { params: Prom
               imageId: ev.imageId,
             }}
           />
+          <div className="panel danger-zone">
+            <h3>Delete event</h3>
+            <p className="danger-warning">
+              ⚠️ Deleting removes <strong>all details for this event</strong>, including every signup, all attendance, and any items recorded for it. Its
+              Discord channel, discussion thread and Discord event are deleted too. <strong>This can&apos;t be undone.</strong>
+            </p>
+            <Op
+              id={ev.id}
+              op="delete"
+              label="Delete event"
+              className="danger"
+              confirm={`Delete ${ev.title}?\n\nThis removes ALL details for this event, including every signup, all attendance, and any items recorded for it, plus its Discord channel, discussion thread and Discord event.\n\nThis can't be undone.`}
+            />
+          </div>
         </>
       ) : null}
     </>

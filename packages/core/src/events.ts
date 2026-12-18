@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
-import { characters, classes, classGroups, eventImages, eventLoot, eventSeries, eventInterestNudges, eventSignups, events, eventTicks, members, tickAttendance, type Tx } from "@tn/db";
+import { attendance, characters, classes, classGroups, dkpLedger, eventImages, eventLoot, eventSeries, eventInterestNudges, eventSignups, events, eventTicks, itemAwards, members, tickAttendance, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, type ClassGroup, type RoleSlot } from "./event-taxonomy";
@@ -407,13 +407,40 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
   });
 }
 
-/** Cancels one occurrence. The bot posts a short summary and removes its channel. */
-export async function cancelEvent(db: Tx, actor: Actor, guild: GuildLike, id: number) {
+/**
+ * Deletes one occurrence, before or after it starts (not once archived).
+ * Signups, attendance and recorded items go at once; the event is marked
+ * cancelled so the bot can delete its Discord channel (with the discussion
+ * thread) and its Discord event, and then removes the row (purgeDeletedEvent).
+ * The audit entry keeps the counts of what was removed.
+ */
+export async function deleteEvent(db: Tx, actor: Actor, guild: GuildLike, id: number) {
   const ev = await requireOpenEvent(db, id);
   requireEditor(guild, actor, ev);
-  if (ev.status !== "scheduled") throw new UserError("Only events that haven't started can be cancelled. It closes on its own 24 hours after it starts.");
-  await db.update(events).set({ status: "cancelled", cancelledAt: new Date(), updatedAt: new Date() }).where(eq(events.id, id));
-  await recordAudit(db, actor, { type: "event", action: "event.cancelled", summary: `${actor.name} cancelled the event ${ev.title}`, entityType: "event", entityId: id });
+  const removed = await db.transaction(async (tx) => {
+    const signups = await tx.delete(eventSignups).where(eq(eventSignups.eventId, id)).returning({ id: eventSignups.id });
+    const ticks = await tx.delete(eventTicks).where(eq(eventTicks.eventId, id)).returning({ id: eventTicks.id });
+    await tx.delete(attendance).where(eq(attendance.eventId, id));
+    await tx.delete(eventInterestNudges).where(eq(eventInterestNudges.eventId, id));
+    const loot = await tx.delete(eventLoot).where(eq(eventLoot.eventId, id)).returning({ name: eventLoot.name });
+    await tx.update(events).set({ status: "cancelled", cancelledAt: new Date(), panelDirtyAt: null, updatedAt: new Date() }).where(eq(events.id, id));
+    return { signups: signups.length, checkpoints: ticks.length, items: loot.map((l) => l.name) };
+  });
+  await recordAudit(db, actor, {
+    type: "event",
+    action: "event.deleted",
+    summary: `${actor.name} deleted the event ${ev.title}${ev.status === "scheduled" ? "" : ` (it was ${ev.status})`}: ${removed.signups} signups, ${removed.checkpoints} attendance checkpoints and ${removed.items.length} items removed`,
+    entityType: "event",
+    entityId: id,
+    before: { title: ev.title, startAt: ev.startAt.toISOString(), status: ev.status, ...removed },
+  });
+}
+
+/** After the bot has deleted a deleted event's Discord channel and Discord event: the row itself goes. */
+export async function purgeDeletedEvent(db: Tx, eventId: number) {
+  await db.update(itemAwards).set({ eventId: null }).where(eq(itemAwards.eventId, eventId));
+  await db.update(dkpLedger).set({ eventId: null }).where(eq(dkpLedger.eventId, eventId));
+  await db.delete(events).where(and(eq(events.id, eventId), eq(events.status, "cancelled")));
 }
 
 /** Stops a weekly event from making more weeks. Events already created stay. */
@@ -829,7 +856,7 @@ export async function eventsNeedingWork(db: Tx) {
   return db
     .select()
     .from(events)
-    .where(or(inArray(events.status, ["scheduled", "live", "closed"]), and(eq(events.status, "cancelled"), or(isNotNull(events.channelId), sql`${events.discordEventId} <> '' and coalesce(${events.discordEventStatus}, 1) < 3`))))
+    .where(inArray(events.status, ["scheduled", "live", "closed", "cancelled"]))
     .orderBy(asc(events.startAt));
 }
 
@@ -863,7 +890,8 @@ export function wantsDiscordEvent(ev: Pick<EventRow, "testMode">, settings: Pick
 export function discordEventStep(ev: EventRow, settings: Pick<GuildSettings, "events">, now = new Date()): DiscordEventAction | null {
   const has = !!ev.discordEventId;
   const st = ev.discordEventStatus ?? DISCORD_EVENT_STATUS.scheduled;
-  if (ev.status === "cancelled") return has && st !== DISCORD_EVENT_STATUS.cancelled && st !== DISCORD_EVENT_STATUS.completed ? "cancel" : null;
+  // A deleted event deletes its Discord event too, whatever state it's in. (Older cancelled ones were only marked cancelled there.)
+  if (ev.status === "cancelled") return has && st !== DISCORD_EVENT_STATUS.cancelled ? "cancel" : null;
   if (ev.status === "archived" || (has && st >= DISCORD_EVENT_STATUS.completed)) return null;
   if (ev.status === "closed") return has ? "complete" : null;
   if (ev.status === "live") return has && st < DISCORD_EVENT_STATUS.active ? "start" : null;
@@ -884,7 +912,8 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
   const discord = discordEventStep(ev, settings, now);
   if (ev.status === "cancelled") {
     if (discord) return { kind: "discord_event", action: discord };
-    return ev.channelId ? { kind: "remove_cancelled" } : null;
+    // Channel (if any) first, then the row itself.
+    return { kind: "remove_cancelled" };
   }
   if (ev.status === "archived") return null;
   const archiveAt = archiveTime(ev, settings).getTime();
@@ -1051,9 +1080,6 @@ export async function releaseInterestNudge(db: Tx, eventId: number, memberId: st
   await db.delete(eventInterestNudges).where(and(eq(eventInterestNudges.eventId, eventId), eq(eventInterestNudges.memberId, memberId)));
 }
 
-export async function markCancelledRemoved(db: Tx, eventId: number) {
-  await db.update(events).set({ channelId: null, threadId: null, panelMessageId: null }).where(eq(events.id, eventId));
-}
 
 /** A member's own checkpoints at an event (for the My attendance picker). */
 export async function myTickIds(db: Tx, eventId: number, memberId: string) {
