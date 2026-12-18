@@ -270,7 +270,7 @@ function RestoreFromDrive({ tz, phrase }: { tz: string; phrase: string }) {
   const [files, setFiles] = useState<DriveFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    fetch("/api/drive/backups")
+    fetch("/api/drive/files")
       .then(async (r) => {
         const body = await r.json();
         if (!r.ok) throw new Error(body.error ?? "Couldn't list Drive backups.");
