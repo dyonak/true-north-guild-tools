@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
 import { events, eventTemplates, mobs, type Tx } from "@tn/db";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
@@ -20,13 +20,13 @@ function requireMember(guild: GuildLike, actor: Actor) {
   if (!actor.access?.isGuildMember) throw new PermissionError("Only guild applicants and members can use this.");
 }
 
-/** Active mobs for autocomplete: names starting with the text first. */
-export async function suggestMobs(db: Tx, text: string, limit = 25) {
+/** Active mobs for autocomplete: names starting with the text first. `timed` keeps only mobs with a respawn time (for /tod). */
+export async function suggestMobs(db: Tx, text: string, limit = 25, { timed = false }: { timed?: boolean } = {}) {
   const q = text.trim().replace(/[%_\\]/g, "");
   return db
     .select({ id: mobs.id, name: mobs.name })
     .from(mobs)
-    .where(and(eq(mobs.active, true), q ? ilike(mobs.name, `%${q}%`) : undefined))
+    .where(and(eq(mobs.active, true), q ? ilike(mobs.name, `%${q}%`) : undefined, timed ? isNotNull(mobs.respawnMinutes) : undefined))
     .orderBy(sql`case when lower(${mobs.name}) like ${`${q.toLowerCase()}%`} then 0 else 1 end`, mobs.name)
     .limit(limit);
 }
@@ -61,6 +61,7 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
   requireMember(guild, actor);
   if (!Number.isInteger(minutesAgo) || minutesAgo < 0 || minutesAgo > MAX_TOD_MINUTES_AGO) throw new UserError(`Minutes ago must be 0 to ${MAX_TOD_MINUTES_AGO}.`);
   const mob = await mobByName(db, mobName);
+  if (mob.respawnMinutes === null) throw new UserError(`${mob.name} has no respawn time, so it has no timer. Officers set one in Admin > Taxonomy > Mobs.`);
   const at = new Date(Date.now() - minutesAgo * 60_000);
   await db.update(mobs).set({ lastDeathAt: at, lastDeathBy: actor.discordId, isUp: false, updatedAt: new Date() }).where(eq(mobs.id, mob.id));
   const ev = await openMobEvent(db, mob.id);
@@ -86,6 +87,9 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
  */
 export async function inferTod(db: Tx, ev: EventRow, source: Exclude<TodSource, "tod">, at = new Date()): Promise<Date | null> {
   if (!ev.mobId || ev.todAt) return null;
+  // Only mobs with a respawn time keep a timer.
+  const [mob] = await db.select({ respawnMinutes: mobs.respawnMinutes }).from(mobs).where(eq(mobs.id, ev.mobId));
+  if (mob?.respawnMinutes == null) return null;
   const [updated] = await db
     .update(events)
     .set({ todAt: at, todSource: source, panelDirtyAt: new Date() })
