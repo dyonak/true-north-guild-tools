@@ -99,6 +99,13 @@
       "when": 1797555840520,
       "tag": "0013_restart_safety",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797623902484,
+      "tag": "0014_event_min_level",
+      "breakpoints": true
     }
   ]
 }

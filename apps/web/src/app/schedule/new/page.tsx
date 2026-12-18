@@ -44,6 +44,7 @@ export default async function NewEventPage() {
           voiceChannelId: null,
           roleSlots: [],
           signupCap: null,
+          minLevel: null,
           groupOverrides: {},
           imageId: null,
         }}

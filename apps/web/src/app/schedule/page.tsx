@@ -60,6 +60,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       tentative: sum(e.id, (c) => c.status === "tentative"),
       waitlist: sum(e.id, (c) => c.waitlisted),
       cap: e.signupCap,
+      minLevel: e.minLevel,
       roles: ((e.roleSlots as RoleSlot[]) ?? []).map((r) => ({
         name: groups.find((g) => g.id === r.groupId)?.name ?? "Role",
         going: sum(e.id, (c) => c.status === "going" && !c.waitlisted && c.groupId === r.groupId),

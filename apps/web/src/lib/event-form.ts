@@ -36,6 +36,12 @@ export function readCap(fd: FormData): number | null {
   return n;
 }
 
+/** Reads the optional minLevel field (blank = no minimum). */
+export function readMinLevel(fd: FormData): number | null {
+  const v = str(fd, "minLevel");
+  return v ? Number(v) : null;
+}
+
 /** Reads override.<classId> = groupId fields (blank = use Taxonomy). */
 export function readGroupOverrides(fd: FormData): Record<string, number> {
   const out: Record<string, number> = {};

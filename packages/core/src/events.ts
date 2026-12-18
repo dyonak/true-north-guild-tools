@@ -71,6 +71,8 @@ export interface EventConfig {
   voiceChannelId: string | null;
   roleSlots: RoleSlot[];
   signupCap: number | null;
+  /** Optional minimum character level, 40 to 60. */
+  minLevel?: number | null;
   /** class id → class group id, for this event only. */
   groupOverrides: Record<string, number>;
   /** Cover image for the Discord event. Undefined when changing an event = keep the current one. */
@@ -80,6 +82,25 @@ export interface EventConfig {
 export interface EventInput extends EventConfig {
   startAt: Date;
   repeatWeekly?: boolean;
+}
+
+export const MIN_LEVEL_CHOICES = Array.from({ length: 21 }, (_, i) => 40 + i);
+
+function cleanMinLevel(v: number | null | undefined): number | null {
+  if (v === null || v === undefined) return null;
+  if (!MIN_LEVEL_CHOICES.includes(v)) throw new UserError("The minimum level must be between 40 and 60.");
+  return v;
+}
+
+/**
+ * Whether a signup's character looks under the event's minimum level: "low"
+ * when its roster level is below it, "missing" when the roster has no level.
+ * The signup still counts; the member is only told to check their roster.
+ */
+export function minLevelWarning(ev: { minLevel: number | null }, level: number | null | undefined): "low" | "missing" | null {
+  if (ev.minLevel === null) return null;
+  if (level === null || level === undefined) return "missing";
+  return level < ev.minLevel ? "low" : null;
 }
 
 async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
@@ -107,6 +128,7 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
     voiceChannelId: input.voiceChannelId || null,
     roleSlots: await cleanRoleSlots(db, input.roleSlots),
     signupCap: cleanCap(input.signupCap),
+    minLevel: cleanMinLevel(input.minLevel),
     groupOverrides: overrides,
     imageId: input.imageId,
   };
@@ -121,6 +143,7 @@ function configColumns(c: EventConfig) {
     voiceChannelId: c.voiceChannelId,
     roleSlots: c.roleSlots,
     signupCap: c.signupCap,
+    minLevel: c.minLevel ?? null,
     groupOverrides: c.groupOverrides,
     ...(c.imageId !== undefined ? { imageId: c.imageId } : {}),
   };
@@ -329,6 +352,10 @@ export interface SignupResult {
   characterName: string | null;
   groupName: string | null;
   promoted: string[];
+  /** The character looks under the event's minimum level (the signup still counts). */
+  levelWarning: "low" | "missing" | null;
+  minLevel: number | null;
+  characterLevel: number | null;
 }
 
 /** A member's current answer for an event, if any. */
@@ -350,11 +377,11 @@ export async function setSignup(db: Tx, actor: Actor, guild: GuildLike, eventId:
     if (!ev) throw new UserError("Event not found.");
     if (ev.status !== "scheduled" && ev.status !== "live") throw new UserError("Signups for this event are closed.");
 
-    let character: { id: number; name: string; classId: number | null } | undefined;
+    let character: { id: number; name: string; classId: number | null; level: number | null } | undefined;
     if (status !== "declined") {
       if (characterId === null) throw new UserError("Pick a character.");
       [character] = await tx
-        .select({ id: characters.id, name: characters.name, classId: characters.classId })
+        .select({ id: characters.id, name: characters.name, classId: characters.classId, level: characters.level })
         .from(characters)
         .where(and(eq(characters.id, characterId), eq(characters.memberId, memberId)));
       if (!character) throw new UserError("That isn't one of your characters.");
@@ -391,7 +418,16 @@ export async function setSignup(db: Tx, actor: Actor, guild: GuildLike, eventId:
       before: existing ? { status: existing.status, characterId: existing.characterId } : undefined,
       after: { status, characterId: character?.id ?? null, waitlisted: mine!.waitlisted },
     });
-    return { status, waitlisted: mine!.waitlisted, characterName: character?.name ?? null, groupName, promoted: changes.promoted.filter((m) => m !== memberId) };
+    return {
+      status,
+      waitlisted: mine!.waitlisted,
+      characterName: character?.name ?? null,
+      groupName,
+      promoted: changes.promoted.filter((m) => m !== memberId),
+      levelWarning: character && status !== "declined" ? minLevelWarning(ev, character.level) : null,
+      minLevel: ev.minLevel,
+      characterLevel: character?.level ?? null,
+    };
   });
 }
 
@@ -783,6 +819,7 @@ export async function startEvent(db: Tx, eventId: number, timezone: string): Pro
         voiceChannelId: c.voiceChannelId ?? series.voiceChannelId,
         roleSlots: c.roleSlots ?? [],
         signupCap: c.signupCap ?? null,
+        minLevel: c.minLevel ?? null,
         groupOverrides: c.groupOverrides ?? {},
         imageId: c.imageId ?? null,
         startAt: next,

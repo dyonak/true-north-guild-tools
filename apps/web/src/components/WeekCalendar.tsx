@@ -35,6 +35,7 @@ export interface CalendarItem {
   tentative?: number;
   waitlist?: number;
   cap?: number | null;
+  minLevel?: number | null;
   roles?: CalendarRole[];
 }
 
@@ -266,6 +267,12 @@ function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () =>
             <>
               <dt>Mob</dt>
               <dd>{it.mobName}</dd>
+            </>
+          ) : null}
+          {it.minLevel ? (
+            <>
+              <dt>Level</dt>
+              <dd>{it.minLevel}+</dd>
             </>
           ) : null}
           {it.location ? (
