@@ -168,9 +168,12 @@ export async function listEventLoot(db: Tx, eventId: number): Promise<LootRow[]>
   return db.select().from(eventLoot).where(eq(eventLoot.eventId, eventId)).orderBy(asc(eventLoot.createdAt), asc(eventLoot.id));
 }
 
-/** The event whose channel this is (its discussion thread doesn't count). */
+/** The event whose channel or discussion thread this is. Any other channel or thread has none. */
 export async function eventForChannel(db: Tx, channelId: string) {
-  const [ev] = await db.select().from(events).where(eq(events.channelId, channelId));
+  const [ev] = await db
+    .select()
+    .from(events)
+    .where(or(eq(events.channelId, channelId), eq(events.threadId, channelId)));
   return ev;
 }
 

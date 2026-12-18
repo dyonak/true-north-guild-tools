@@ -95,7 +95,7 @@ const EVENTS_SECTION: GuideSection = {
     },
     {
       command: "/item add",
-      what: "Record an item that dropped and the character who won it. Use it in the event's channel while the event is active. Officers and the event's creator only.",
+      what: "Record an item that dropped and the character who won it. Use it in the event's discussion thread (or channel) while the event is active; it doesn't work anywhere else. Officers and the event's creator only.",
       example: "/item add item:Robe of Shifting Sand character:Thorin",
       note: "Paste a wiki link instead of a name to add a new item to the item list. Items lock when the event closes.",
     },
