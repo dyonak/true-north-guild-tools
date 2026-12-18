@@ -18,6 +18,7 @@ import {
 } from "discord.js";
 import {
   archiveTime,
+  inferTod,
   autoCloseEvent,
   AUTO_CLOSE_HOURS,
   markEventNotice,
@@ -96,6 +97,11 @@ const DISCORD_EVENT_HOURS = 4;
 const unix = (d: Date) => Math.floor(d.getTime() / 1000);
 const clip = (s: string, n = 1024) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/** How to record a time of death, for batphone events. */
+export function todInstructions(mob: string) {
+  return `☠️ When **${mob}** dies, record the time of death: \`/tod mob:${mob}\` (add \`minutes_ago:5\` if it died a few minutes ago). If an item is recorded with \`/item add\` first, that time is used.`;
+}
+
 // ---------------------------------------------------------------------------
 // The pinned panel
 // ---------------------------------------------------------------------------
@@ -109,6 +115,13 @@ export function renderPanel(view: EventView, ctx: BotContext) {
   if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   else if (ev.status === "live") lines.push(`**Active** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/item add\`.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
+  if (ev.mobId) {
+    lines.push(
+      ev.todAt
+        ? `☠️ Time of death <t:${unix(ev.todAt)}:f>${ev.todSource === "item" ? " (from the first item)" : ev.todSource === "close" ? " (rough, from the close)" : ""}`
+        : `☠️ No time of death yet: \`/tod mob:${view.mobName ?? ev.title}\``,
+    );
+  }
   if (ev.description) lines.push("", ev.description);
 
   const embed = new EmbedBuilder()
@@ -199,6 +212,12 @@ export class EventRunner {
     log.warn(`[${this.ctx.guild.slug}] ${msg}`);
   }
 
+  /** Runs a pass now (after the one in progress), e.g. so a /pop event's channel exists before the batphone goes out. */
+  async runNow() {
+    if (this.busy) await this.busy;
+    await this.tick();
+  }
+
   async tick() {
     if (this.busy || this.stopping || this.ctx.guild.settings.features.events === "off") return;
     const run = (async () => {
@@ -250,6 +269,7 @@ export class EventRunner {
       else if (step.kind === "close_warning") await this.warnClose(ev);
       else if (step.kind === "close_notice") await this.closeNotice(ev);
       else if (step.kind === "no_show_ping") await this.pingNoShows(ev);
+      else if (step.kind === "tod_note") await this.todNote(ev);
       const next = await this.ctx.run((db) => getEvent(db, ev.id));
       if (!next) return;
       // Stop if a step couldn't make progress (missing category, Discord error).
@@ -417,11 +437,22 @@ export class EventRunner {
     await this.ctx.run((db) => markEventNotice(db, ev.id, "closeWarned"));
   }
 
-  /** Once closed (by hand or on its own): items lock, attendance stays editable. */
+  /** A batphone event: remind the raid how to record the time of death. */
+  private async todNote(ev: EventRow) {
+    const channel = await this.channelOf(ev);
+    const mob = ev.mobId ? (await this.ctx.run((db) => eventView(db, ev.id)))?.mobName ?? ev.title : ev.title;
+    await post(channel, todInstructions(mob), [], messageNonce("d", ev.id));
+    await this.ctx.run((db) => markEventNotice(db, ev.id, "todNote"));
+  }
+
+  /** Once closed (by hand or on its own): items lock, attendance stays editable. A mob event with no time of death takes the close time. */
   private async closeNotice(ev: EventRow) {
     const channel = await this.channelOf(ev);
     const archiveAt = archiveTime(ev, this.ctx.guild.settings);
-    await post(channel, `🔒 **${ev.title}** is closed. Items are now locked. You can still fix your attendance with **My attendance** in the panel until the event is archived <t:${unix(archiveAt)}:R>.`, [], messageNonce("c", ev.id));
+    const rough = await this.ctx.run((db) => inferTod(db, ev, "close", ev.closedAt ?? new Date()));
+    const mob = rough ? ((await this.ctx.run((db) => eventView(db, ev.id)))?.mobName ?? ev.title) : null;
+    const todLine = rough && mob ? `\n⚠️ Nobody recorded a time of death, so a rough one was set from the close: <t:${unix(rough)}:f>. If you know the real time, use \`/tod mob:${mob} minutes_ago:<minutes>\`.` : "";
+    await post(channel, `🔒 **${ev.title}** is closed. Items are now locked. You can still fix your attendance with **My attendance** in the panel until the event is archived <t:${unix(archiveAt)}:R>.${todLine}`, [], messageNonce("c", ev.id));
     await this.ctx.run((db) => markEventNotice(db, ev.id, "closeNotice"));
   }
 

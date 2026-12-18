@@ -617,6 +617,14 @@ export const events = pgTable("events", {
   closeNoticeAt: ts("close_notice_at"),
   /** Signups missing from attendance were pinged ahead of the archive. */
   noShowPingedAt: ts("no_show_pinged_at"),
+  /** Made by /pop with the batphone sent: a mob that just spawned. */
+  batphone: boolean("batphone").notNull().default(false),
+  /** The "record the time of death" note was posted in the channel. */
+  todNoteAt: ts("tod_note_at"),
+  /** Time of death of the event's mob, and how it was set: tod (the command), item (first item recorded), close (closed with none). */
+  todAt: ts("tod_at"),
+  todBy: discordId("tod_by"),
+  todSource: text("tod_source"),
   cancelledAt: ts("cancelled_at"),
   archivedAt: ts("archived_at"),
   /** The archive synopsis was posted (so a retry after a failed channel delete or a restart doesn't post it twice). */

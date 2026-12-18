@@ -42,7 +42,8 @@ export async function handleItem(ctx: BotContext, interaction: ChatInputCommandI
     const r = await ctx.run((db) => addEventLoot(db, actor, ctx.guild, ev.id, raw, character, wiki));
     const name = r.loot.url ? `[${r.loot.name}](<${r.loot.url}>)` : `**${r.loot.name}**`;
     const note = r.added ? (wiki?.error ? ` Added to the item list, but its stats couldn't be read: ${wiki.error}` : " Added to the item list.") : r.known ? "" : " (Not in the item list; kept as typed.)";
-    const content = `💰 ${name} went to **${r.loot.characterName}** <@${r.loot.memberId}> at ${ev.title}.${note}`;
+    const tod = r.todSet ? ` ☠️ Time of death set to <t:${Math.floor(r.todSet.getTime() / 1000)}:t> from this first item (fix it with \`/tod\` if needed).` : "";
+    const content = `💰 ${name} went to **${r.loot.characterName}** <@${r.loot.memberId}> at ${ev.title}.${note}${tod}`;
     if (interaction.deferred) await interaction.editReply({ content, allowedMentions: { parse: [] } });
     else await interaction.reply({ content, allowedMentions: { parse: [] } });
   } else {

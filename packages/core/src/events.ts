@@ -448,8 +448,10 @@ export async function autoCloseEvent(db: Tx, id: number) {
   return ev;
 }
 
-export async function markEventNotice(db: Tx, id: number, notice: "closeWarned" | "closeNotice" | "noShowPinged") {
-  const col = notice === "closeWarned" ? { closeWarnedAt: new Date() } : notice === "closeNotice" ? { closeNoticeAt: new Date() } : { noShowPingedAt: new Date() };
+export async function markEventNotice(db: Tx, id: number, notice: "closeWarned" | "closeNotice" | "noShowPinged" | "todNote") {
+  const now = new Date();
+  const col =
+    notice === "closeWarned" ? { closeWarnedAt: now } : notice === "closeNotice" ? { closeNoticeAt: now } : notice === "todNote" ? { todNoteAt: now } : { noShowPingedAt: now };
   await db.update(events).set(col).where(eq(events.id, id));
 }
 
@@ -760,13 +762,14 @@ export interface EventView {
   ticks: { id: number; idx: number; label: string; takenAt: Date; voiceCount: number; attendees: { memberId: string; name: string; source: string }[] }[];
   seriesActive: boolean;
   typeName: string | null;
+  mobName: string | null;
   loot: { id: number; name: string; url: string | null; itemId: number | null; characterName: string | null; memberId: string | null; addedBy: string | null; createdAt: Date }[];
 }
 
 export async function eventView(db: Tx, eventId: number): Promise<EventView | null> {
   const ev = await getEvent(db, eventId);
   if (!ev) return null;
-  const [groups, signupRows, ticks, attendance, series, type, loot] = await Promise.all([
+  const [groups, signupRows, ticks, attendance, series, type, loot, mob] = await Promise.all([
     listClassGroups(db, { includeInactive: true, eventId }),
     db
       .select({
@@ -799,6 +802,7 @@ export async function eventView(db: Tx, eventId: number): Promise<EventView | nu
     ev.seriesId ? db.select({ active: eventSeries.active }).from(eventSeries).where(eq(eventSeries.id, ev.seriesId)) : Promise.resolve([]),
     ev.templateId ? getEventType(db, ev.templateId) : Promise.resolve(undefined),
     db.select().from(eventLoot).where(eq(eventLoot.eventId, eventId)).orderBy(asc(eventLoot.createdAt), asc(eventLoot.id)),
+    ev.mobId ? getMob(db, ev.mobId) : Promise.resolve(undefined),
   ]);
   return {
     event: ev,
@@ -808,6 +812,7 @@ export async function eventView(db: Tx, eventId: number): Promise<EventView | nu
     ticks: ticks.map((t) => ({ ...t, label: t.missed ? `${tickLabel(t.idx)} (missed)` : tickLabel(t.idx), attendees: attendance.filter((a) => a.tickId === t.id) })),
     seriesActive: !!series[0]?.active,
     typeName: type?.name ?? null,
+    mobName: mob?.name ?? null,
     loot: loot.map((l) => ({ id: l.id, name: l.name, url: l.url, itemId: l.itemId, characterName: l.characterName, memberId: l.memberId, addedBy: l.addedBy, createdAt: l.createdAt })),
   };
 }
@@ -851,6 +856,7 @@ export type EventStep =
   | { kind: "auto_close" }
   | { kind: "close_notice" }
   | { kind: "no_show_ping" }
+  | { kind: "tod_note" }
   | { kind: "discord_event"; action: DiscordEventAction };
 
 /** What to do to an event's Discord event (the server's Events list). */
@@ -899,6 +905,7 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
   // as it exists, so a restart part way through finishes the set instead of
   // starting a second channel.
   if (!ev.channelId || !ev.panelMessageId || !ev.threadId) return { kind: "channel" };
+  if (ev.batphone && !ev.todNoteAt && (ev.status === "scheduled" || ev.status === "live")) return { kind: "tod_note" };
   if (ev.status === "scheduled") {
     if (t >= start) return { kind: "start" };
     const lead = ev.reminderMinutes ?? settings.events.reminderMinutes;
