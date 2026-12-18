@@ -1,4 +1,9 @@
-type GuideCommand = { command: string; what: string; example: string; note?: string };
+type GuideCommand = {
+  command: string;
+  what: string;
+  example: string;
+  note?: string;
+};
 type GuideSection = { title: string; commands: GuideCommand[] };
 
 /** Every slash command the bot registers, with a usage example. Keep in sync with apps/bot/src/commands. */
@@ -36,7 +41,8 @@ const GUIDE: GuideSection[] = [
       {
         command: "/character skill set",
         what: "Set a tradeskill value on a character. Setting it again overwrites the old value.",
-        example: "/character skill set character:Thorin skill:Carpentry value:186",
+        example:
+          "/character skill set character:Thorin skill:Carpentry value:186",
       },
       {
         command: "/character skill remove",
@@ -126,6 +132,17 @@ const EVENTS_SECTION: GuideSection = {
       example: "/batphone message:Train to Wyrm Lair in 10, bring fire resist",
     },
     {
+      command: "/event list",
+      what: "Shows running events, events starting in the next 24 hours, and mobs that are up or will be in their spawn window in that time. Only you see it.",
+      example: "/event list",
+      note: "Spawn windows come from a mob's last time of death (/tod) and its respawn ± variance in Taxonomy.",
+    },
+    {
+      command: "/event type",
+      what: "Changes the event's type, for example a Single Raid Event from a batphone that turned into an hourly raid. Use it in the event's discussion thread. Officers, the event's creator, or whoever sent the batphone.",
+      example: "/event type type:Hourly Raid",
+    },
+    {
       command: "Event closing",
       what: "Events close on their own 24 hours after they start; there's no close button. Signups and items lock, and people can still fix their attendance until the event is archived.",
       example: "The bot warns in the event channel 3 hours before it closes",
@@ -140,8 +157,10 @@ export function DiscordGuide({ showEvents = false }: { showEvents?: boolean }) {
     <div className="panel">
       <h2 style={{ marginTop: 0 }}>Discord guide</h2>
       <p className="muted">
-        These commands work in any channel, and only you see the bot&apos;s reply. Start typing a command and Discord
-        suggests the options; character, class, race, skill, and key names autocomplete as you type. You can change your own characters; officers can change anyone&apos;s.
+        These commands work in any channel, and only you see the bot&apos;s
+        reply. Start typing a command and Discord suggests the options;
+        character, class, race, skill, and key names autocomplete as you type.
+        You can change your own characters; officers can change anyone&apos;s.
       </p>
       {sections.map((section) => (
         <section key={section.title} className="guide-section">
@@ -167,7 +186,9 @@ export function DiscordGuide({ showEvents = false }: { showEvents?: boolean }) {
                   </td>
                   <td>
                     {c.what}
-                    {c.note ? <div className="muted small">{c.note}</div> : null}
+                    {c.note ? (
+                      <div className="muted small">{c.note}</div>
+                    ) : null}
                   </td>
                   <td>
                     <code>{c.example}</code>

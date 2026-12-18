@@ -6,6 +6,7 @@ import { listGuildBotTokens, listServedGuilds, type Db, type GuildContext } from
 import { autocompleteCharacter, handleCharacter } from "./commands/character";
 import { commandPayload } from "./commands/index";
 import { autocompleteItem, handleItem } from "./commands/item";
+import { autocompleteEventType, handleEvent } from "./commands/event";
 import { autocompleteMob, handleBatphone, handlePop, handleTod } from "./commands/pop";
 import { autocompleteWho, handleWho, handleWhoSelect, WHO_SELECT_ID } from "./commands/who";
 import { BotContext } from "./context";
@@ -282,6 +283,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "who") await autocompleteWho(ctx, interaction);
       else if (interaction.commandName === "item") await autocompleteItem(ctx, interaction);
       else if (interaction.commandName === "pop" || interaction.commandName === "tod") await autocompleteMob(ctx, interaction);
+      else if (interaction.commandName === "event") await autocompleteEventType(ctx, interaction);
       return;
     }
     if (interaction.isChatInputCommand()) {
@@ -291,6 +293,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events);
       else if (interaction.commandName === "batphone") await handleBatphone(ctx, interaction);
       else if (interaction.commandName === "item") await handleItem(ctx, interaction, (id) => events?.redrawSoon(id) ?? Promise.resolve());
+      else if (interaction.commandName === "event") await handleEvent(ctx, interaction, (id) => events?.redrawSoon(id) ?? Promise.resolve());
       return;
     }
     if (interaction.isStringSelectMenu() && interaction.customId === WHO_SELECT_ID) {
