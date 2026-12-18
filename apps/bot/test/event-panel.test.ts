@@ -81,3 +81,18 @@ describe("level note", () => {
     expect(levelNote({ ...base, levelWarning: null }, "https://x.test")).toBeNull();
   });
 });
+
+describe("item card", () => {
+  it("shows slot, flags, stats, classes and sources", async () => {
+    const { itemEmbed } = await import("../src/commands/item");
+    const e = itemEmbed({
+      id: 1, name: "Robe of Shifting Sand", wikiUrl: "https://monstersandmemories.wiki/items/robe-of-shifting-sand", imageUrl: null, slot: "Chest",
+      flags: ["MAGIC"], stats: [{ label: "AC", value: "12" }, { label: "INT", value: "+5" }], usableClasses: ["Wizard"], dropSources: ["Lord Ga'Duuz"],
+      statsFetchedAt: new Date(), statsError: null, createdAt: new Date(), updatedAt: new Date(),
+    }).toJSON();
+    expect(e.url).toContain("robe-of-shifting-sand");
+    expect(e.description).toContain("**Slot:** Chest");
+    expect(e.fields!.map((f) => f.name)).toEqual(["AC", "INT", "Usable by", "Drops from"]);
+    expect(e.footer).toBeUndefined();
+  });
+});
