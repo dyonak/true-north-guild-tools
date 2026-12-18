@@ -42,6 +42,8 @@ export interface DriveState {
   connectedBy: string;
   connectedAt: string;
   email?: string;
+  /** Set once the folder exists and a test write and delete passed; uploads wait for it. */
+  verifiedAt?: string;
 }
 export const DRIVE_STATE_KEY = "google_drive";
 
