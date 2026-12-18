@@ -238,7 +238,17 @@ export class EventRunner {
     });
     // Only the bot posts in the event channel, so the panel stays on top; people talk in the thread.
     await channel.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: false, SendMessagesInThreads: true, CreatePublicThreads: false, CreatePrivateThreads: false });
-    await channel.permissionOverwrites.edit(guild.members.me!, { SendMessages: true, ManageMessages: true, ManageThreads: true });
+    // The bot keeps full use of its channel even inside a hidden category.
+    await channel.permissionOverwrites.edit(guild.members.me!, {
+      ViewChannel: true,
+      ReadMessageHistory: true,
+      SendMessages: true,
+      EmbedLinks: true,
+      ManageMessages: true,
+      ManageThreads: true,
+      CreatePublicThreads: true,
+      SendMessagesInThreads: true,
+    });
     const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
     const panel = await channel.send(renderPanel(view, this.ctx));
     await panel.pin().catch(() => {});
@@ -264,9 +274,13 @@ export class EventRunner {
     if (!channel || !ev.panelMessageId) return;
     const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
     try {
-      const msg = await channel.messages.fetch(ev.panelMessageId);
-      await msg.edit(renderPanel(view, this.ctx));
-    } catch {
+      // Edit by id: no fetch, so no extra request and no need for Read Message History.
+      await channel.messages.edit(ev.panelMessageId, renderPanel(view, this.ctx));
+    } catch (err) {
+      // Only post a new panel when the old one is really gone (deleted by hand).
+      // Anything else (a timeout, a rate limit, a permission problem) is retried
+      // on the next pass instead of leaving a second panel in the channel.
+      if ((err as { code?: number }).code !== 10008) throw err; // Unknown Message
       const msg = await channel.send(renderPanel(view, this.ctx));
       await msg.pin().catch(() => {});
       await this.ctx.run((db) => setEventDiscord(db, ev.id, { panelMessageId: msg.id }));
