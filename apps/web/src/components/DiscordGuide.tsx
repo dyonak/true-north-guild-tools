@@ -94,8 +94,19 @@ const EVENTS_SECTION: GuideSection = {
       example: "Click My attendance, tick On time and Hour 1",
     },
     {
+      command: "/item add",
+      what: "Record an item that dropped and the character who won it. Use it in the event's channel or discussion thread while the event is active. Officers and the event's creator only.",
+      example: "/item add item:Robe of Shifting Sand character:Thorin",
+      note: "Paste a wiki link instead of a name to add a new item to the item list. Items lock when the event closes.",
+    },
+    {
+      command: "/item remove",
+      what: "Take back an item recorded by mistake, while the event is still active.",
+      example: "/item remove entry:Robe of Shifting Sand → Thorin",
+    },
+    {
       command: "Close event",
-      what: "Stops signups once the event is over. Officers and the event's creator only.",
+      what: "Stops signups once the event is over. Officers and the event's creator only. Events also close on their own 24 hours after they start.",
       example: "Click Close event",
       note: "Chat about an event in its discussion thread; only the bot posts in the event channel.",
     },

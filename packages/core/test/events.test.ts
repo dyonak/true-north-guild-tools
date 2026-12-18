@@ -1,9 +1,15 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { characters, classGroups, eventSignups, members, type Db } from "@tn/db";
+import { characters, classes, classGroups, eventSignups, events, items, members, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   addZonedDays,
+  addEventLoot,
+  customRolesOf,
+  listEventLoot,
+  noShowMemberIds,
+  removeEventLoot,
+  autoCloseEvent,
   canEditEvent,
   cancelEvent,
   closeEvent,
@@ -250,6 +256,74 @@ describe("events", () => {
     expect((await getEvent(db, ev.id))!.title).toBe("Officer edit");
   });
 
+  it("records items with the winner while active, and locks them once closed", async () => {
+    const ev = await createEvent(db, recruiter, guild, input());
+    await db.insert(items).values({ name: "Robe of Shifting Sand", wikiUrl: "https://monstersandmemories.wiki/items/robe-of-shifting-sand" });
+    await expect(addEventLoot(db, recruiter, guild, ev.id, "Robe of Shifting Sand", "Annclr")).rejects.toThrow(/once the event has started/);
+    await startEvent(db, ev.id, TZ);
+    await expect(addEventLoot(db, a, guild, ev.id, "Robe of Shifting Sand", "Annclr")).rejects.toThrow(/officers or the event's creator/);
+    await expect(addEventLoot(db, recruiter, guild, ev.id, "Robe of Shifting Sand", "Nobody")).rejects.toThrow(/no character called Nobody/);
+    const known = await addEventLoot(db, recruiter, guild, ev.id, "robe of shifting sand", "annclr");
+    expect(known.loot).toMatchObject({ name: "Robe of Shifting Sand", characterName: "Annclr", memberId: A, url: "https://monstersandmemories.wiki/items/robe-of-shifting-sand" });
+    const byLink = await addEventLoot(db, officer, guild, ev.id, "https://monstersandmemories.wiki/items/robe-of-shifting-sand/", "Bodru");
+    expect(byLink.loot.itemId).toBe(known.loot.itemId);
+    // A new wiki link becomes an item, named from the page.
+    const fresh = await addEventLoot(db, officer, guild, ev.id, "https://monstersandmemories.wiki/items/dusty-dragon-scale", "Cywiz", { name: "Dusty Dragon Scale", info: { slot: "Primary", flags: ["MAGIC"], stats: [], usableClasses: [] } });
+    expect(fresh.added).toBe(true);
+    const [scale] = await db.select().from(items).where(eq(items.name, "Dusty Dragon Scale"));
+    expect(scale).toMatchObject({ slot: "Primary", flags: ["MAGIC"] });
+    const typed = await addEventLoot(db, officer, guild, ev.id, "Mystery  Gem", "Cywiz");
+    expect(typed.loot).toMatchObject({ itemId: null, name: "Mystery Gem" });
+    await removeEventLoot(db, officer, guild, typed.loot.id);
+    expect((await listEventLoot(db, ev.id)).map((l) => l.name)).toEqual(["Robe of Shifting Sand", "Robe of Shifting Sand", "Dusty Dragon Scale"]);
+    expect((await eventView(db, ev.id))!.loot).toHaveLength(3);
+    await autoCloseEvent(db, ev.id);
+    expect((await getEvent(db, ev.id))!.status).toBe("closed");
+    await expect(addEventLoot(db, officer, guild, ev.id, "Mystery Gem", "Cywiz")).rejects.toThrow(/loot is locked/);
+    await expect(removeEventLoot(db, officer, guild, known.loot.id)).rejects.toThrow(/loot is locked/);
+    expect(eventSynopsis((await eventView(db, ev.id))!, TZ).join("\n")).toContain("Robe of Shifting Sand](<https://monstersandmemories.wiki/items/robe-of-shifting-sand>) → Annclr");
+  });
+
+  it("finds people who said Going but aren't on any attendance checkpoint", async () => {
+    const ev = await createEvent(db, officer, guild, input());
+    await setSignup(db, a, guild, ev.id, "going", chars.annWar!);
+    await setSignup(db, b, guild, ev.id, "going", chars.boDruid!);
+    await setSignup(db, c, guild, ev.id, "tentative", chars.cyWiz!);
+    await startEvent(db, ev.id, TZ);
+    await recordTick(db, ev.id, 0, [A], 1);
+    expect(await noShowMemberIds(db, ev.id)).toEqual([B]);
+  });
+
+  it("keeps a custom role on its event only, fills it by class, and lets it be renamed and removed", async () => {
+    const druid = (await db.select().from(classes).where(eq(classes.name, "Druid")))[0]!.id;
+    const ev = await createEvent(db, officer, guild, input({ customRoles: [{ name: "Pullers", classIds: [druid], required: 1, allowed: 2 }] }));
+    const groups = await listClassGroups(db, { eventId: ev.id });
+    const pullers = groups.find((g) => g.name === "Pullers")!;
+    expect(pullers.eventId).toBe(ev.id);
+    expect((await listClassGroups(db)).some((g) => g.name === "Pullers")).toBe(false);
+    expect(customRolesOf((await getEvent(db, ev.id))!, groups)).toEqual([{ id: pullers.id, name: "Pullers", classIds: [druid], required: 1, allowed: 2 }]);
+    await setSignup(db, b, guild, ev.id, "going", chars.boDruid!);
+    let view = (await eventView(db, ev.id))!;
+    expect(view.signups.find((s) => s.memberId === B)!.groupId).toBe(pullers.id);
+    // Another event can use the same name.
+    await createEvent(db, officer, guild, input({ customRoles: [{ name: "Pullers", classIds: [druid], required: 0, allowed: null }] }));
+    // A taxonomy name is taken.
+    await expect(createEvent(db, officer, guild, input({ customRoles: [{ name: "healer", classIds: [druid], required: 0, allowed: null }] }))).rejects.toThrow(/already a role called healer/);
+    // Rename keeps the role and its signups.
+    await updateEvent(db, officer, guild, ev.id, input({ customRoles: [{ id: pullers.id, name: "Pull team", classIds: [druid], required: 1, allowed: 2 }] }));
+    view = (await eventView(db, ev.id))!;
+    expect(view.groups.find((g) => g.id === pullers.id)!.name).toBe("Pull team");
+    expect(view.signups.find((s) => s.memberId === B)!.groupId).toBe(pullers.id);
+    // Saving without the custom roles section keeps them.
+    await updateEvent(db, officer, guild, ev.id, input({ title: "Still here" }));
+    expect((await listClassGroups(db, { eventId: ev.id })).some((g) => g.id === pullers.id)).toBe(true);
+    // Removing it sends Bo back to the druid's usual role.
+    await updateEvent(db, officer, guild, ev.id, input({ customRoles: [] }));
+    view = (await eventView(db, ev.id))!;
+    expect(view.groups.some((g) => g.id === pullers.id)).toBe(false);
+    expect(view.signups.find((s) => s.memberId === B)!.groupId).toBe(await groupId("Healer"));
+  });
+
   it("stores an event image, and an edit asks for the Discord event to be updated", async () => {
     const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
     const imageId = await saveEventImage(db, officer, { contentType: "image/png", bytes: png });
@@ -291,6 +365,32 @@ describe("event timing", () => {
   } as unknown as Parameters<typeof nextEventStep>[0];
   const at = (iso: string) => new Date(iso);
 
+  it("warns 3 hours before the automatic close, closes at 24 hours, then notes it and pings no-shows a day before the archive", () => {
+    const live = { ...base, status: "live", closeWarnedAt: null, closeNoticeAt: null, noShowPingedAt: null } as typeof base;
+    expect(nextEventStep(live, settings, 13, at("2026-12-20T21:00:00Z"))).toBeNull();
+    expect(nextEventStep(live, settings, 13, at("2026-12-20T22:00:00Z"))).toEqual({ kind: "close_warning" });
+    const warned = { ...live, closeWarnedAt: new Date() };
+    expect(nextEventStep(warned, settings, 13, at("2026-12-20T23:00:00Z"))).toBeNull();
+    expect(nextEventStep(warned, settings, 13, at("2026-12-21T01:00:00Z"))).toEqual({ kind: "auto_close" });
+    // Even with hourly checkpoints still due, the close comes first.
+    expect(nextEventStep(live, settings, 1, at("2026-12-21T01:00:00Z"))).toEqual({ kind: "auto_close" });
+    const closed = { ...warned, status: "closed" } as typeof base;
+    expect(nextEventStep(closed, settings, 13, at("2026-12-21T02:00:00Z"))).toEqual({ kind: "close_notice" });
+    const noted = { ...closed, closeNoticeAt: new Date() };
+    expect(nextEventStep(noted, settings, 13, at("2027-01-02T00:00:00Z"))).toBeNull();
+    expect(nextEventStep(noted, settings, 13, at("2027-01-02T01:00:00Z"))).toEqual({ kind: "no_show_ping" });
+    expect(nextEventStep({ ...noted, noShowPingedAt: new Date() }, settings, 13, at("2027-01-02T02:00:00Z"))).toBeNull();
+    expect(nextEventStep(noted, settings, 13, at("2027-01-03T01:00:00Z"))).toEqual({ kind: "archive" });
+  });
+
+  it("uses the event's own reminder time when it has one (0 = none)", () => {
+    const own = { ...base, reminderMinutes: 60 } as typeof base;
+    expect(nextEventStep(own, settings, 0, at("2026-12-19T23:50:00Z"))).toBeNull();
+    expect(nextEventStep(own, settings, 0, at("2026-12-20T00:05:00Z"))).toEqual({ kind: "reminder" });
+    expect(nextEventStep({ ...base, reminderMinutes: 0 } as typeof base, settings, 0, at("2026-12-20T00:59:00Z"))).toBeNull();
+    expect(nextEventStep(base, settings, 0, at("2026-12-20T00:50:00Z"))).toEqual({ kind: "reminder" });
+  });
+
   it("creates the channel, reminds, starts, ticks hourly, and archives on time", () => {
     expect(nextEventStep({ ...base, channelId: null }, settings, 0, at("2026-12-19T00:00:00Z"))).toEqual({ kind: "channel" });
     expect(nextEventStep(base, settings, 0, at("2026-12-20T00:44:00Z"))).toBeNull();
@@ -301,7 +401,7 @@ describe("event timing", () => {
     expect(nextEventStep(live, settings, 1, at("2026-12-20T01:59:00Z"))).toBeNull();
     expect(nextEventStep(live, settings, 1, at("2026-12-20T02:00:00Z"))).toEqual({ kind: "tick", idx: 1, missed: false });
     expect(nextEventStep(live, settings, 13, at("2026-12-20T20:00:00Z"))).toBeNull();
-    const closed = { ...base, status: "closed" } as typeof base;
+    const closed = { ...base, status: "closed", closeNoticeAt: new Date(), noShowPingedAt: new Date() } as typeof base;
     expect(nextEventStep(closed, settings, 1, at("2026-12-20T05:00:00Z"))).toBeNull();
     expect(nextEventStep(closed, settings, 1, at("2027-01-03T01:00:00Z"))).toEqual({ kind: "archive" });
     expect(nextEventStep({ ...base, status: "cancelled" } as typeof base, settings, 0)).toEqual({ kind: "remove_cancelled" });

@@ -35,7 +35,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     ),
     scoped((db) => listEventTypes(db, { includeInactive: true })),
     scoped((db) => listMobs(db, { includeInactive: true })),
-    scoped((db) => listClassGroups(db, { includeInactive: true })),
+    scoped((db) => listClassGroups(db, { includeInactive: true, allEvents: true })),
     discordScheduledEvents(guild, from, to),
   ]);
   const sum = (eventId: number, pick: (c: (typeof counts)[number]) => boolean) => counts.filter((c) => c.eventId === eventId && pick(c)).reduce((a, c) => a + c.n, 0);

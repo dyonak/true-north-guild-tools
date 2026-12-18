@@ -55,7 +55,8 @@ export function eventSynopsis(view: EventView, timezone: string, opts: { cancell
     }
     lines.push("");
     lines.push("**Loot**");
-    lines.push("No items recorded.");
+    if (!view.loot?.length) lines.push("No items recorded.");
+    for (const l of view.loot ?? []) lines.push(`- ${l.url ? `[${l.name}](<${l.url}>)` : l.name}${l.characterName ? ` → ${l.characterName}` : ""}`);
   }
   return chunk(lines, 1900);
 }

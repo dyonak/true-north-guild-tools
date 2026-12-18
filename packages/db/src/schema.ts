@@ -210,9 +210,14 @@ export const classGroups = pgTable(
     /** Classes without a group count as this group ("DPS is everything else"). */
     isDefault: boolean("is_default").notNull().default(false),
     active: boolean("active").notNull().default(true),
+    /** Set for a role made for one event only. Those never show in Taxonomy. */
+    eventId: integer("event_id").references((): AnyPgColumn => events.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("class_groups_name_lower_uq").on(t.guildId, sql`lower(${t.name})`)],
+  (t) => [
+    uniqueIndex("class_groups_name_lower_uq").on(t.guildId, sql`lower(${t.name})`).where(sql`${t.eventId} is null`),
+    uniqueIndex("class_groups_event_name_uq").on(t.eventId, sql`lower(${t.name})`).where(sql`${t.eventId} is not null`),
+  ],
 );
 
 export const classes = pgTable(
@@ -580,6 +585,8 @@ export const events = pgTable("events", {
   minLevel: integer("min_level"),
   /** This event only: class id → class group id, overriding the Taxonomy groups. */
   groupOverrides: jsonb("group_overrides").notNull().default({}),
+  /** Minutes before start to ping signups; null = the server's setting, 0 = no reminder. */
+  reminderMinutes: integer("reminder_minutes"),
   startAt: ts("start_at").notNull(),
   endedAt: ts("ended_at"),
   channelId: discordId("channel_id"),
@@ -604,6 +611,12 @@ export const events = pgTable("events", {
   nextCreatedAt: ts("next_created_at"),
   closedAt: ts("closed_at"),
   closedBy: discordId("closed_by"),
+  /** "Closes in 3 hours" was posted for officers and the creator. */
+  closeWarnedAt: ts("close_warned_at"),
+  /** "Closed, loot is locked" was posted in the channel. */
+  closeNoticeAt: ts("close_notice_at"),
+  /** Signups missing from attendance were pinged ahead of the archive. */
+  noShowPingedAt: ts("no_show_pinged_at"),
   cancelledAt: ts("cancelled_at"),
   archivedAt: ts("archived_at"),
   /** The archive synopsis was posted (so a retry after a failed channel delete or a restart doesn't post it twice). */
@@ -613,6 +626,25 @@ export const events = pgTable("events", {
   createdBy: discordId("created_by"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
+});
+
+/** Items that dropped at an event, recorded with /loot add while it runs. Locked once the event closes. */
+export const eventLoot = pgTable("event_loot", {
+  id: serial("id").primaryKey(),
+  guildId: guildId(),
+  eventId: integer("event_id")
+    .notNull()
+    .references(() => events.id, { onDelete: "cascade" }),
+  /** The item list entry, when the item is known. */
+  itemId: integer("item_id").references(() => items.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  url: text("url"),
+  /** Who won it. */
+  characterId: integer("character_id").references(() => characters.id, { onDelete: "set null" }),
+  characterName: text("character_name"),
+  memberId: discordId("member_id"),
+  addedBy: discordId("added_by"),
+  createdAt: createdAt(),
 });
 
 export const eventSignups = pgTable(
@@ -786,6 +818,7 @@ export const dkpLedger = pgTable(
 /** Tables with a guild_id column and row-level security. */
 export const GUILD_TABLES = [
   "event_images",
+  "event_loot",
   "members",
   "role_history",
   "class_groups",

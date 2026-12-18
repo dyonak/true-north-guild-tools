@@ -16,3 +16,4 @@ export * from "./mobs";
 export * from "./wiki-loot";
 export * from "./discord-events";
 export * from "./items";
+export * from "./loot";

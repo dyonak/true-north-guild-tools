@@ -282,3 +282,30 @@ export async function fetchItemInfo(wikiUrl: string): Promise<ItemInfo> {
   }
   throw new UserError(`Item stats can only be read from ${WIKI_HOSTS.mmwiki} or ${WIKI_HOSTS.miraheze}.`);
 }
+
+/** The item's name from its page: the first heading, else the page title without the site name. */
+export function pageItemName(html: string): string | null {
+  const h1 = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1];
+  const raw = h1 ?? /<title>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.split(/\s[|–-]\s/)[0];
+  const name = raw ? decodeEntities(raw.replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim() : "";
+  return name || null;
+}
+
+/** Reads an item page for its name and stats (used when someone pastes an item link). */
+export async function fetchWikiItem(wikiUrl: string): Promise<{ name: string | null; info: ItemInfo }> {
+  const kind = wikiKind(wikiUrl);
+  if (kind === "mmwiki") {
+    const html = await get(wikiUrl);
+    return { name: pageItemName(html), info: parseMmWikiItem(html) };
+  }
+  if (kind === "miraheze") {
+    const title = mirahezeTitle(wikiUrl);
+    if (!title) throw new UserError("That Miraheze link doesn't name a wiki page.");
+    const api = `https://${WIKI_HOSTS.miraheze}/w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&page=${encodeURIComponent(title)}`;
+    const body = JSON.parse(await get(api)) as { parse?: { title?: string; text?: string }; error?: { info?: string } };
+    if (body.error || !body.parse?.text) throw new UserError(`The wiki couldn't find that page${body.error?.info ? `: ${body.error.info}` : "."}`);
+    return { name: body.parse.title ?? title.replace(/_/g, " "), info: parseMirahezeItem(body.parse.text) };
+  }
+  throw new UserError(`Item pages can only be read from ${WIKI_HOSTS.mmwiki} or ${WIKI_HOSTS.miraheze}.`);
+}
+

@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { classes, classGroups, eventTemplates, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
@@ -26,11 +26,16 @@ function cleanName(raw: string, what: string) {
 // Class groups (event roles)
 // ---------------------------------------------------------------------------
 
-export async function listClassGroups(db: Tx, { includeInactive = false } = {}) {
+/**
+ * The guild's roles (Taxonomy). With eventId, that event's own custom roles
+ * are added after them; with allEvents, every event's custom roles are.
+ */
+export async function listClassGroups(db: Tx, { includeInactive = false, eventId, allEvents = false }: { includeInactive?: boolean; eventId?: number; allEvents?: boolean } = {}) {
+  const scope = allEvents ? undefined : eventId !== undefined ? or(isNull(classGroups.eventId), eq(classGroups.eventId, eventId)) : isNull(classGroups.eventId);
   return db
     .select()
     .from(classGroups)
-    .where(includeInactive ? undefined : eq(classGroups.active, true))
+    .where(and(scope, includeInactive ? undefined : eq(classGroups.active, true)))
     .orderBy(asc(classGroups.sortOrder), asc(classGroups.id));
 }
 
@@ -50,7 +55,7 @@ export async function classGroupMap(db: Tx): Promise<Map<number, number>> {
 export async function addClassGroup(db: Tx, actor: Actor, rawName: string) {
   requireOfficer(actor);
   const name = cleanName(rawName, "Role");
-  const [{ max } = { max: 0 }] = await db.select({ max: sql<number>`coalesce(max(${classGroups.sortOrder}), 0)` }).from(classGroups);
+  const [{ max } = { max: 0 }] = await db.select({ max: sql<number>`coalesce(max(${classGroups.sortOrder}), 0)` }).from(classGroups).where(isNull(classGroups.eventId));
   try {
     const [row] = await db.insert(classGroups).values({ name, sortOrder: Number(max) + 1 }).returning();
     await recordAudit(db, actor, { type: "event", action: "class_group.added", summary: `${actor.name} added the event role ${name}`, entityType: "class_group", entityId: row!.id });
@@ -63,7 +68,7 @@ export async function addClassGroup(db: Tx, actor: Actor, rawName: string) {
 
 export async function updateClassGroup(db: Tx, actor: Actor, id: number, patch: { name?: string; active?: boolean; isDefault?: boolean }) {
   requireOfficer(actor);
-  const [g] = await db.select().from(classGroups).where(eq(classGroups.id, id));
+  const [g] = await db.select().from(classGroups).where(and(eq(classGroups.id, id), isNull(classGroups.eventId)));
   if (!g) throw new UserError("Role not found.");
   const set: Partial<typeof classGroups.$inferInsert> = {};
   if (patch.name !== undefined) set.name = cleanName(patch.name, "Role");
@@ -72,7 +77,7 @@ export async function updateClassGroup(db: Tx, actor: Actor, id: number, patch: 
     set.active = patch.active;
   }
   if (patch.isDefault) {
-    await db.update(classGroups).set({ isDefault: false }).where(eq(classGroups.isDefault, true));
+    await db.update(classGroups).set({ isDefault: false }).where(and(eq(classGroups.isDefault, true), isNull(classGroups.eventId)));
     set.isDefault = true;
     set.active = true;
   }
@@ -94,7 +99,7 @@ export async function setClassGroup(db: Tx, actor: Actor, classId: number, group
   if (!c) throw new UserError("Class not found.");
   let groupName = "the default role";
   if (groupId !== null) {
-    const [g] = await db.select().from(classGroups).where(and(eq(classGroups.id, groupId), eq(classGroups.active, true)));
+    const [g] = await db.select().from(classGroups).where(and(eq(classGroups.id, groupId), eq(classGroups.active, true), isNull(classGroups.eventId)));
     if (!g) throw new UserError("Role not found.");
     groupName = g.name;
     if (g.isDefault) groupId = null;

@@ -1,5 +1,6 @@
 import type { ClassGroup, EventType, Mob, RoleSlot } from "@tn/core";
 import { ActionForm, Submit, type ActionState } from "./ActionForm";
+import { CustomRolesFields, type CustomRoleValue } from "./CustomRolesFields";
 import { RoleSlotsFields } from "./RoleSlotsFields";
 
 export interface EventFormValues {
@@ -14,6 +15,9 @@ export interface EventFormValues {
   roleSlots: RoleSlot[];
   signupCap: number | null;
   minLevel: number | null;
+  /** null = the server's setting. */
+  reminderMinutes: number | null;
+  customRoles: CustomRoleValue[];
   groupOverrides: Record<string, number>;
   imageId: number | null;
 }
@@ -31,6 +35,7 @@ export function EventForm({
   mode,
   inSeries = false,
   started = false,
+  defaultReminder,
 }: {
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   values: EventFormValues;
@@ -43,8 +48,11 @@ export function EventForm({
   mode: "create" | "edit";
   inSeries?: boolean;
   started?: boolean;
+  /** The server's reminder setting, in minutes. */
+  defaultReminder: number;
 }) {
-  const overridden = Object.keys(values.groupOverrides).length > 0;
+  // Only Taxonomy roles count here: a custom role's classes are picked with the role.
+  const overridden = Object.values(values.groupOverrides).some((g) => groups.some((x) => x.id === g));
   // The role a class fills when not overridden: its Taxonomy group, or the default group if it has none.
   const fallback = groups.find((g) => g.isDefault);
   const defaultGroupName = (groupId: number | null | undefined) =>
@@ -109,6 +117,17 @@ export function EventForm({
               <input name="voiceChannelId" defaultValue={values.voiceChannelId ?? ""} placeholder="Channel ID (blank = raid voice)" />
             )}
           </label>
+          <label title="Minutes before the start to ping everyone Going or Tentative. Blank = the server's setting; 0 = no reminder.">
+            Reminder (minutes before)
+            <input
+              name="reminderMinutes"
+              type="number"
+              min={0}
+              max={10080}
+              defaultValue={values.reminderMinutes ?? ""}
+              placeholder={`${defaultReminder} (server default)`}
+            />
+          </label>
           {mode === "create" ? (
             <label className="check">
               <input type="checkbox" name="repeatWeekly" /> Repeat weekly
@@ -164,6 +183,12 @@ export function EventForm({
           go on a waitlist, first come, first served. Characters under the minimum level can still sign up; they get a private note to
           check their level on My characters.
         </p>
+        <h4 style={{ marginBottom: "0.25rem" }}>Custom roles (this event only)</h4>
+        <p className="muted small" style={{ marginTop: 0 }}>
+          Make a role just for this event and pick the classes that fill it. It doesn&apos;t change Taxonomy. Signups of those classes go
+          in this role instead of their usual one.
+        </p>
+        <CustomRolesFields key={JSON.stringify(values.customRoles)} roles={values.customRoles} classList={classList} max={6} />
         <details open={overridden}>
           <summary>Advanced: change which role a class fills for this event</summary>
           <div className="grid" style={{ marginTop: "0.5rem" }}>

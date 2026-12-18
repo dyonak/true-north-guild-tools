@@ -33,6 +33,7 @@ export default async function NewEventPage() {
         mobs={mobs}
         groups={groups}
         classList={catalog.classes}
+        defaultReminder={guild.settings.events.reminderMinutes}
         voiceChannels={discord ? discord.channels.filter((c) => c.type === 2 || c.type === 13) : null}
         values={{
           typeId: null,
@@ -45,6 +46,8 @@ export default async function NewEventPage() {
           roleSlots: [],
           signupCap: null,
           minLevel: null,
+          reminderMinutes: null,
+          customRoles: [],
           groupOverrides: {},
           imageId: null,
         }}

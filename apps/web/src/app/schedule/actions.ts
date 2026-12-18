@@ -15,7 +15,7 @@ import {
   type EventInput,
 } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
-import { readCap, readMinLevel, readGroupOverrides, readMobId, readRoleSlots } from "@/lib/event-form";
+import { readCap, readCustomRoles, readMinLevel, readReminder, readGroupOverrides, readMobId, readRoleSlots } from "@/lib/event-form";
 import { scoped } from "@/lib/site";
 import { requireEventCreator, requireEvents } from "@/lib/viewer";
 
@@ -32,6 +32,8 @@ function readEvent(fd: FormData, timezone: string): EventInput {
     roleSlots: readRoleSlots(fd),
     signupCap: readCap(fd),
     minLevel: readMinLevel(fd),
+    reminderMinutes: readReminder(fd),
+    customRoles: readCustomRoles(fd),
     groupOverrides: readGroupOverrides(fd),
     startAt,
     repeatWeekly: fd.get("repeatWeekly") === "on",

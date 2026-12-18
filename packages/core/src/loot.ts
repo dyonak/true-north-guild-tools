@@ -1,0 +1,175 @@
+import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
+import type { GuildSettings } from "@tn/config";
+import { characters, eventLoot, events, items, members, type Tx } from "@tn/db";
+import { recordAudit, type Actor } from "./audit";
+import { PermissionError, UserError } from "./errors";
+import { canEditEvent, type EventRow } from "./events";
+import { featureEnabled } from "./guild-settings";
+import { saveItemInfo } from "./items";
+import { fetchWikiItem, wikiKind, type ItemInfo } from "./wiki-loot";
+
+export type LootRow = typeof eventLoot.$inferSelect;
+
+type GuildLike = { settings: Pick<GuildSettings, "features"> };
+
+/** Item list matches for autocomplete: names starting with the text first, then names containing it. */
+export async function suggestItems(db: Tx, text: string, limit = 25) {
+  const q = text.trim();
+  const rows = await db
+    .select({ id: items.id, name: items.name })
+    .from(items)
+    .where(q ? or(ilike(items.name, `%${q.replace(/[%_\\]/g, "\\$&")}%`), eq(items.wikiUrl, q)) : undefined)
+    .orderBy(sql`case when lower(${items.name}) like ${`${q.toLowerCase()}%`} then 0 else 1 end`, asc(sql`lower(${items.name})`))
+    .limit(limit);
+  return rows;
+}
+
+function cleanUrl(u: string) {
+  return u.trim().replace(/[#?].*$/, "").replace(/\/+$/, "");
+}
+
+/** A wiki link's page name: ".../wiki/Rusty_Sword" → "Rusty Sword". */
+export function nameFromUrl(url: string) {
+  const last = cleanUrl(url).split("/").pop() ?? "";
+  let name = last;
+  try {
+    name = decodeURIComponent(last);
+  } catch {
+    // keep as is
+  }
+  return name.replace(/_/g, " ").trim();
+}
+
+/** Finds the item a /loot add entry means: a wiki link or a name. Unknown items are kept as typed. */
+/** What a pasted wiki link's page says (read before the database work, outside any transaction). */
+export interface WikiLookup {
+  name: string | null;
+  info: ItemInfo | null;
+  error?: string;
+}
+
+/** A pasted link to a wiki we can read, cleaned; null for anything else. */
+export function pastedWikiLink(raw: string): string | null {
+  const text = raw.trim();
+  return /^https?:\/\//i.test(text) && wikiKind(text) ? cleanUrl(text) : null;
+}
+
+export async function itemByUrl(db: Tx, url: string) {
+  const [row] = await db.select().from(items).where(sql`lower(regexp_replace(${items.wikiUrl}, '/+$', '')) = ${cleanUrl(url).toLowerCase()}`).limit(1);
+  return row;
+}
+
+/** Reads an item page for its name and stats. Call it outside any transaction: the wiki can be slow. */
+export async function readWikiItem(url: string): Promise<WikiLookup> {
+  try {
+    const page = await fetchWikiItem(url);
+    return { name: page.name, info: page.info };
+  } catch (err) {
+    return { name: null, info: null, error: err instanceof UserError ? err.message : "Couldn't read the wiki page." };
+  }
+}
+
+export async function resolveLootItem(db: Tx, raw: string, wiki?: WikiLookup): Promise<{ itemId: number | null; name: string; url: string | null; added?: boolean }> {
+  const text = raw.trim();
+  if (!text) throw new UserError("Name the item, or paste its wiki link.");
+  if (/^https?:\/\//i.test(text)) {
+    const url = cleanUrl(text);
+    const byUrl = await itemByUrl(db, url);
+    if (byUrl) return { itemId: byUrl.id, name: byUrl.name, url: byUrl.wikiUrl };
+    const name = wiki?.name || nameFromUrl(url);
+    if (!name) throw new UserError("That link doesn't name an item.");
+    const [byName] = await db.select().from(items).where(sql`lower(${items.name}) = ${name.toLowerCase()}`).limit(1);
+    if (byName) return { itemId: byName.id, name: byName.name, url: byName.wikiUrl ?? url };
+    // A link to a wiki we can read: add the item to the item list, with the stats read from its page.
+    if (wikiKind(url)) {
+      const [row] = await db.insert(items).values({ name: name.slice(0, 120), wikiUrl: url }).onConflictDoNothing().returning();
+      if (row) {
+        await saveItemInfo(db, row.id, wiki?.info ? { info: wiki.info } : { error: wiki?.error ?? "Not read yet." });
+        return { itemId: row.id, name: row.name, url, added: true };
+      }
+    }
+    return { itemId: null, name: name.slice(0, 120), url };
+  }
+  const [byName] = await db.select().from(items).where(sql`lower(${items.name}) = ${text.toLowerCase()}`).limit(1);
+  if (byName) return { itemId: byName.id, name: byName.name, url: byName.wikiUrl };
+  return { itemId: null, name: text.replace(/\s+/g, " ").slice(0, 120), url: null };
+}
+
+function requireLootEditor(guild: GuildLike, actor: Actor, ev: EventRow) {
+  if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
+  if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can record loot.");
+  if (ev.status === "scheduled") throw new UserError("Loot can be recorded once the event has started.");
+  if (ev.status !== "live") throw new UserError("This event is closed, so its loot is locked.");
+}
+
+/** Roster characters for autocomplete, any member's: names starting with the text first. */
+export async function suggestRosterCharacters(db: Tx, text: string, limit = 25) {
+  const q = text.trim().replace(/[%_\\]/g, "");
+  return db
+    .select({ id: characters.id, name: characters.name, memberName: members.displayName })
+    .from(characters)
+    .innerJoin(members, eq(members.discordId, characters.memberId))
+    .where(q ? ilike(characters.name, `%${q}%`) : undefined)
+    .orderBy(sql`case when lower(${characters.name}) like ${`${q.toLowerCase()}%`} then 0 else 1 end`, asc(characters.name))
+    .limit(limit);
+}
+
+/** Records an item that dropped at a running event and the character who won it. */
+export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, eventId: number, raw: string, characterName: string, wiki?: WikiLookup) {
+  const [ev] = await db.select().from(events).where(eq(events.id, eventId));
+  if (!ev) throw new UserError("Event not found.");
+  requireLootEditor(guild, actor, ev);
+  const who = characterName.trim();
+  const [character] = who ? await db.select().from(characters).where(sql`lower(${characters.name}) = ${who.toLowerCase()}`).limit(1) : [];
+  if (!character) throw new UserError(who ? `There's no character called ${who} on the roster.` : "Pick the character who won the item.");
+  const item = await resolveLootItem(db, raw, wiki);
+  const [row] = await db
+    .insert(eventLoot)
+    .values({ eventId, itemId: item.itemId, name: item.name, url: item.url, characterId: character.id, characterName: character.name, memberId: character.memberId, addedBy: actor.discordId })
+    .returning();
+  await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, eventId));
+  await recordAudit(db, actor, {
+    type: "event",
+    action: "event.loot_added",
+    summary: `${actor.name} recorded ${item.name} for ${character.name} at ${ev.title}`,
+    entityType: "event",
+    entityId: eventId,
+    after: { name: item.name, itemId: item.itemId, url: item.url, character: character.name, memberId: character.memberId },
+  });
+  if (item.added) {
+    await recordAudit(db, actor, { type: "event", action: "item.added", summary: `${actor.name} added ${item.name} to the item list from its wiki link`, entityType: "item", entityId: item.itemId!, after: { name: item.name, url: item.url } });
+  }
+  return { loot: row!, event: ev, known: item.itemId !== null, added: !!item.added };
+}
+
+/** Takes back an item recorded by mistake, while the event is still running. */
+export async function removeEventLoot(db: Tx, actor: Actor, guild: GuildLike, lootId: number) {
+  const [loot] = await db.select().from(eventLoot).where(eq(eventLoot.id, lootId));
+  if (!loot) throw new UserError("That loot entry no longer exists.");
+  const [ev] = await db.select().from(events).where(eq(events.id, loot.eventId));
+  requireLootEditor(guild, actor, ev!);
+  await db.delete(eventLoot).where(eq(eventLoot.id, lootId));
+  await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, loot.eventId));
+  await recordAudit(db, actor, {
+    type: "event",
+    action: "event.loot_removed",
+    summary: `${actor.name} removed ${loot.name}${loot.characterName ? ` (${loot.characterName})` : ""} from the items of ${ev!.title}`,
+    entityType: "event",
+    entityId: loot.eventId,
+    before: { name: loot.name, itemId: loot.itemId, url: loot.url },
+  });
+  return { loot, event: ev! };
+}
+
+export async function listEventLoot(db: Tx, eventId: number): Promise<LootRow[]> {
+  return db.select().from(eventLoot).where(eq(eventLoot.eventId, eventId)).orderBy(asc(eventLoot.createdAt), asc(eventLoot.id));
+}
+
+/** The event whose channel (or discussion thread) this is. */
+export async function eventForChannel(db: Tx, channelId: string) {
+  const [ev] = await db
+    .select()
+    .from(events)
+    .where(and(or(eq(events.channelId, channelId), eq(events.threadId, channelId))));
+  return ev;
+}

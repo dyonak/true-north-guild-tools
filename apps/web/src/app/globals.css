@@ -236,3 +236,8 @@ input.hours { width: 7rem; }
 .cal-now-time { position: absolute; right: 100%; top: 0; transform: translateY(-50%); margin-right: 2px; background: var(--accent-2); color: #10161d; font-size: 0.7rem; font-weight: 700; line-height: 1; padding: 0.2rem 0.35rem; border-radius: 999px; white-space: nowrap; }
 .cal-col.today .cal-item { background: var(--panel); }
 .steps { padding-left: 1.25rem; } .steps li { margin-bottom: 0.6rem; } .steps .row { margin-top: 0.35rem; }
+/* Custom event roles. */
+.custom-roles { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
+.custom-role { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0; }
+.custom-role .row { align-items: flex-end; }
+.class-checks { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; margin-top: 0.4rem; font-size: 0.9rem; }
