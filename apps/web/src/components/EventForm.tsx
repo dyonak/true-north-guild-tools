@@ -1,7 +1,6 @@
 import type { ClassGroup, EventType, Mob, RoleSlot } from "@tn/core";
 import { ActionForm, Submit, type ActionState } from "./ActionForm";
-import { CustomRolesFields, type CustomRoleValue } from "./CustomRolesFields";
-import { RoleSlotsFields } from "./RoleSlotsFields";
+import { EventRoles, type CustomRoleValue } from "./RoleBoard";
 
 export interface EventFormValues {
   id?: number;
@@ -51,12 +50,6 @@ export function EventForm({
   /** The server's reminder setting, in minutes. */
   defaultReminder: number;
 }) {
-  // Only Taxonomy roles count here: a custom role's classes are picked with the role.
-  const overridden = Object.values(values.groupOverrides).some((g) => groups.some((x) => x.id === g));
-  // The role a class fills when not overridden: its Taxonomy group, or the default group if it has none.
-  const fallback = groups.find((g) => g.isDefault);
-  const defaultGroupName = (groupId: number | null | undefined) =>
-    (groups.find((g) => g.id === groupId) ?? fallback)?.name ?? "No role";
   return (
     <ActionForm action={action} keepValues>
       {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
@@ -77,10 +70,20 @@ export function EventForm({
           </label>
           <label className="grow">
             Title
-            <input name="title" defaultValue={values.title} maxLength={80} placeholder="Blank = the event type's name" />
+            <input
+              name="title"
+              defaultValue={values.title}
+              maxLength={80}
+              placeholder="Blank = the event type's name"
+            />
           </label>
           <label>
-            {types.some((t) => t.requiresMob && t.active) ? `Mob (needed for ${types.filter((t) => t.requiresMob && t.active).map((t) => t.name).join(", ")})` : "Mob (optional)"}
+            {types.some((t) => t.requiresMob && t.active)
+              ? `Mob (needed for ${types
+                  .filter((t) => t.requiresMob && t.active)
+                  .map((t) => t.name)
+                  .join(", ")})`
+              : "Mob (optional)"}
             <select name="mobId" defaultValue={values.mobId ?? ""}>
               <option value="">(none)</option>
               {mobs
@@ -96,16 +99,31 @@ export function EventForm({
         <div className="row">
           <label>
             Date
-            <input name="date" type="date" defaultValue={values.date} required readOnly={started} />
+            <input
+              name="date"
+              type="date"
+              defaultValue={values.date}
+              required
+              readOnly={started}
+            />
           </label>
           <label>
             Start time ({timezone})
-            <input name="time" type="time" defaultValue={values.time} required readOnly={started} />
+            <input
+              name="time"
+              type="time"
+              defaultValue={values.time}
+              required
+              readOnly={started}
+            />
           </label>
           <label>
             Voice channel (for attendance)
             {voiceChannels ? (
-              <select name="voiceChannelId" defaultValue={values.voiceChannelId ?? ""}>
+              <select
+                name="voiceChannelId"
+                defaultValue={values.voiceChannelId ?? ""}
+              >
                 <option value="">(raid voice from Settings)</option>
                 {voiceChannels.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -114,7 +132,11 @@ export function EventForm({
                 ))}
               </select>
             ) : (
-              <input name="voiceChannelId" defaultValue={values.voiceChannelId ?? ""} placeholder="Channel ID (blank = raid voice)" />
+              <input
+                name="voiceChannelId"
+                defaultValue={values.voiceChannelId ?? ""}
+                placeholder="Channel ID (blank = raid voice)"
+              />
             )}
           </label>
           <label title="Minutes before the start to ping everyone Going or Tentative. Blank = the server's setting; 0 = no reminder.">
@@ -136,16 +158,29 @@ export function EventForm({
         </div>
         <label>
           Description
-          <textarea name="description" rows={3} defaultValue={values.description} maxLength={1500} />
+          <textarea
+            name="description"
+            rows={3}
+            defaultValue={values.description}
+            maxLength={1500}
+          />
         </label>
         <div className="row">
           {values.imageId ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={`/api/event-image/${values.imageId}`} alt="Event image" className="event-image" />
+            <img
+              src={`/api/event-image/${values.imageId}`}
+              alt="Event image"
+              className="event-image"
+            />
           ) : null}
           <label>
             {values.imageId ? "Replace image" : "Image (optional)"}
-            <input type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp" />
+            <input
+              type="file"
+              name="image"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+            />
           </label>
           {values.imageId ? (
             <label className="check">
@@ -154,18 +189,10 @@ export function EventForm({
           ) : null}
         </div>
         <p className="muted small">
-          The image is the cover of the event&apos;s Discord event. PNG, JPEG, GIF, or WebP up to 4 MB; Discord shows it at 800×320.
+          The image is the cover of the event&apos;s Discord event. PNG, JPEG,
+          GIF, or WebP up to 4 MB; Discord shows it at 800×320.
         </p>
-      </div>
-
-      <div className="panel">
-        <h3 style={{ marginTop: 0 }}>Roles and cap</h3>
         <div className="row">
-          <RoleSlotsFields groups={groups} slots={values.roleSlots} />
-          <label>
-            Signup cap (total Going)
-            <input name="signupCap" type="number" min={1} max={500} defaultValue={values.signupCap ?? ""} placeholder="none" />
-          </label>
           <label>
             Minimum level
             <select name="minLevel" defaultValue={values.minLevel ?? ""}>
@@ -179,41 +206,54 @@ export function EventForm({
           </label>
         </div>
         <p className="muted small">
-          Required is how many the event needs; Allowed is the most it takes (blank = no limit). Signups past a full role or the cap
-          go on a waitlist, first come, first served. Characters under the minimum level can still sign up; they get a private note to
-          check their level on My characters.
+          Characters under the minimum level can still sign up; they get a
+          private note to check their level on My characters.
         </p>
-        <h4 style={{ marginBottom: "0.25rem" }}>Custom roles (this event only)</h4>
-        <p className="muted small" style={{ marginTop: 0 }}>
-          Make a role just for this event and pick the classes that fill it. It doesn&apos;t change Taxonomy. Signups of those classes go
-          in this role instead of their usual one.
-        </p>
-        <CustomRolesFields key={JSON.stringify(values.customRoles)} roles={values.customRoles} classList={classList} max={6} />
-        <details open={overridden}>
-          <summary>Advanced: change which role a class fills for this event</summary>
-          <div className="grid" style={{ marginTop: "0.5rem" }}>
-            {classList.map((c) => (
-              <label key={c.id} className="row nowrap">
-                <span style={{ minWidth: "8rem" }}>{c.name}</span>
-                <select name={`override.${c.id}`} defaultValue={values.groupOverrides[String(c.id)] ?? ""}>
-                  <option value="">{defaultGroupName(c.groupId)} (default)</option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
-        </details>
+      </div>
+
+      <div className="panel">
+        <h3 style={{ marginTop: 0 }}>Roles and cap</h3>
+        <EventRoles
+          key={JSON.stringify([
+            values.customRoles,
+            values.groupOverrides,
+            values.roleSlots,
+          ])}
+          groups={groups}
+          slots={values.roleSlots}
+          classList={classList}
+          overrides={values.groupOverrides}
+          customRoles={values.customRoles}
+          max={6}
+          side={
+            <label>
+              Signup cap (total Going)
+              <input
+                name="signupCap"
+                type="number"
+                min={1}
+                max={500}
+                defaultValue={values.signupCap ?? ""}
+                placeholder="none"
+              />
+            </label>
+          }
+          help={
+            <p className="muted small">
+              Required is how many the event needs; Allowed is the most it takes
+              (blank = no limit). Signups past a full role or the cap go on a
+              waitlist, first come, first served.
+            </p>
+          }
+        />
       </div>
 
       <div className="row">
         <Submit>{mode === "create" ? "Create event" : "Save changes"}</Submit>
         {inSeries ? (
           <label className="check">
-            <input type="checkbox" name="applyToSeries" /> Also change future weeks
+            <input type="checkbox" name="applyToSeries" /> Also change future
+            weeks
           </label>
         ) : null}
       </div>
