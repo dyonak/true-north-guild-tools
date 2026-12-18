@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import {
   deleteEvent,
+  deleteSeries,
   createEvent,
   officerUpdateSignup,
   parseZonedDateTime,
@@ -80,8 +81,12 @@ export async function eventOpAction(_: ActionState, fd: FormData): Promise<Actio
     const op = str(fd, "op");
     const v = await requireEventCreator();
     if (op === "delete") {
-      await scoped((db) => deleteEvent(db, v.actor, v.guild, id));
-      redirect("/schedule?deleted=1");
+      const r = await scoped((db) => deleteEvent(db, v.actor, v.guild, id));
+      redirect(`/schedule?deleted=${r.next ? "week" : "1"}`);
+    }
+    if (op === "delete-series") {
+      await scoped((db) => deleteSeries(db, v.actor, v.guild, id));
+      redirect("/schedule?deleted=series");
     }
     if (op === "stop-repeat") {
       await scoped((db) => stopRepeat(db, v.actor, v.guild, id));

@@ -407,33 +407,76 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
   });
 }
 
+/** Removes an event's signups, attendance and items, and marks it for the bot to clear from Discord and then purge. */
+async function wipeEvent(tx: Tx, id: number) {
+  const signups = await tx.delete(eventSignups).where(eq(eventSignups.eventId, id)).returning({ id: eventSignups.id });
+  const ticks = await tx.delete(eventTicks).where(eq(eventTicks.eventId, id)).returning({ id: eventTicks.id });
+  await tx.delete(attendance).where(eq(attendance.eventId, id));
+  await tx.delete(eventInterestNudges).where(eq(eventInterestNudges.eventId, id));
+  const loot = await tx.delete(eventLoot).where(eq(eventLoot.eventId, id)).returning({ name: eventLoot.name });
+  await tx.update(events).set({ status: "cancelled", cancelledAt: new Date(), panelDirtyAt: null, updatedAt: new Date() }).where(eq(events.id, id));
+  return { signups: signups.length, checkpoints: ticks.length, items: loot.map((l) => l.name) };
+}
+
 /**
  * Deletes one occurrence, before or after it starts (not once archived).
  * Signups, attendance and recorded items go at once; the event is marked
  * cancelled so the bot can delete its Discord channel (with the discussion
  * thread) and its Discord event, and then removes the row (purgeDeletedEvent).
+ * For a weekly event this cancels just this week: if next week wasn't made
+ * yet, it's made now so the series carries on.
  * The audit entry keeps the counts of what was removed.
  */
 export async function deleteEvent(db: Tx, actor: Actor, guild: GuildLike, id: number) {
   const ev = await requireOpenEvent(db, id);
   requireEditor(guild, actor, ev);
-  const removed = await db.transaction(async (tx) => {
-    const signups = await tx.delete(eventSignups).where(eq(eventSignups.eventId, id)).returning({ id: eventSignups.id });
-    const ticks = await tx.delete(eventTicks).where(eq(eventTicks.eventId, id)).returning({ id: eventTicks.id });
-    await tx.delete(attendance).where(eq(attendance.eventId, id));
-    await tx.delete(eventInterestNudges).where(eq(eventInterestNudges.eventId, id));
-    const loot = await tx.delete(eventLoot).where(eq(eventLoot.eventId, id)).returning({ name: eventLoot.name });
-    await tx.update(events).set({ status: "cancelled", cancelledAt: new Date(), panelDirtyAt: null, updatedAt: new Date() }).where(eq(events.id, id));
-    return { signups: signups.length, checkpoints: ticks.length, items: loot.map((l) => l.name) };
-  });
+  const { removed, next } = await db.transaction(async (tx) => ({ removed: await wipeEvent(tx, id), next: await createNextOccurrence(tx, ev, guild.timezone) }));
   await recordAudit(db, actor, {
     type: "event",
-    action: "event.deleted",
-    summary: `${actor.name} deleted the event ${ev.title}${ev.status === "scheduled" ? "" : ` (it was ${ev.status})`}: ${removed.signups} signups, ${removed.checkpoints} attendance checkpoints and ${removed.items.length} items removed`,
+    action: ev.seriesId ? "event.occurrence_cancelled" : "event.deleted",
+    summary: `${actor.name} ${ev.seriesId ? "cancelled this week's" : "deleted the event"} ${ev.title}${ev.status === "scheduled" ? "" : ` (it was ${ev.status})`}: ${removed.signups} signups, ${removed.checkpoints} attendance checkpoints and ${removed.items.length} items removed`,
     entityType: "event",
     entityId: id,
     before: { title: ev.title, startAt: ev.startAt.toISOString(), status: ev.status, ...removed },
+    after: next ? { nextEventId: next.id } : undefined,
   });
+  return { next };
+}
+
+/**
+ * Deletes a weekly event's series: it stops repeating, and this occurrence and
+ * every later one already made are deleted like deleteEvent. Earlier weeks stay.
+ */
+export async function deleteSeries(db: Tx, actor: Actor, guild: GuildLike, id: number) {
+  const ev = await requireOpenEvent(db, id);
+  if (!ev.seriesId) throw new UserError("That event doesn't repeat.");
+  requireEditor(guild, actor, ev);
+  const seriesId = ev.seriesId;
+  const removed = await db.transaction(async (tx) => {
+    await tx.update(eventSeries).set({ active: false }).where(eq(eventSeries.id, seriesId));
+    const later = await tx
+      .select({ id: events.id })
+      .from(events)
+      .where(and(eq(events.seriesId, seriesId), eq(events.status, "scheduled"), gte(events.startAt, ev.startAt), ne(events.id, id)));
+    const ids = [id, ...later.map((r) => r.id)];
+    const counts = { events: ids.length, signups: 0, checkpoints: 0, items: [] as string[] };
+    for (const eventId of ids) {
+      const r = await wipeEvent(tx, eventId);
+      counts.signups += r.signups;
+      counts.checkpoints += r.checkpoints;
+      counts.items.push(...r.items);
+    }
+    return counts;
+  });
+  await recordAudit(db, actor, {
+    type: "event",
+    action: "event.series_deleted",
+    summary: `${actor.name} deleted the weekly ${ev.title}: ${removed.events} ${removed.events === 1 ? "event" : "events"}, ${removed.signups} signups, ${removed.checkpoints} attendance checkpoints and ${removed.items.length} items removed`,
+    entityType: "event",
+    entityId: id,
+    before: { title: ev.title, startAt: ev.startAt.toISOString(), seriesId, ...removed },
+  });
+  return removed;
 }
 
 /** After the bot has deleted a deleted event's Discord channel and Discord event: the row itself goes. */
@@ -1018,42 +1061,50 @@ export async function startEvent(db: Tx, eventId: number, timezone: string): Pro
     if (!ev || ev.status !== "scheduled") return null;
     await tx.update(events).set({ status: "live", panelDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, eventId));
     await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.started", summary: `${ev.title} started`, entityType: "event", entityId: eventId });
-    if (!ev.seriesId || ev.nextCreatedAt) return null;
-    const [series] = await tx.select().from(eventSeries).where(eq(eventSeries.id, ev.seriesId));
-    await tx.update(events).set({ nextCreatedAt: new Date() }).where(eq(events.id, eventId));
-    if (!series?.active) return null;
-    const c = series.config as Partial<EventConfig>;
-    const [hh, mm] = series.startTime.split(":").map(Number);
-    let next = addZonedDays(ev.startAt, 7, timezone);
-    const p = zonedParts(next, timezone);
-    // Series edits may have moved the day or time: land on the series' weekday and time.
-    next = addZonedDays(next, (series.weekday - p.weekday + 7) % 7, timezone);
-    const np = zonedParts(next, timezone);
-    next = zonedTimeToUtc(np.year, np.month, np.day, hh!, mm!, timezone);
-    const [row] = await tx
-      .insert(events)
-      .values({
-        templateId: c.typeId ?? series.templateId,
-        mobId: c.mobId ?? null,
-        seriesId: series.id,
-        title: c.title ?? series.title ?? ev.title,
-        description: c.description ?? null,
-        voiceChannelId: c.voiceChannelId ?? series.voiceChannelId,
-        roleSlots: c.roleSlots ?? [],
-        signupCap: c.signupCap ?? null,
-        minLevel: c.minLevel ?? null,
-        reminderMinutes: c.reminderMinutes ?? null,
-        groupOverrides: c.groupOverrides ?? {},
-        imageId: c.imageId ?? null,
-        startAt: next,
-        testMode: ev.testMode,
-        createdBy: series.createdBy,
-      })
-      .returning();
-    if (c.customRoles?.length) await syncCustomRoles(tx, row!.id, c.customRoles.map((r) => ({ ...r, id: null })), { roleSlots: c.roleSlots ?? [], groupOverrides: c.groupOverrides ?? {} }, {});
-    await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.created", summary: `Next week's ${row!.title} was created`, entityType: "event", entityId: row!.id });
-    return row!;
+    return createNextOccurrence(tx, ev, timezone);
   });
+}
+
+/**
+ * A weekly event's next week, made once per occurrence: when it starts, or
+ * when it's cancelled before starting so the series carries on.
+ */
+async function createNextOccurrence(tx: Tx, ev: EventRow, timezone: string): Promise<EventRow | null> {
+  if (!ev.seriesId || ev.nextCreatedAt) return null;
+  const [series] = await tx.select().from(eventSeries).where(eq(eventSeries.id, ev.seriesId));
+  await tx.update(events).set({ nextCreatedAt: new Date() }).where(eq(events.id, ev.id));
+  if (!series?.active) return null;
+  const c = series.config as Partial<EventConfig>;
+  const [hh, mm] = series.startTime.split(":").map(Number);
+  let next = addZonedDays(ev.startAt, 7, timezone);
+  const p = zonedParts(next, timezone);
+  // Series edits may have moved the day or time: land on the series' weekday and time.
+  next = addZonedDays(next, (series.weekday - p.weekday + 7) % 7, timezone);
+  const np = zonedParts(next, timezone);
+  next = zonedTimeToUtc(np.year, np.month, np.day, hh!, mm!, timezone);
+  const [row] = await tx
+    .insert(events)
+    .values({
+      templateId: c.typeId ?? series.templateId,
+      mobId: c.mobId ?? null,
+      seriesId: series.id,
+      title: c.title ?? series.title ?? ev.title,
+      description: c.description ?? null,
+      voiceChannelId: c.voiceChannelId ?? series.voiceChannelId,
+      roleSlots: c.roleSlots ?? [],
+      signupCap: c.signupCap ?? null,
+      minLevel: c.minLevel ?? null,
+      reminderMinutes: c.reminderMinutes ?? null,
+      groupOverrides: c.groupOverrides ?? {},
+      imageId: c.imageId ?? null,
+      startAt: next,
+      testMode: ev.testMode,
+      createdBy: series.createdBy,
+    })
+    .returning();
+  if (c.customRoles?.length) await syncCustomRoles(tx, row!.id, c.customRoles.map((r) => ({ ...r, id: null })), { roleSlots: c.roleSlots ?? [], groupOverrides: c.groupOverrides ?? {} }, {});
+  await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.created", summary: `Next week's ${row!.title} was created`, entityType: "event", entityId: row!.id });
+  return row!;
 }
 
 export async function markArchived(db: Tx, eventId: number) {

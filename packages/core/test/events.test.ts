@@ -19,6 +19,7 @@ import {
   autoCloseEvent,
   canEditEvent,
   deleteEvent,
+  deleteSeries,
   purgeDeletedEvent,
   createCharacter,
   createEvent,
@@ -465,6 +466,22 @@ describe("events", () => {
     expect(next.startAt.getTime()).toBe(addZonedDays(start, 7, TZ).getTime());
     expect(next.startAt.getTime() - start.getTime()).toBe(7 * 86_400_000 - 3600_000); // an hour less: DST began
     expect(await startEvent(db, created.id, TZ)).toBeNull();
+  });
+
+  it("cancels one week of a weekly event and the series carries on; deleting the series removes this and later weeks", async () => {
+    const start = new Date(Date.now() + 2 * 86_400_000);
+    const week1 = await createEvent(db, officer, guild, input({ title: "Weekly", repeatWeekly: true, startAt: start }));
+    const { next: week2 } = await deleteEvent(db, officer, guild, week1.id);
+    expect(week2!.seriesId).toBe(week1.seriesId);
+    expect(week2!.startAt.getTime()).toBe(addZonedDays(start, 7, TZ).getTime());
+    // Week 2 starts and makes week 3; deleting the series from week 2 takes weeks 2 and 3, and stops it.
+    await startEvent(db, week2!.id, TZ);
+    const week3 = (await db.select().from(events).where(eq(events.seriesId, week1.seriesId!))).find((e) => e.status === "scheduled")!;
+    const r = await deleteSeries(db, officer, guild, week2!.id);
+    expect(r.events).toBe(2);
+    expect((await getEvent(db, week3.id))!.status).toBe("cancelled");
+    expect((await eventView(db, week2!.id))!.seriesActive).toBe(false);
+    await expect(deleteSeries(db, officer, guild, (await createEvent(db, officer, guild, input())).id)).rejects.toThrow(/doesn't repeat/);
   });
 });
 

@@ -314,20 +314,50 @@ export default async function EventPage({ params, searchParams }: { params: Prom
               imageId: ev.imageId,
             }}
           />
-          <div className="panel danger-zone">
-            <h3>Delete event</h3>
-            <p className="danger-warning">
-              ⚠️ Deleting removes <strong>all details for this event</strong>, including every signup, all attendance, and any items recorded for it. Its
-              Discord channel, discussion thread and Discord event are deleted too. <strong>This can&apos;t be undone.</strong>
-            </p>
-            <Op
-              id={ev.id}
-              op="delete"
-              label="Delete event"
-              className="danger"
-              confirm={`Delete ${ev.title}?\n\nThis removes ALL details for this event, including every signup, all attendance, and any items recorded for it, plus its Discord channel, discussion thread and Discord event.\n\nThis can't be undone.`}
-            />
-          </div>
+          {ev.seriesId && view.seriesActive ? (
+            <div className="panel danger-zone">
+              <h3>Cancel or delete this weekly event</h3>
+              <p className="danger-warning">
+                ⚠️ Both remove <strong>all details for the events they delete</strong>, including every signup, all attendance, and any items recorded
+                for them. Their Discord channels, discussion threads and Discord events are deleted too. <strong>This can&apos;t be undone.</strong>
+              </p>
+              <p className="small">
+                <strong>Cancel this occurrence</strong> deletes only this week; the event keeps repeating. <strong>Delete series</strong> deletes this
+                week and every later week already created, and stops it repeating. Earlier weeks stay.
+              </p>
+              <div className="row">
+                <Op
+                  id={ev.id}
+                  op="delete"
+                  label="Cancel this occurrence"
+                  className="danger"
+                  confirm={`Cancel this week's ${ev.title}?\n\nThis removes ALL details for this week's event, including every signup, all attendance, and any items recorded for it, plus its Discord channel, discussion thread and Discord event. Next week's event still happens.\n\nThis can't be undone.`}
+                />
+                <Op
+                  id={ev.id}
+                  op="delete-series"
+                  label="Delete series"
+                  className="danger"
+                  confirm={`Delete the whole weekly ${ev.title}?\n\nIt stops repeating, and this week and every later week already created are deleted with ALL their details, including every signup, all attendance, and any items recorded for them, plus their Discord channels, discussion threads and Discord events.\n\nThis can't be undone.`}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="panel danger-zone">
+              <h3>Delete event</h3>
+              <p className="danger-warning">
+                ⚠️ Deleting removes <strong>all details for this event</strong>, including every signup, all attendance, and any items recorded for it.
+                Its Discord channel, discussion thread and Discord event are deleted too. <strong>This can&apos;t be undone.</strong>
+              </p>
+              <Op
+                id={ev.id}
+                op="delete"
+                label="Delete event"
+                className="danger"
+                confirm={`Delete ${ev.title}?\n\nThis removes ALL details for this event, including every signup, all attendance, and any items recorded for it, plus its Discord channel, discussion thread and Discord event.\n\nThis can't be undone.`}
+              />
+            </div>
+          )}
         </>
       ) : null}
     </>
