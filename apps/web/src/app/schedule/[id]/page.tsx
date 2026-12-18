@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
+import { canEditEvent, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
@@ -28,6 +28,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const view = await scoped((db) => eventView(db, Number(id)));
   if (!view) notFound();
   const ev = view.event;
+  if (!canEditEvent(access, viewer.discordId, ev)) redirect("/schedule");
   const [types, mobs, groups, catalog, roster, discord] = await Promise.all([
     scoped((db) => listEventTypes(db, { includeInactive: true })),
     scoped((db) => listMobs(db, { includeInactive: true })),
