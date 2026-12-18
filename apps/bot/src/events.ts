@@ -17,6 +17,11 @@ import {
   type User,
 } from "discord.js";
 import {
+  archiveTime,
+  autoCloseEvent,
+  AUTO_CLOSE_HOURS,
+  markEventNotice,
+  noShowMemberIds,
   claimInterestNudge,
   clearPanelDirty,
   closeEvent,
@@ -101,7 +106,9 @@ export function renderPanel(view: EventView, ctx: BotContext) {
   const voice = ev.voiceChannelId ?? ctx.guild.settings.channels.raidVoice;
   const lines = [`🗓️ <t:${unix(ev.startAt)}:F> (<t:${unix(ev.startAt)}:R>)`];
   if (voice) lines.push(`🔊 <#${voice}>`);
-  if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
+  if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
+  else if (ev.status === "live") lines.push(`**Active** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/item add\`.`);
+  else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
   if (ev.description) lines.push("", ev.description);
 
   const embed = new EmbedBuilder()
@@ -120,6 +127,9 @@ export function renderPanel(view: EventView, ctx: BotContext) {
   if (by.waitlist.length) embed.addFields({ name: `Waitlist ${by.waitlist.length}`, value: clip(by.waitlist.map((s, i) => `${i + 1}. ${signupLabel(s)} <@${s.memberId}>`).join("\n")) });
   if (by.tentative.length) embed.addFields({ name: `Tentative ${by.tentative.length}`, value: clip(by.tentative.map((s) => `${signupLabel(s)} <@${s.memberId}>`).join(", ")) });
   if (by.declined.length) embed.addFields({ name: "Can't make it", value: String(by.declined.length), inline: true });
+  if (view.loot.length) {
+    embed.addFields({ name: `Items ${view.loot.length}`, value: clip(view.loot.map((l) => `${l.url ? `[${l.name}](<${l.url}>)` : l.name}${l.characterName ? ` → ${l.characterName}` : ""}`).join("\n")) });
+  }
   if (view.ticks.length) {
     embed.addFields({ name: "Attendance", value: clip(view.ticks.map((t) => `${t.label}: ${t.attendees.length}`).join(" · ")) });
   }
@@ -236,6 +246,10 @@ export class EventRunner {
       else if (step.kind === "remove_cancelled") await this.removeCancelled(ev);
       else if (step.kind === "panel") await this.refreshPanel(ev, seen);
       else if (step.kind === "discord_event") await this.syncDiscordEvent(ev, step.action);
+      else if (step.kind === "auto_close") await this.ctx.run((db) => autoCloseEvent(db, ev.id));
+      else if (step.kind === "close_warning") await this.warnClose(ev);
+      else if (step.kind === "close_notice") await this.closeNotice(ev);
+      else if (step.kind === "no_show_ping") await this.pingNoShows(ev);
       const next = await this.ctx.run((db) => getEvent(db, ev.id));
       if (!next) return;
       // Stop if a step couldn't make progress (missing category, Discord error).
@@ -382,6 +396,55 @@ export class EventRunner {
       await post(channel, `⏰ **${ev.title}** starts <t:${unix(ev.startAt)}:R>. ${ids.map((id) => `<@${id}>`).join(" ")}`, ids, messageNonce("r", ev.id));
     }
     await this.ctx.run((db) => markReminderSent(db, ev.id));
+  }
+
+  /** Three hours before the automatic close: officers and the creator get a heads-up in the channel. */
+  private async warnClose(ev: EventRow) {
+    const channel = await this.channelOf(ev);
+    const closeAt = new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000);
+    // Test events live in a hidden category: ping only the creator there.
+    const officerRole = ev.testMode ? undefined : [...this.ctx.roleMap].find(([, r]) => r === "officer")?.[0];
+    const users = ev.createdBy ? [ev.createdBy] : [];
+    const who = [officerRole ? `<@&${officerRole}>` : null, ...users.map((u) => `<@${u}>`)].filter(Boolean).join(" ");
+    if (channel) {
+      await channel.send({
+        content: `⏳ ${who} **${ev.title}** closes <t:${unix(closeAt)}:R>. Record any items with \`/item add\` before then; once it's closed, items are locked.`,
+        allowedMentions: { users, roles: officerRole ? [officerRole] : [] },
+        nonce: messageNonce("w", ev.id),
+        enforceNonce: true,
+      });
+    }
+    await this.ctx.run((db) => markEventNotice(db, ev.id, "closeWarned"));
+  }
+
+  /** Once closed (by hand or on its own): items lock, attendance stays editable. */
+  private async closeNotice(ev: EventRow) {
+    const channel = await this.channelOf(ev);
+    const archiveAt = archiveTime(ev, this.ctx.guild.settings);
+    await post(channel, `🔒 **${ev.title}** is closed. Items are now locked. You can still fix your attendance with **My attendance** in the panel until the event is archived <t:${unix(archiveAt)}:R>.`, [], messageNonce("c", ev.id));
+    await this.ctx.run((db) => markEventNotice(db, ev.id, "closeNotice"));
+  }
+
+  /** A day before the archive: people who said Going but aren't on any checkpoint get one ping. */
+  private async pingNoShows(ev: EventRow) {
+    const ids = await this.ctx.run((db) => noShowMemberIds(db, ev.id));
+    if (ids.length) {
+      const channel = await this.channelOf(ev);
+      const archiveAt = archiveTime(ev, this.ctx.guild.settings);
+      await post(
+        channel,
+        `👋 ${ids.map((id) => `<@${id}>`).join(" ")} you signed up for **${ev.title}** but aren't on its attendance. If you were there, add yourself with **My attendance** in the panel before it's archived <t:${unix(archiveAt)}:R>.`,
+        ids,
+        messageNonce("n", ev.id),
+      );
+    }
+    await this.ctx.run((db) => markEventNotice(db, ev.id, "noShowPinged"));
+  }
+
+  /** Redraws an event's panel now (after /item), instead of on the next pass. */
+  async redrawSoon(eventId: number) {
+    const ev = await this.ctx.run((db) => getEvent(db, eventId));
+    if (ev) await this.refreshPanel(ev).catch((e) => log.error("panel refresh failed", e));
   }
 
   private async start(ev: EventRow) {

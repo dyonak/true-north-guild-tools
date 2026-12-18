@@ -1,10 +1,10 @@
 import { and, asc, eq, gte, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
-import { characters, classes, eventImages, eventSeries, eventInterestNudges, eventSignups, events, eventTicks, members, tickAttendance, type Tx } from "@tn/db";
+import { characters, classes, classGroups, eventImages, eventLoot, eventSeries, eventInterestNudges, eventSignups, events, eventTicks, members, tickAttendance, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, type ClassGroup, type RoleSlot } from "./event-taxonomy";
-import { PermissionError, UserError } from "./errors";
+import { isUniqueViolation, PermissionError, UserError } from "./errors";
 import { featureEnabled, featureInTesting } from "./guild-settings";
 import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
 import { getMob } from "./mobs";
@@ -12,6 +12,15 @@ import { getMob } from "./mobs";
 /** Hourly attendance checkpoints stop after this many hours. */
 export const MAX_TICKS = 12;
 export const TICK_MINUTES = 60;
+/** An active event closes on its own this long after it starts. */
+export const AUTO_CLOSE_HOURS = 24;
+/** Officers and the creator are told this long before the automatic close. */
+export const CLOSE_WARNING_HOURS = 3;
+/** Signups missing from attendance are pinged this long before the archive. */
+export const NO_SHOW_PING_HOURS = 24;
+/** Longest custom reminder: one week. */
+export const MAX_REMINDER_MINUTES = 7 * 24 * 60;
+export const MAX_CUSTOM_ROLES = 6;
 
 export type EventRow = typeof events.$inferSelect;
 export type SignupStatus = "going" | "tentative" | "declined";
@@ -77,6 +86,20 @@ export interface EventConfig {
   groupOverrides: Record<string, number>;
   /** Cover image for the Discord event. Undefined when changing an event = keep the current one. */
   imageId?: number | null;
+  /** Minutes before start to ping signups: null = the server's setting, 0 = none. */
+  reminderMinutes?: number | null;
+  /** Roles made for this event only. Undefined when changing an event = keep the current ones. */
+  customRoles?: CustomRole[];
+}
+
+/** A role for one event only: its name, which classes fill it, and how many it needs and takes. */
+export interface CustomRole {
+  /** The role's id once it exists (editing). */
+  id?: number | null;
+  name: string;
+  classIds: number[];
+  required: number;
+  allowed: number | null;
 }
 
 export interface EventInput extends EventConfig {
@@ -103,6 +126,37 @@ export function minLevelWarning(ev: { minLevel: number | null }, level: number |
   return level < ev.minLevel ? "low" : null;
 }
 
+function cleanReminder(v: number | null | undefined): number | null {
+  if (v === null || v === undefined) return null;
+  if (!Number.isInteger(v) || v < 0 || v > MAX_REMINDER_MINUTES) throw new UserError(`The reminder must be 0 to ${MAX_REMINDER_MINUTES} minutes before the start (0 = no reminder).`);
+  return v;
+}
+
+function cleanCount(v: number | null | undefined) {
+  return v === null || v === undefined || Number.isNaN(v) ? null : Math.floor(v);
+}
+
+async function cleanCustomRoles(db: Tx, roles: CustomRole[] | undefined, globalNames: string[], classIds: Set<number>): Promise<CustomRole[] | undefined> {
+  if (roles === undefined) return undefined;
+  const out: CustomRole[] = [];
+  const seen = new Set(globalNames.map((n) => n.toLowerCase()));
+  for (const r of roles) {
+    const name = r.name.trim().replace(/\s+/g, " ");
+    if (!name) continue;
+    if (name.length > 40) throw new UserError("Custom role names can be up to 40 characters.");
+    if (seen.has(name.toLowerCase())) throw new UserError(`There is already a role called ${name}. Pick another name for the custom role.`);
+    seen.add(name.toLowerCase());
+    const cls = [...new Set(r.classIds)].filter((c) => classIds.has(c));
+    if (!cls.length) throw new UserError(`Pick at least one class for the custom role ${name}.`);
+    const required = Math.max(0, cleanCount(r.required) ?? 0);
+    const allowed = cleanCount(r.allowed);
+    if (required > 100 || (allowed !== null && (allowed < 0 || allowed > 100))) throw new UserError("Role counts must be between 0 and 100.");
+    out.push({ id: r.id ?? null, name, classIds: cls, required, allowed });
+  }
+  if (out.length > MAX_CUSTOM_ROLES) throw new UserError(`An event can have up to ${MAX_CUSTOM_ROLES} custom roles.`);
+  return out;
+}
+
 async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
   const type = input.typeId !== null ? await getEventType(db, input.typeId) : null;
   if (input.typeId !== null && !type) throw new UserError("Event type not found.");
@@ -114,7 +168,9 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
   if (type?.requiresMob && mobId === null) throw new UserError(`${type.name} events need a mob. Pick one.`);
   if (typeof input.imageId === "number" && !(await db.select({ id: eventImages.id }).from(eventImages).where(eq(eventImages.id, input.imageId))).length) throw new UserError("Image not found.");
   if (input.voiceChannelId && !/^\d{17,20}$/.test(input.voiceChannelId)) throw new UserError("Pick a voice channel from the list.");
-  const groups = new Set((await listClassGroups(db)).map((g) => g.id));
+  // Advanced overrides pick from the Taxonomy roles; custom roles carry their own classes.
+  const globalGroups = await listClassGroups(db);
+  const groups = new Set(globalGroups.map((g) => g.id));
   const classIds = new Set((await db.select({ id: classes.id }).from(classes)).map((c) => c.id));
   const overrides: Record<string, number> = {};
   for (const [cls, grp] of Object.entries(input.groupOverrides ?? {})) {
@@ -131,6 +187,8 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
     minLevel: cleanMinLevel(input.minLevel),
     groupOverrides: overrides,
     imageId: input.imageId,
+    reminderMinutes: cleanReminder(input.reminderMinutes),
+    customRoles: await cleanCustomRoles(db, input.customRoles, globalGroups.map((g) => g.name), classIds),
   };
 }
 
@@ -144,9 +202,94 @@ function configColumns(c: EventConfig) {
     roleSlots: c.roleSlots,
     signupCap: c.signupCap,
     minLevel: c.minLevel ?? null,
+    reminderMinutes: c.reminderMinutes ?? null,
     groupOverrides: c.groupOverrides,
     ...(c.imageId !== undefined ? { imageId: c.imageId } : {}),
   };
+}
+
+/** An event's custom roles as the form shows them: name, classes (from its overrides), and counts (from its slots). */
+export function customRolesOf(ev: Pick<EventRow, "id" | "roleSlots" | "groupOverrides">, groups: Pick<ClassGroup, "id" | "name" | "eventId">[]): CustomRole[] {
+  const slots = (ev.roleSlots as RoleSlot[]) ?? [];
+  const overrides = (ev.groupOverrides as Record<string, number>) ?? {};
+  return groups
+    .filter((g) => g.eventId === ev.id)
+    .map((g) => {
+      const slot = slots.find((s) => s.groupId === g.id);
+      return {
+        id: g.id,
+        name: g.name,
+        classIds: Object.entries(overrides)
+          .filter(([, grp]) => grp === g.id)
+          .map(([cls]) => Number(cls)),
+        required: slot?.required ?? 0,
+        allowed: slot?.allowed ?? null,
+      };
+    });
+}
+
+/** Custom roles as kept for a weekly event's next weeks (each week gets its own copies). */
+function seriesConfig(config: EventConfig, customRoles: CustomRole[]): EventConfig {
+  return { ...config, customRoles: customRoles.map(({ id: _id, ...r }) => r) };
+}
+
+/**
+ * Makes the event's custom roles match the list: renames, adds and removes
+ * them, then rebuilds the event's role slots and class overrides. Signups that
+ * were in a role because of their class follow their class to its new role;
+ * signups an officer moved by hand stay put.
+ */
+async function syncCustomRoles(tx: Tx, eventId: number, roles: CustomRole[], base: { roleSlots: RoleSlot[]; groupOverrides: Record<string, number> }, oldOverrides: Record<string, number>) {
+  const existing = await tx.select().from(classGroups).where(eq(classGroups.eventId, eventId));
+  const ids: number[] = [];
+  try {
+    const claimed = new Set(roles.map((r) => r.id).filter((x): x is number => !!x && existing.some((g) => g.id === x)));
+    for (const [i, r] of roles.entries()) {
+      // Known by id, or a role of the same name the form didn't know the id of yet.
+      let id = r.id && claimed.has(r.id) ? r.id : undefined;
+      if (!id) {
+        id = existing.find((g) => !claimed.has(g.id) && g.name.toLowerCase() === r.name.toLowerCase())?.id;
+        if (id) claimed.add(id);
+      }
+      if (id) {
+        await tx.update(classGroups).set({ name: r.name, sortOrder: 1000 + i }).where(eq(classGroups.id, id));
+        ids.push(id);
+      } else {
+        // A removed role's name may be reused by a new one: free it first.
+        const clash = existing.find((g) => g.name.toLowerCase() === r.name.toLowerCase() && !claimed.has(g.id));
+        if (clash) await tx.update(classGroups).set({ name: `${clash.name} (removed ${clash.id})` }).where(eq(classGroups.id, clash.id));
+        const [row] = await tx.insert(classGroups).values({ name: r.name, eventId, sortOrder: 1000 + i }).returning({ id: classGroups.id });
+        ids.push(row!.id);
+      }
+    }
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new UserError("Two custom roles can't share a name.");
+    throw err;
+  }
+  const keep = new Set(ids);
+  const removed = new Set(existing.filter((g) => !keep.has(g.id)).map((g) => g.id));
+  const roleSlots: RoleSlot[] = [
+    ...base.roleSlots.filter((s) => !removed.has(s.groupId) && !keep.has(s.groupId)),
+    ...roles.map((r, i) => ({ groupId: ids[i]!, required: r.required, allowed: r.allowed })),
+  ];
+  const groupOverrides: Record<string, number> = {};
+  for (const [cls, grp] of Object.entries(base.groupOverrides)) if (!removed.has(grp) && !keep.has(grp)) groupOverrides[cls] = grp;
+  roles.forEach((r, i) => r.classIds.forEach((c) => (groupOverrides[String(c)] = ids[i]!)));
+  await tx.update(events).set({ roleSlots, groupOverrides }).where(eq(events.id, eventId));
+
+  const map = await classGroupMap(tx);
+  const signups = await tx
+    .select({ id: eventSignups.id, groupId: eventSignups.groupId, classId: characters.classId })
+    .from(eventSignups)
+    .leftJoin(characters, eq(characters.id, eventSignups.characterId))
+    .where(eq(eventSignups.eventId, eventId));
+  for (const su of signups) {
+    const was = groupForClass(su.classId, oldOverrides, map);
+    const now = groupForClass(su.classId, groupOverrides, map);
+    const followsClass = su.groupId === was || su.groupId === null || (su.groupId !== null && removed.has(su.groupId));
+    if (followsClass && now !== su.groupId) await tx.update(eventSignups).set({ groupId: now }).where(eq(eventSignups.id, su.id));
+  }
+  if (removed.size) await tx.delete(classGroups).where(inArray(classGroups.id, [...removed]));
 }
 
 export async function createEvent(db: Tx, actor: Actor, guild: GuildLike, input: EventInput) {
@@ -163,7 +306,7 @@ export async function createEvent(db: Tx, actor: Actor, guild: GuildLike, input:
         .values({
           templateId: config.typeId,
           title: config.title,
-          config,
+          config: seriesConfig(config, config.customRoles ?? []),
           weekday: local.weekday,
           startTime: toZonedInputs(input.startAt, guild.timezone).time,
           voiceChannelId: config.voiceChannelId,
@@ -182,6 +325,7 @@ export async function createEvent(db: Tx, actor: Actor, guild: GuildLike, input:
         createdBy: actor.discordId,
       })
       .returning();
+    if (config.customRoles?.length) await syncCustomRoles(tx, row!.id, config.customRoles, { roleSlots: config.roleSlots, groupOverrides: config.groupOverrides }, {});
     await recordAudit(tx, actor, {
       type: "event",
       action: "event.created",
@@ -190,7 +334,7 @@ export async function createEvent(db: Tx, actor: Actor, guild: GuildLike, input:
       entityId: row!.id,
       after: { ...config, startAt: input.startAt.toISOString(), repeatWeekly: !!input.repeatWeekly },
     });
-    return row!;
+    return (await getEvent(tx, row!.id))!;
   });
 }
 
@@ -214,7 +358,10 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
   const before = await requireOpenEvent(db, id);
   requireEditor(guild, actor, before);
   const config = await cleanConfig(db, input);
+  // Not given: keep the event's current custom roles.
+  const customRoles = config.customRoles ?? customRolesOf(before, await listClassGroups(db, { eventId: id, includeInactive: true }));
   const startChanged = input.startAt.getTime() !== before.startAt.getTime();
+  const reminderChanged = (config.reminderMinutes ?? null) !== (before.reminderMinutes ?? null);
   if (startChanged && before.status !== "scheduled") throw new UserError("The start time can't change after the event has started.");
   if (startChanged && input.startAt.getTime() < Date.now() - 5 * 60_000) throw new UserError("The start time is in the past.");
   return db.transaction(async (tx) => {
@@ -223,8 +370,8 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
       .set({
         ...configColumns(config),
         startAt: input.startAt,
-        // A new start time means a new reminder.
-        ...(startChanged ? { reminderSentAt: null } : {}),
+        // A new start time or reminder time means a new reminder.
+        ...(startChanged || reminderChanged ? { reminderSentAt: null } : {}),
         // The Discord event is brought up to date on the bot's next pass.
         discordEventSyncedAt: null,
         panelDirtyAt: new Date(),
@@ -232,13 +379,14 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
       })
       .where(eq(events.id, id))
       .returning();
+    await syncCustomRoles(tx, id, customRoles, { roleSlots: config.roleSlots, groupOverrides: config.groupOverrides }, (before.groupOverrides as Record<string, number>) ?? {});
     if (applyToSeries && before.seriesId) {
       await tx
         .update(eventSeries)
         .set({
           templateId: config.typeId,
           title: config.title,
-          config: { ...config, imageId: config.imageId === undefined ? before.imageId : config.imageId },
+          config: seriesConfig({ ...config, imageId: config.imageId === undefined ? before.imageId : config.imageId }, customRoles),
           weekday: zonedParts(input.startAt, guild.timezone).weekday,
           startTime: toZonedInputs(input.startAt, guild.timezone).time,
           voiceChannelId: config.voiceChannelId,
@@ -253,9 +401,9 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
       entityType: "event",
       entityId: id,
       before: configColumns({ ...(before as unknown as EventConfig), typeId: before.templateId, roleSlots: before.roleSlots as RoleSlot[], groupOverrides: before.groupOverrides as Record<string, number> }),
-      after: { ...configColumns(config), startAt: input.startAt.toISOString() },
+      after: { ...configColumns(config), customRoles: customRoles.map((r) => ({ name: r.name, classIds: r.classIds, required: r.required, allowed: r.allowed })), startAt: input.startAt.toISOString() },
     });
-    return { event: row!, ...changes };
+    return { event: (await getEvent(tx, id)) ?? row!, ...changes };
   });
 }
 
@@ -287,6 +435,43 @@ export async function closeEvent(db: Tx, actor: Actor, guild: GuildLike, id: num
   if (ev.status !== "live") throw new UserError("The event hasn't started yet. Cancel it instead.");
   await db.update(events).set({ status: "closed", closedAt: new Date(), closedBy: actor.discordId, panelDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, id));
   await recordAudit(db, actor, { type: "event", action: "event.closed", summary: `${actor.name} closed the event ${ev.title}`, entityType: "event", entityId: id });
+}
+
+/** The bot closes an event 24 hours after it starts. Loot locks; attendance stays editable until the archive. */
+export async function autoCloseEvent(db: Tx, id: number) {
+  const [ev] = await db
+    .update(events)
+    .set({ status: "closed", closedAt: new Date(), closedBy: null, panelDirtyAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(events.id, id), eq(events.status, "live")))
+    .returning();
+  if (ev) await recordAudit(db, SYSTEM_ACTOR, { type: "event", action: "event.closed", summary: `${ev.title} closed on its own ${AUTO_CLOSE_HOURS} hours after it started`, entityType: "event", entityId: id });
+  return ev;
+}
+
+export async function markEventNotice(db: Tx, id: number, notice: "closeWarned" | "closeNotice" | "noShowPinged") {
+  const col = notice === "closeWarned" ? { closeWarnedAt: new Date() } : notice === "closeNotice" ? { closeNoticeAt: new Date() } : { noShowPingedAt: new Date() };
+  await db.update(events).set(col).where(eq(events.id, id));
+}
+
+/** When the event will be archived (its channel removed). */
+export function archiveTime(ev: Pick<EventRow, "startAt">, settings: Pick<GuildSettings, "events">) {
+  return new Date(ev.startAt.getTime() + settings.events.archiveDays * 86_400_000);
+}
+
+/** Members marked Going (with a spot) who aren't on any attendance checkpoint. */
+export async function noShowMemberIds(db: Tx, eventId: number): Promise<string[]> {
+  const rows = await db
+    .select({ id: eventSignups.memberId })
+    .from(eventSignups)
+    .where(
+      and(
+        eq(eventSignups.eventId, eventId),
+        eq(eventSignups.status, "going"),
+        eq(eventSignups.waitlisted, false),
+        sql`not exists (select 1 from ${tickAttendance} ta join ${eventTicks} t on t.id = ta.tick_id where t.event_id = ${eventId} and ta.member_id = ${eventSignups.memberId})`,
+      ),
+    );
+  return rows.map((r) => r.id);
 }
 
 // ---------------------------------------------------------------------------
@@ -406,7 +591,7 @@ export async function setSignup(db: Tx, actor: Actor, guild: GuildLike, eventId:
 
     const changes = await rebalance(tx, eventId);
     const [mine] = await tx.select().from(eventSignups).where(and(eq(eventSignups.eventId, eventId), eq(eventSignups.memberId, memberId)));
-    const groups = await listClassGroups(tx, { includeInactive: true });
+    const groups = await listClassGroups(tx, { includeInactive: true, eventId });
     const groupName = groups.find((g) => g.id === groupId)?.name ?? null;
     const label = status === "going" ? (mine!.waitlisted ? "Going (waitlist)" : "Going") : status === "tentative" ? "Tentative" : "Can't make it";
     await recordAudit(tx, actor, {
@@ -575,13 +760,14 @@ export interface EventView {
   ticks: { id: number; idx: number; label: string; takenAt: Date; voiceCount: number; attendees: { memberId: string; name: string; source: string }[] }[];
   seriesActive: boolean;
   typeName: string | null;
+  loot: { id: number; name: string; url: string | null; itemId: number | null; characterName: string | null; memberId: string | null; addedBy: string | null; createdAt: Date }[];
 }
 
 export async function eventView(db: Tx, eventId: number): Promise<EventView | null> {
   const ev = await getEvent(db, eventId);
   if (!ev) return null;
-  const [groups, signupRows, ticks, attendance, series, type] = await Promise.all([
-    listClassGroups(db, { includeInactive: true }),
+  const [groups, signupRows, ticks, attendance, series, type, loot] = await Promise.all([
+    listClassGroups(db, { includeInactive: true, eventId }),
     db
       .select({
         id: eventSignups.id,
@@ -612,6 +798,7 @@ export async function eventView(db: Tx, eventId: number): Promise<EventView | nu
       .orderBy(asc(members.displayName)),
     ev.seriesId ? db.select({ active: eventSeries.active }).from(eventSeries).where(eq(eventSeries.id, ev.seriesId)) : Promise.resolve([]),
     ev.templateId ? getEventType(db, ev.templateId) : Promise.resolve(undefined),
+    db.select().from(eventLoot).where(eq(eventLoot.eventId, eventId)).orderBy(asc(eventLoot.createdAt), asc(eventLoot.id)),
   ]);
   return {
     event: ev,
@@ -621,6 +808,7 @@ export async function eventView(db: Tx, eventId: number): Promise<EventView | nu
     ticks: ticks.map((t) => ({ ...t, label: t.missed ? `${tickLabel(t.idx)} (missed)` : tickLabel(t.idx), attendees: attendance.filter((a) => a.tickId === t.id) })),
     seriesActive: !!series[0]?.active,
     typeName: type?.name ?? null,
+    loot: loot.map((l) => ({ id: l.id, name: l.name, url: l.url, itemId: l.itemId, characterName: l.characterName, memberId: l.memberId, addedBy: l.addedBy, createdAt: l.createdAt })),
   };
 }
 
@@ -659,6 +847,10 @@ export type EventStep =
   | { kind: "archive" }
   | { kind: "remove_cancelled" }
   | { kind: "panel" }
+  | { kind: "close_warning" }
+  | { kind: "auto_close" }
+  | { kind: "close_notice" }
+  | { kind: "no_show_ping" }
   | { kind: "discord_event"; action: DiscordEventAction };
 
 /** What to do to an event's Discord event (the server's Events list). */
@@ -700,7 +892,8 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
     return ev.channelId ? { kind: "remove_cancelled" } : null;
   }
   if (ev.status === "archived") return null;
-  const archiveAt = start + settings.events.archiveDays * 86_400_000;
+  const archiveAt = archiveTime(ev, settings).getTime();
+  const closeAt = start + AUTO_CLOSE_HOURS * 3_600_000;
   if ((ev.status === "live" || ev.status === "closed") && t >= archiveAt) return { kind: "archive" };
   // Channel, panel and thread are made one at a time and each is saved as soon
   // as it exists, so a restart part way through finishes the set instead of
@@ -708,16 +901,20 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
   if (!ev.channelId || !ev.panelMessageId || !ev.threadId) return { kind: "channel" };
   if (ev.status === "scheduled") {
     if (t >= start) return { kind: "start" };
-    const lead = settings.events.reminderMinutes;
+    const lead = ev.reminderMinutes ?? settings.events.reminderMinutes;
     if (lead > 0 && !ev.reminderSentAt && t >= start - lead * 60_000) return { kind: "reminder" };
   }
   // A checkpoint is "missed" when the next one is already due too: the bot was
   // offline through it, so reading voice now would credit the wrong hour.
   const tickDue = (idx: number) => start + idx * TICK_MINUTES * 60_000;
+  if (ev.status === "live" && t >= closeAt) return { kind: "auto_close" };
   if (ev.status === "live" && tickCount === 0) return { kind: "tick", idx: 0, missed: t >= tickDue(1) };
   if (ev.status === "live" && tickCount <= MAX_TICKS && t >= tickDue(tickCount)) {
     return { kind: "tick", idx: tickCount, missed: tickCount < MAX_TICKS && t >= tickDue(tickCount + 1) };
   }
+  if (ev.status === "live" && !ev.closeWarnedAt && t >= closeAt - CLOSE_WARNING_HOURS * 3_600_000) return { kind: "close_warning" };
+  if (ev.status === "closed" && !ev.closeNoticeAt) return { kind: "close_notice" };
+  if (ev.status === "closed" && !ev.noShowPingedAt && t >= archiveAt - NO_SHOW_PING_HOURS * 3_600_000) return { kind: "no_show_ping" };
   if (discord) return { kind: "discord_event", action: discord };
   if (ev.panelDirtyAt) return { kind: "panel" };
   return null;
@@ -820,6 +1017,7 @@ export async function startEvent(db: Tx, eventId: number, timezone: string): Pro
         roleSlots: c.roleSlots ?? [],
         signupCap: c.signupCap ?? null,
         minLevel: c.minLevel ?? null,
+        reminderMinutes: c.reminderMinutes ?? null,
         groupOverrides: c.groupOverrides ?? {},
         imageId: c.imageId ?? null,
         startAt: next,
@@ -827,6 +1025,7 @@ export async function startEvent(db: Tx, eventId: number, timezone: string): Pro
         createdBy: series.createdBy,
       })
       .returning();
+    if (c.customRoles?.length) await syncCustomRoles(tx, row!.id, c.customRoles.map((r) => ({ ...r, id: null })), { roleSlots: c.roleSlots ?? [], groupOverrides: c.groupOverrides ?? {} }, {});
     await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.created", summary: `Next week's ${row!.title} was created`, entityType: "event", entityId: row!.id });
     return row!;
   });

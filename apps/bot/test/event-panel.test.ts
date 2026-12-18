@@ -25,10 +25,11 @@ function view(over: Partial<EventView["event"]> = {}): EventView {
     ticks: [],
     seriesActive: false,
     typeName: null,
+    loot: [],
   };
 }
 
-const ctx = { guild: { timezone: "America/Chicago", settings: { channels: { raidVoice: null } } } } as unknown as BotContext;
+const ctx = { guild: { timezone: "America/Chicago", settings: { channels: { raidVoice: null }, events: { archiveDays: 14 } } } } as unknown as BotContext;
 
 describe("event channel and panel", () => {
   it("names the channel by the guild's local date", () => {

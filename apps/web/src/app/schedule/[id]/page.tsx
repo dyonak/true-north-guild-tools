@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { canEditEvent, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
+import { canEditEvent, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
@@ -127,7 +127,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                       <div className="row nowrap">
                         <select name="groupId" defaultValue={s.groupId ?? ""} aria-label="Role">
                           <option value="">No role</option>
-                          {groups.map((g) => (
+                          {view.groups.filter((g) => g.active).map((g) => (
                             <option key={g.id} value={g.id}>
                               {g.name}
                             </option>
@@ -168,6 +168,45 @@ export default async function EventPage({ params, searchParams }: { params: Prom
           </tbody>
         </table>
         {isOfficer ? <p className="muted small">Place gives someone a spot even past a full role or the cap.</p> : null}
+      </div>
+
+      <h2>Items</h2>
+      <div className="panel">
+        {view.loot.length ? (
+          <table>
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Won by</th>
+                <th>Recorded</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.loot.map((l) => (
+                <tr key={l.id}>
+                  <td>
+                    {l.url ? (
+                      <a href={l.url} target="_blank" rel="noreferrer">
+                        {l.name}
+                      </a>
+                    ) : (
+                      l.name
+                    )}
+                  </td>
+                  <td>{l.characterName ?? "—"}</td>
+                  <td className="muted small">{formatDateTime(l.createdAt, guild.timezone)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="muted">No items recorded.</p>
+        )}
+        <p className="muted small">
+          {ev.status === "closed" || ev.status === "archived"
+            ? "The event is closed, so its items are locked."
+            : "Officers and the event's creator record items in the event's Discord channel with /item add while it's active."}
+        </p>
       </div>
 
       <h2>Attendance</h2>
@@ -257,6 +296,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
             mobs={mobs}
             groups={groups}
             classList={catalog.classes}
+            defaultReminder={guild.settings.events.reminderMinutes}
             voiceChannels={discord ? discord.channels.filter((c) => c.type === 2 || c.type === 13) : null}
             values={{
               id: ev.id,
@@ -270,6 +310,8 @@ export default async function EventPage({ params, searchParams }: { params: Prom
               roleSlots: view.slots,
               signupCap: ev.signupCap,
               minLevel: ev.minLevel,
+              reminderMinutes: ev.reminderMinutes,
+              customRoles: customRolesOf(ev, view.groups),
               groupOverrides: ev.groupOverrides as Record<string, number>,
               imageId: ev.imageId,
             }}

@@ -5,6 +5,7 @@ import { UserError } from "@tn/core";
 import { listGuildBotTokens, listServedGuilds, type Db, type GuildContext } from "@tn/db";
 import { autocompleteCharacter, handleCharacter } from "./commands/character";
 import { commandPayload } from "./commands/index";
+import { autocompleteItem, handleItem } from "./commands/item";
 import { autocompleteWho, handleWho, handleWhoSelect, WHO_SELECT_ID } from "./commands/who";
 import { BotContext } from "./context";
 import { EventRunner, handleEventInteraction } from "./events";
@@ -278,11 +279,13 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
     if (interaction.isAutocomplete()) {
       if (interaction.commandName === "character") await autocompleteCharacter(ctx, interaction);
       else if (interaction.commandName === "who") await autocompleteWho(ctx, interaction);
+      else if (interaction.commandName === "item") await autocompleteItem(ctx, interaction);
       return;
     }
     if (interaction.isChatInputCommand()) {
       if (interaction.commandName === "character") await handleCharacter(ctx, interaction);
       else if (interaction.commandName === "who") await handleWho(ctx, interaction);
+      else if (interaction.commandName === "item") await handleItem(ctx, interaction, (id) => events?.redrawSoon(id) ?? Promise.resolve());
       return;
     }
     if (interaction.isStringSelectMenu() && interaction.customId === WHO_SELECT_ID) {
