@@ -231,3 +231,6 @@ input.hours { width: 7rem; }
 .modal-actions { display: flex; gap: 0.5rem; justify-content: flex-end; align-items: center; margin-top: 1rem; }
 .week-loading { padding: 2rem; text-align: center; }
 .cal-item.has-edit .cal-time { padding-right: 1.9rem; }
+/* Current time: thin gold line across the week, time bubble in the hour gutter. */
+.cal-now { position: absolute; left: 3.5rem; right: 0; height: 0; border-top: 2px solid var(--accent-2); z-index: 3; pointer-events: none; }
+.cal-now-time { position: absolute; right: 100%; top: 0; transform: translateY(-50%); margin-right: 2px; background: var(--accent-2); color: #10161d; font-size: 0.7rem; font-weight: 700; line-height: 1; padding: 0.2rem 0.35rem; border-radius: 999px; white-space: nowrap; }

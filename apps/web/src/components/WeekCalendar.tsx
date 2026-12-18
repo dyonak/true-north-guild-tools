@@ -90,8 +90,14 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
   // Drawn in the browser only: the server doesn't know the viewer's time zone.
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState<CalendarItem | null>(null);
+  const [now, setNow] = useState(() => new Date());
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => setMounted(true), []);
+  // Keep the current-time line moving.
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(t);
+  }, []);
 
   const { days, tz } = useMemo(() => {
     const [y, m, d] = weekOf.split("-").map(Number);
@@ -101,10 +107,9 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
     return { days: list, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
   }, [weekOf]);
 
-  const { timed, untimed, firstHour } = useMemo(() => {
+  const { timed, untimed } = useMemo(() => {
     const t = new Map<string, CalendarItem[]>();
     const u = new Map<string, CalendarItem[]>();
-    let first = 24;
     const inWeek = new Set(days.map(localDayKey));
     for (const it of items) {
       const s = new Date(it.start);
@@ -112,17 +117,17 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
       if (!inWeek.has(k)) continue;
       const target = it.allDay ? u : t;
       target.set(k, [...(target.get(k) ?? []), it]);
-      if (!it.allDay) first = Math.min(first, s.getHours());
     }
-    return { timed: t, untimed: u, firstHour: first };
+    return { timed: t, untimed: u };
   }, [items, days]);
 
-  // Start the view at 8 AM, or earlier if something starts earlier.
+  // Open the view centered on the current time.
   useEffect(() => {
-    if (!mounted || !scroller.current) return;
-    const hour = Math.max(0, Math.min(8, firstHour) - 1);
-    scroller.current.scrollTop = hour * HOUR_PX;
-  }, [mounted, firstHour, weekOf]);
+    const el = scroller.current;
+    if (!mounted || !el) return;
+    const n = new Date();
+    el.scrollTop = Math.max(0, (minutesIntoDay(n) / 60) * HOUR_PX - el.clientHeight / 2);
+  }, [mounted, weekOf]);
 
   useEffect(() => {
     if (!open) return;
@@ -138,6 +143,14 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
   const dayName = new Intl.DateTimeFormat(undefined, { weekday: "short" });
   const dayNum = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   const hasUntimed = untimed.size > 0;
+  const showNow = days.some((d) => localDayKey(d) === today);
+  // HH:MM, without AM/PM: the line's place on the grid already says which.
+  const nowLabel = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" })
+    .formatToParts(now)
+    .filter((p) => p.type !== "dayPeriod")
+    .map((p) => p.value)
+    .join("")
+    .trim();
 
   return (
     <>
@@ -173,6 +186,11 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
                 </span>
               ))}
             </div>
+            {showNow ? (
+              <div className="cal-now" style={{ top: (minutesIntoDay(now) / 60) * HOUR_PX }} aria-label={`Now, ${nowLabel}`}>
+                <span className="cal-now-time">{nowLabel}</span>
+              </div>
+            ) : null}
             {days.map((d) => {
               const k = localDayKey(d);
               return (
