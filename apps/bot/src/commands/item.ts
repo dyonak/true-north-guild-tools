@@ -1,10 +1,10 @@
-import { MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ChatInputCommandInteraction, type GuildMember } from "discord.js";
-import { addEventLoot, eventForChannel, itemByUrl, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
+import { EmbedBuilder, MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ChatInputCommandInteraction, type GuildMember } from "discord.js";
+import { addEventLoot, eventForChannel, findItem, itemByUrl, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
 import type { BotContext } from "../context";
 
 export const itemCommand = new SlashCommandBuilder()
   .setName("item")
-  .setDescription("Record items that dropped at an event (use it in the event's channel)")
+  .setDescription("Look up items, and record drops in an event's channel")
   .addSubcommand((s) =>
     s
       .setName("add")
@@ -17,18 +17,46 @@ export const itemCommand = new SlashCommandBuilder()
       .setName("remove")
       .setDescription("Take back an item recorded at this event by mistake")
       .addStringOption((o) => o.setName("entry").setDescription("The item to remove").setRequired(true).setAutocomplete(true)),
+  )
+  .addSubcommand((s) =>
+    s
+      .setName("search")
+      .setDescription("Show an item's details and stats")
+      .addStringOption((o) => o.setName("item").setDescription("Item name").setRequired(true).setAutocomplete(true)),
   );
+
+/** A clean card for one item: slot, flags, stats, who can use it, where it drops. */
+export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>>) {
+  const embed = new EmbedBuilder().setTitle(item.name.slice(0, 256)).setColor(0xd4a72c);
+  if (item.wikiUrl) embed.setURL(item.wikiUrl);
+  if (item.imageUrl) embed.setThumbnail(item.imageUrl);
+  const top = [item.slot ? `**Slot:** ${item.slot}` : null, item.flags?.length ? `**Flags:** ${item.flags.join(", ")}` : null].filter(Boolean);
+  if (top.length) embed.setDescription(top.join("\n"));
+  for (const st of item.stats.slice(0, 18)) embed.addFields({ name: st.label.slice(0, 256) || "\u200b", value: st.value.slice(0, 1024) || "—", inline: true });
+  if (item.usableClasses?.length) embed.addFields({ name: "Usable by", value: item.usableClasses.join(", ").slice(0, 1024) });
+  if (item.dropSources?.length) embed.addFields({ name: "Drops from", value: item.dropSources.join(", ").slice(0, 1024) });
+  if (!item.stats.length && !item.slot) embed.setFooter({ text: item.statsError ? `Stats couldn't be read: ${item.statsError}`.slice(0, 2048) : "No stats read from the wiki yet." });
+  return embed;
+}
 
 async function eventHere(ctx: BotContext, channelId: string) {
   const ev = await ctx.run((db) => eventForChannel(db, channelId));
-  if (!ev) throw new UserError("Use /item in the event's channel or its discussion thread.");
+  if (!ev) throw new UserError("Adding and removing items works only in an event's channel.");
   return ev;
 }
 
 export async function handleItem(ctx: BotContext, interaction: ChatInputCommandInteraction, onChange?: (eventId: number) => Promise<void>) {
   const actor = ctx.actorFor(interaction.member as GuildMember);
-  const ev = await eventHere(ctx, interaction.channelId);
   const sub = interaction.options.getSubcommand();
+  if (sub === "search") {
+    if (!actor.access?.isGuildMember) throw new UserError("/item search is for guild applicants and members.");
+    const name = interaction.options.getString("item", true);
+    const item = await ctx.run((db) => findItem(db, name));
+    if (!item) throw new UserError(`"${name}" isn't on the item list yet. Items are added from mob loot and from /item add.`);
+    await interaction.reply({ embeds: [itemEmbed(item)], allowedMentions: { parse: [] } });
+    return;
+  }
+  const ev = await eventHere(ctx, interaction.channelId);
   if (sub === "add") {
     const raw = interaction.options.getString("item", true);
     const character = interaction.options.getString("character", true);
@@ -76,6 +104,7 @@ export async function autocompleteItem(ctx: BotContext, interaction: Autocomplet
     return interaction.respond(rows.map((r) => ({ name: `${r.name} (${r.memberName})`.slice(0, 100), value: r.name })));
   }
   const rows = await ctx.run((db) => suggestItems(db, text));
+  if (interaction.options.getSubcommand() === "search") return interaction.respond(rows.map((r) => ({ name: r.name.slice(0, 100), value: r.name.slice(0, 100) })));
   const out = rows.map((r) => ({ name: r.name.slice(0, 100), value: r.name.slice(0, 100) }));
   // Let a typed name or pasted link through even when the list has no match.
   if (text.trim() && !out.some((o) => o.value.toLowerCase() === text.trim().toLowerCase())) out.unshift({ name: text.trim().slice(0, 100), value: text.trim().slice(0, 100) });

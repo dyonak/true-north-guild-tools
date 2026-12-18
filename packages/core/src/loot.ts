@@ -5,9 +5,9 @@ import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { canEditEvent, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
-import { saveItemInfo } from "./items";
+import { saveItemInfo, type Item } from "./items";
 import { inferTod } from "./pop";
-import { fetchWikiItem, wikiKind, type ItemInfo } from "./wiki-loot";
+import { fetchWikiItem, wikiKind, type ItemInfo, type ItemStat } from "./wiki-loot";
 
 export type LootRow = typeof eventLoot.$inferSelect;
 
@@ -168,11 +168,14 @@ export async function listEventLoot(db: Tx, eventId: number): Promise<LootRow[]>
   return db.select().from(eventLoot).where(eq(eventLoot.eventId, eventId)).orderBy(asc(eventLoot.createdAt), asc(eventLoot.id));
 }
 
-/** The event whose channel (or discussion thread) this is. */
+/** The event whose channel this is (its discussion thread doesn't count). */
 export async function eventForChannel(db: Tx, channelId: string) {
-  const [ev] = await db
-    .select()
-    .from(events)
-    .where(and(or(eq(events.channelId, channelId), eq(events.threadId, channelId))));
+  const [ev] = await db.select().from(events).where(eq(events.channelId, channelId));
   return ev;
+}
+
+/** One item from the list by exact name (any case), with its stats. */
+export async function findItem(db: Tx, name: string): Promise<Item | undefined> {
+  const [row] = await db.select().from(items).where(sql`lower(${items.name}) = ${name.trim().toLowerCase()}`).limit(1);
+  return row ? { ...row, stats: Array.isArray(row.stats) ? (row.stats as ItemStat[]) : [] } : undefined;
 }
