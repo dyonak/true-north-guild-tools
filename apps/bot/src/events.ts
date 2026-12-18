@@ -114,7 +114,7 @@ export function renderPanel(view: EventView, ctx: BotContext) {
   if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   else if (ev.status === "live") lines.push(`**Active** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/item add\` in the discussion thread.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
-  if (ev.mobId) {
+  if (ev.mobId && view.mobTimed) {
     lines.push(
       ev.todAt
         ? `☠️ Time of death <t:${unix(ev.todAt)}:f>${ev.todSource === "item" ? " (from the first item)" : ev.todSource === "close" ? " (rough, from the close)" : ""}`
@@ -438,8 +438,9 @@ export class EventRunner {
   /** A batphone event: remind the raid how to record the time of death. */
   private async todNote(ev: EventRow) {
     const channel = await this.channelOf(ev);
-    const mob = ev.mobId ? (await this.ctx.run((db) => eventView(db, ev.id)))?.mobName ?? ev.title : ev.title;
-    await post(channel, todInstructions(mob), [], messageNonce("d", ev.id));
+    const view = ev.mobId ? await this.ctx.run((db) => eventView(db, ev.id)) : null;
+    // Only mobs with a respawn time take a time of death.
+    if (view?.mobTimed) await post(channel, todInstructions(view.mobName ?? ev.title), [], messageNonce("d", ev.id));
     await this.ctx.run((db) => markEventNotice(db, ev.id, "todNote"));
   }
 

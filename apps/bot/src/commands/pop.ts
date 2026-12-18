@@ -12,7 +12,7 @@ export const popCommand = new SlashCommandBuilder()
 export const todCommand = new SlashCommandBuilder()
   .setName("tod")
   .setDescription("Record a mob's time of death")
-  .addStringOption((o) => o.setName("mob").setDescription("The mob that died").setRequired(true).setAutocomplete(true))
+  .addStringOption((o) => o.setName("mob").setDescription("The mob that died (mobs with a respawn time)").setRequired(true).setAutocomplete(true))
   .addIntegerOption((o) => o.setName("minutes_ago").setDescription("How many minutes ago it died (default: now)").setMinValue(0).setMaxValue(MAX_TOD_MINUTES_AGO));
 
 export const batphoneCommand = new SlashCommandBuilder()
@@ -87,6 +87,7 @@ export async function handleBatphone(ctx: BotContext, interaction: ChatInputComm
 }
 
 export async function autocompleteMob(ctx: BotContext, interaction: AutocompleteInteraction) {
-  const rows = await ctx.run((db) => suggestMobs(db, String(interaction.options.getFocused())));
+  const timed = interaction.commandName === "tod";
+  const rows = await ctx.run((db) => suggestMobs(db, String(interaction.options.getFocused()), 25, { timed }));
   return interaction.respond(rows.map((r) => ({ name: r.name.slice(0, 100), value: r.name.slice(0, 100) })));
 }

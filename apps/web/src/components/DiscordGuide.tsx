@@ -122,7 +122,7 @@ const EVENTS_SECTION: GuideSection = {
     },
     {
       command: "/tod",
-      what: "Record a mob's time of death, now or some minutes ago. It's saved on the mob's raid event too.",
+      what: "Record a mob's time of death, now or some minutes ago. Only mobs with a respawn time (set in Taxonomy) are listed. It's saved on the mob's raid event too.",
       example: "/tod mob:Lord Ga'Duuz minutes_ago:5",
       note: "If nobody records one, the first item added with /item add sets it, or else the time the event closed (marked as rough).",
     },
