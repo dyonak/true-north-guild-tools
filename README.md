@@ -9,7 +9,7 @@ This release covers **Phase 0 (foundation)** and **Phase 1 (roster)** of the spe
 - Characters with level, class, race, skills, keys (with wiki links; raid keys marked with crossed swords), and an informational original owner. Members manage their own characters; officers manage anyone's.
 - Roster browsing with filters by name, class, race, level, and skill value ("Carpentry 150 or more").
 - Officer pages for member records (guild join date, notes, departed), the class, race, and skill lists, the sign-up sheet import, and the audit log.
-- Discord commands: `/character add | edit | remove | list`, `/character skill set | remove`, `/character key add | remove | list`, and `/who`.
+- Discord commands: `/character add | edit | remove | list`, `/character skill set | remove`, `/character key add | remove | list`, `/who`, and `/polarishelp` (command list; pick a category for details and examples).
 - Every action, from Discord or the web, is stored in the audit log and posted to a private audit channel.
 - Daily backups with a retention count, optional upload to Google Drive, backup on demand, download, upload, and restore (which always takes a fresh backup first and needs a typed confirmation).
 

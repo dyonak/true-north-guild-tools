@@ -8,6 +8,7 @@ import { commandPayload } from "./commands/index";
 import { autocompleteItem, handleItem } from "./commands/item";
 import { autocompleteEventType, handleEvent } from "./commands/event";
 import { autocompleteMob, handleBatphone, handlePop, handleTod } from "./commands/pop";
+import { handleHelp } from "./commands/help";
 import { autocompleteWho, handleWho, handleWhoSelect, WHO_SELECT_ID } from "./commands/who";
 import { BotContext } from "./context";
 import { EventRunner, handleEventInteraction } from "./events";
@@ -289,6 +290,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
     if (interaction.isChatInputCommand()) {
       if (interaction.commandName === "character") await handleCharacter(ctx, interaction);
       else if (interaction.commandName === "who") await handleWho(ctx, interaction);
+      else if (interaction.commandName === "polarishelp") await handleHelp(ctx, interaction);
       else if (interaction.commandName === "pop") await handlePop(ctx, interaction, events);
       else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events);
       else if (interaction.commandName === "batphone") await handleBatphone(ctx, interaction);

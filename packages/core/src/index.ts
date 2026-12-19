@@ -19,3 +19,4 @@ export * from "./items";
 export * from "./loot";
 export * from "./pop";
 export * from "./event-commands";
+export * from "./command-guide";
