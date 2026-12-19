@@ -203,7 +203,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         <p className="muted small">
           {ev.status === "closed" || ev.status === "archived"
             ? "The event is closed, so its items are locked."
-            : "Officers and the event's creator record items in the event's Discord channel with /item add while it's active."}
+            : "Officers and the event's creator record items in the event's Discord channel with /event item add while it's active."}
         </p>
       </div>
 
