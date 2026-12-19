@@ -292,7 +292,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "pop") await handlePop(ctx, interaction, events);
       else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events);
       else if (interaction.commandName === "batphone") await handleBatphone(ctx, interaction);
-      else if (interaction.commandName === "item") await handleItem(ctx, interaction, (id) => events?.redrawSoon(id) ?? Promise.resolve());
+      else if (interaction.commandName === "item") await handleItem(ctx, interaction);
       else if (interaction.commandName === "event") await handleEvent(ctx, interaction, (id) => events?.redrawSoon(id) ?? Promise.resolve());
       return;
     }

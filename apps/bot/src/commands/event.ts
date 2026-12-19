@@ -1,15 +1,34 @@
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ChatInputCommandInteraction, type GuildMember } from "discord.js";
 import { changeEventType, EVENT_LIST_HOURS, eventForChannel, suggestEventTypes, upcomingList, UserError } from "@tn/core";
 import type { BotContext } from "../context";
+import { autocompleteEventItem, handleEventItem } from "./item";
 
 export const eventCommand = new SlashCommandBuilder()
   .setName("event")
-  .setDescription("See what's coming up, and change an event from its discussion thread")
+  .setDescription("See what's coming up, record drops, and change an event from its discussion thread")
   .addSubcommand((s) =>
     s
       .setName("type")
       .setDescription("Change this event's type (say, a Single Raid Event that turned into an hourly raid)")
       .addStringOption((o) => o.setName("type").setDescription("The new event type").setRequired(true).setAutocomplete(true)),
+  )
+  .addSubcommandGroup((g) =>
+    g
+      .setName("item")
+      .setDescription("Record or delete drops in this event's channel or discussion thread")
+      .addSubcommand((s) =>
+        s
+          .setName("add")
+          .setDescription("Record an item that dropped at this event")
+          .addStringOption((o) => o.setName("item").setDescription("Item name or wiki link").setRequired(true).setAutocomplete(true).setMaxLength(300))
+          .addStringOption((o) => o.setName("character").setDescription("The character who won it").setRequired(true).setAutocomplete(true)),
+      )
+      .addSubcommand((s) =>
+        s
+          .setName("delete")
+          .setDescription("Delete an item recorded at this event by mistake")
+          .addStringOption((o) => o.setName("item").setDescription("The item and who won it").setRequired(true).setAutocomplete(true)),
+      ),
   )
   .addSubcommand((s) => s.setName("list").setDescription(`Events and mob spawn windows in the next ${EVENT_LIST_HOURS} hours`));
 
@@ -53,6 +72,7 @@ export function eventListEmbed(r: Awaited<ReturnType<typeof upcomingList>>, now 
 }
 
 export async function handleEvent(ctx: BotContext, interaction: ChatInputCommandInteraction, onChange?: (eventId: number) => Promise<void>) {
+  if (interaction.options.getSubcommandGroup() === "item") return handleEventItem(ctx, interaction, onChange);
   const actor = ctx.actorFor(interaction.member as GuildMember);
   const sub = interaction.options.getSubcommand();
   if (sub === "list") {
@@ -69,6 +89,7 @@ export async function handleEvent(ctx: BotContext, interaction: ChatInputCommand
 }
 
 export async function autocompleteEventType(ctx: BotContext, interaction: AutocompleteInteraction) {
+  if (interaction.options.getSubcommandGroup() === "item") return autocompleteEventItem(ctx, interaction);
   const rows = await ctx.run((db) => suggestEventTypes(db, String(interaction.options.getFocused())));
   return interaction.respond(rows.map((r) => ({ name: r.name.slice(0, 100), value: r.name.slice(0, 100) })));
 }

@@ -100,20 +100,21 @@ const EVENTS_SECTION: GuideSection = {
       example: "Click My attendance, tick On time and Hour 1",
     },
     {
-      command: "/item add",
+      command: "/event item add",
       what: "Record an item that dropped and the character who won it. Use it in the event's discussion thread (or channel) while the event is active; it doesn't work anywhere else. Officers and the event's creator only.",
-      example: "/item add item:Robe of Shifting Sand character:Thorin",
+      example: "/event item add item:Robe of Shifting Sand character:Thorin",
       note: "Paste a wiki link instead of a name to add a new item to the item list. Items lock when the event closes.",
+    },
+    {
+      command: "/event item delete",
+      what: "Delete an item recorded by mistake, while the event is still active. The list shows each item with who won it, so two of the same drop can be told apart. Officers and the event's creator only.",
+      example: "/event item delete item:Robe of Shifting Sand → Thorin",
+      note: "If the event has no items yet, the list says so and nothing is deleted.",
     },
     {
       command: "/item search",
       what: "Show an item's slot, flags, stats, who can use it and where it drops. Works in any channel.",
       example: "/item search item:Robe of Shifting Sand",
-    },
-    {
-      command: "/item remove",
-      what: "Take back an item recorded by mistake, while the event is still active.",
-      example: "/item remove entry:Robe of Shifting Sand → Thorin",
     },
     {
       command: "/pop",
@@ -124,7 +125,7 @@ const EVENTS_SECTION: GuideSection = {
       command: "/tod",
       what: "Record a mob's time of death, now or some minutes ago. Only mobs with a respawn time (set in Taxonomy) are listed. It's saved on the mob's raid event too.",
       example: "/tod mob:Lord Ga'Duuz minutes_ago:5",
-      note: "If nobody records one, the first item added with /item add sets it, or else the time the event closed (marked as rough).",
+      note: "If nobody records one, the first item added with /event item add sets it, or else the time the event closed (marked as rough).",
     },
     {
       command: "/batphone",
