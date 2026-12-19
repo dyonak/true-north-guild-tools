@@ -144,8 +144,9 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/event item delete",
-        what: "Take back an item recorded by mistake, while the event is still active. Each choice shows the item and who won it.",
-        example: "/event item delete entry:Robe of Shifting Sand → Thorin",
+        what: "Delete an item recorded by mistake, while the event is still active. The list shows each item with who won it, so two of the same drop can be told apart. Officers and the event's creator only.",
+        example: "/event item delete item:Robe of Shifting Sand → Thorin",
+        note: "If the event has no items yet, the list says so and nothing is deleted.",
         events: true,
       },
       {
