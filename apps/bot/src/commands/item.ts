@@ -4,20 +4,7 @@ import type { BotContext } from "../context";
 
 export const itemCommand = new SlashCommandBuilder()
   .setName("item")
-  .setDescription("Look up items, and record drops in an event's discussion thread")
-  .addSubcommand((s) =>
-    s
-      .setName("add")
-      .setDescription("Record an item that dropped at this event")
-      .addStringOption((o) => o.setName("item").setDescription("Item name or wiki link").setRequired(true).setAutocomplete(true).setMaxLength(300))
-      .addStringOption((o) => o.setName("character").setDescription("The character who won it").setRequired(true).setAutocomplete(true)),
-  )
-  .addSubcommand((s) =>
-    s
-      .setName("remove")
-      .setDescription("Take back an item recorded at this event by mistake")
-      .addStringOption((o) => o.setName("entry").setDescription("The item to remove").setRequired(true).setAutocomplete(true)),
-  )
+  .setDescription("Look up an item's details (record drops with /event item add)")
   .addSubcommand((s) =>
     s
       .setName("search")
@@ -41,21 +28,28 @@ export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>
 
 async function eventHere(ctx: BotContext, channelId: string) {
   const ev = await ctx.run((db) => eventForChannel(db, channelId));
-  if (!ev) throw new UserError("Items can only be added or removed in an event's channel or its discussion thread.");
+  if (!ev) throw new UserError("Items can only be added or deleted in an event's channel or its discussion thread.");
   return ev;
 }
 
-export async function handleItem(ctx: BotContext, interaction: ChatInputCommandInteraction, onChange?: (eventId: number) => Promise<void>) {
+/** Shown in the delete list, and as the reply, when an event has no items yet. */
+export const NO_EVENT_ITEMS = "No items have been added to this event yet.";
+const NO_ITEMS_VALUE = "none";
+
+/** /item search: works anywhere. */
+export async function handleItem(ctx: BotContext, interaction: ChatInputCommandInteraction) {
+  const actor = ctx.actorFor(interaction.member as GuildMember);
+  if (!actor.access?.isGuildMember) throw new UserError("/item search is for guild applicants and members.");
+  const name = interaction.options.getString("item", true);
+  const item = await ctx.run((db) => findItem(db, name));
+  if (!item) throw new UserError(`"${name}" isn't on the item list yet. Items are added from mob loot and from /event item add.`);
+  await interaction.reply({ embeds: [itemEmbed(item)], allowedMentions: { parse: [] } });
+}
+
+/** /event item add and /event item delete, in an event's channel or discussion thread. */
+export async function handleEventItem(ctx: BotContext, interaction: ChatInputCommandInteraction, onChange?: (eventId: number) => Promise<void>) {
   const actor = ctx.actorFor(interaction.member as GuildMember);
   const sub = interaction.options.getSubcommand();
-  if (sub === "search") {
-    if (!actor.access?.isGuildMember) throw new UserError("/item search is for guild applicants and members.");
-    const name = interaction.options.getString("item", true);
-    const item = await ctx.run((db) => findItem(db, name));
-    if (!item) throw new UserError(`"${name}" isn't on the item list yet. Items are added from mob loot and from /item add.`);
-    await interaction.reply({ embeds: [itemEmbed(item)], allowedMentions: { parse: [] } });
-    return;
-  }
   const ev = await eventHere(ctx, interaction.channelId);
   if (sub === "add") {
     const raw = interaction.options.getString("item", true);
@@ -75,38 +69,55 @@ export async function handleItem(ctx: BotContext, interaction: ChatInputCommandI
     if (interaction.deferred) await interaction.editReply({ content, allowedMentions: { parse: [] } });
     else await interaction.reply({ content, allowedMentions: { parse: [] } });
   } else {
-    const id = Number(interaction.options.getString("entry", true));
-    if (!Number.isInteger(id)) throw new UserError("Pick the item from the list.");
+    const loot = await ctx.run((db) => listEventLoot(db, ev.id));
+    if (!loot.length) throw new UserError(NO_EVENT_ITEMS);
+    const id = Number(interaction.options.getString("item", true));
+    if (!Number.isInteger(id) || !loot.some((l) => l.id === id)) throw new UserError("Pick the item and who won it from the list.");
     const r = await ctx.run((db) => removeEventLoot(db, actor, ctx.guild, id));
-    if (r.event.id !== ev.id) throw new UserError("That item belongs to another event.");
-    await interaction.reply({ content: `Removed **${r.loot.name}** from ${ev.title}'s items.`, allowedMentions: { parse: [] } });
+    await interaction.reply({ content: `🗑️ Deleted **${r.loot.name}**${r.loot.characterName ? ` → **${r.loot.characterName}**` : ""} from ${ev.title}'s items.`, allowedMentions: { parse: [] } });
   }
   await onChange?.(ev.id);
 }
 
-export async function autocompleteItem(ctx: BotContext, interaction: AutocompleteInteraction) {
+/** "Item → Character" choices for /event item delete; repeats of the same pair get a number. */
+export function deleteChoices(loot: { id: number; name: string; characterName: string | null }[], text: string) {
+  if (!loot.length) return [{ name: NO_EVENT_ITEMS, value: NO_ITEMS_VALUE }];
+  const label = (l: (typeof loot)[number]) => `${l.name}${l.characterName ? ` → ${l.characterName}` : ""}`;
+  const counts = new Map<string, number>();
+  for (const l of loot) counts.set(label(l), (counts.get(label(l)) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const all = loot.map((l) => {
+    const base = label(l);
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return { name: (counts.get(base)! > 1 ? `${base} (${n} of ${counts.get(base)})` : base).slice(0, 100), value: String(l.id) };
+  });
+  const q = text.trim().toLowerCase();
+  return all.filter((c) => c.name.toLowerCase().includes(q)).slice(-25);
+}
+
+export async function autocompleteEventItem(ctx: BotContext, interaction: AutocompleteInteraction) {
   const focused = interaction.options.getFocused(true);
   const text = String(focused.value);
-  if (focused.name === "entry") {
+  if (interaction.options.getSubcommand() === "delete") {
     const ev = interaction.channelId ? await ctx.run((db) => eventForChannel(db, interaction.channelId!)) : undefined;
     if (!ev) return interaction.respond([]);
     const loot = await ctx.run((db) => listEventLoot(db, ev.id));
-    const q = text.toLowerCase();
-    return interaction.respond(
-      loot
-        .filter((l) => l.name.toLowerCase().includes(q))
-        .slice(-25)
-        .map((l) => ({ name: `${l.name}${l.characterName ? ` → ${l.characterName}` : ""} (#${l.id})`.slice(0, 100), value: String(l.id) })),
-    );
+    return interaction.respond(deleteChoices(loot, text));
   }
   if (focused.name === "character") {
     const rows = await ctx.run((db) => suggestRosterCharacters(db, text));
     return interaction.respond(rows.map((r) => ({ name: `${r.name} (${r.memberName})`.slice(0, 100), value: r.name })));
   }
   const rows = await ctx.run((db) => suggestItems(db, text));
-  if (interaction.options.getSubcommand() === "search") return interaction.respond(rows.map((r) => ({ name: r.name.slice(0, 100), value: r.name.slice(0, 100) })));
   const out = rows.map((r) => ({ name: r.name.slice(0, 100), value: r.name.slice(0, 100) }));
   // Let a typed name or pasted link through even when the list has no match.
   if (text.trim() && !out.some((o) => o.value.toLowerCase() === text.trim().toLowerCase())) out.unshift({ name: text.trim().slice(0, 100), value: text.trim().slice(0, 100) });
   return interaction.respond(out.slice(0, 25));
+}
+
+/** /item search autocomplete. */
+export async function autocompleteItem(ctx: BotContext, interaction: AutocompleteInteraction) {
+  const rows = await ctx.run((db) => suggestItems(db, String(interaction.options.getFocused())));
+  return interaction.respond(rows.map((r) => ({ name: r.name.slice(0, 100), value: r.name.slice(0, 100) })));
 }
