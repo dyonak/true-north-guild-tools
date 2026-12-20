@@ -152,6 +152,7 @@ describe("characters", () => {
     await expect(createCharacter(db, bob, { name: "Sneaky", memberId: ALICE })).rejects.toBeInstanceOf(PermissionError);
     await expect(createCharacter(db, alice, { name: "Bad1" })).rejects.toBeInstanceOf(UserError);
     await expect(createCharacter(db, alice, { name: "Lvl", level: 0 })).rejects.toThrow(/Level/);
+    await expect(createCharacter(db, alice, { name: "Lvl", level: 61 })).rejects.toThrow(/Level must be 1 to 60/);
     await expect(createCharacter(db, alice, { name: "Classy", className: "Pirate" })).rejects.toThrow(/Unknown class/);
 
     const up = await updateCharacter(db, officer, c.id, { level: 20, memberId: BOB, originalOwner: "alice" });
@@ -162,6 +163,8 @@ describe("characters", () => {
 
     await setCharacterSkill(db, bob, c.id, "carpentry", 186);
     await setCharacterSkill(db, bob, c.id, "Mining", 40);
+    await expect(setCharacterSkill(db, bob, c.id, "Mining", 301)).rejects.toThrow(/0 to 300/);
+    await setCharacterSkill(db, bob, c.id, "Mining", 300);
     const found = await searchRoster(db, { skillId: (await db.query.skills.findFirst({ where: (s, { eq }) => eq(s.name, "Carpentry") }))!.id, minSkill: 150 });
     expect(found.map((r) => [r.name, r.skillValue])).toEqual([["Thrandor", 186]]);
     await removeCharacterSkill(db, bob, c.id, "Mining");

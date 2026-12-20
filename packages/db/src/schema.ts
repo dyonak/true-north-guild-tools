@@ -299,7 +299,7 @@ export const characters = pgTable(
     uniqueIndex("characters_name_lower_uq").on(t.guildId, sql`lower(${t.name})`),
     index("characters_member_idx").on(t.guildId, t.memberId),
     memberFk("characters_member_fk", t, t.memberId),
-    check("characters_level_range", sql`${t.level} is null or (${t.level} between 1 and 100)`),
+    check("characters_level_range", sql`${t.level} is null or (${t.level} between 1 and 60)`),
   ],
 );
 
@@ -319,7 +319,7 @@ export const characterSkills = pgTable(
   (t) => [
     primaryKey({ columns: [t.characterId, t.skillId] }),
     index("character_skills_skill_idx").on(t.skillId, t.value),
-    check("character_skills_value_range", sql`${t.value} between 0 and 1000`),
+    check("character_skills_value_range", sql`${t.value} between 0 and 300`),
   ],
 );
 

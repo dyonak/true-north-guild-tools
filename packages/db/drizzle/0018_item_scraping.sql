@@ -56,7 +56,8 @@ ALTER TABLE "wiki_scrapes" ADD CONSTRAINT "wiki_scrapes_mob_id_mobs_id_fk" FOREI
 CREATE INDEX "mob_items_item_idx" ON "mob_items" USING btree ("item_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "wiki_scrapes_uq" ON "wiki_scrapes" USING btree ("guild_id","kind","url");--> statement-breakpoint
 CREATE INDEX "wiki_scrapes_due_idx" ON "wiki_scrapes" USING btree ("done_at","next_attempt_at");--> statement-breakpoint
-ALTER TABLE "mobs" ADD CONSTRAINT "mobs_zone_id_zones_id_fk" FOREIGN KEY ("zone_id") REFERENCES "public"."zones"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "mobs" ADD CONSTRAINT "mobs_zone_id_zones_id_fk" FOREIGN KEY ("zone_id") REFERENCES "public"."zones"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
 ALTER TABLE "mob_items" ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
 CREATE POLICY "guild_isolation" ON "mob_items" USING ("guild_id" = current_guild_id()) WITH CHECK ("guild_id" = current_guild_id());
