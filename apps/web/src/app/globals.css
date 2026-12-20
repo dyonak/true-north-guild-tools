@@ -189,6 +189,30 @@ details.fold > .fold-body { padding: 0.25rem 0 1rem; }
 .ic-attr .ic-label { color: var(--muted); }
 .ic-meta { color: var(--muted); }
 .ic-foot { display: flex !important; flex-direction: column; border-top: 1px solid var(--border); padding-top: 0.35rem; color: var(--muted); }
+/* Item page: the same card shown in place, larger. */
+.item-card.panel-card { display: flex; flex-direction: column; gap: 0.6rem; position: static; width: auto; max-width: 560px; padding: 1.1rem 1.3rem; font-size: 1rem; pointer-events: auto; box-shadow: none; }
+.item-card.panel-card .ic-name { font-size: 1.35rem; }
+.item-card.panel-card .ic-flag { font-size: 0.75rem; }
+/* Items tab */
+.items-table-wrap { overflow-x: auto; }
+.items-table { font-size: 0.88rem; }
+.items-table td, .items-table th { padding: 0.3rem 0.4rem; white-space: nowrap; }
+.items-table td.num, .items-table th.num { text-align: right; }
+.items-table th.num .sort { justify-content: flex-end; }
+.items-table td.num { font-variant-numeric: tabular-nums; }
+.items-table td.zero { color: var(--muted); opacity: 0.45; }
+.items-table .stat-head { text-align: center; border-bottom: 0; padding-bottom: 0; font-size: 0.75rem; letter-spacing: 0.05em; text-transform: uppercase; }
+.items-table td.item-name { white-space: normal; min-width: 14rem; }
+.item-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; justify-content: space-between; }
+.item-top h1 { margin: 0; }
+.item-grid { display: grid; grid-template-columns: minmax(0, 560px) minmax(0, 1fr); gap: 1rem; align-items: start; margin-top: 1rem; }
+.item-history:not(:empty) { margin-top: 1rem; }
+.item-grid + .item-history + details { margin-top: 1rem; }
+@media (max-width: 800px) { .item-grid { grid-template-columns: 1fr; } }
+.drops-list { list-style: none; padding: 0; margin: 0; }
+.drops-list li { padding: 0.3rem 0; border-bottom: 1px solid var(--border); display: flex; gap: 0.4rem; align-items: center; }
+.drops-list li:last-child { border-bottom: 0; }
+.drops-list .zone { color: var(--muted); }
 input.hours { width: 7rem; }
 .live-dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--ok); margin-right: 0.25rem; vertical-align: middle; animation: live-pulse 2s ease-in-out infinite; }
 @keyframes live-pulse { 50% { opacity: 0.35; } }
@@ -252,3 +276,8 @@ input.hours { width: 7rem; }
 .role-chip.moved { border-color: var(--accent); }
 .role-chip.picked { background: var(--accent); color: #0d1117; border-color: var(--accent); }
 .role-chip:active { cursor: grabbing; }
+.item-float { position: fixed; z-index: 60; width: 270px; pointer-events: none; }
+.item-float > .item-card { display: flex; flex-direction: column; gap: 0.4rem; position: static; }
+.items-filters input[type="search"] { width: 18rem; max-width: 100%; }
+.copy-game { display: inline-flex; gap: 0.4rem; align-items: center; }
+.game-link-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--muted); word-break: break-all; }

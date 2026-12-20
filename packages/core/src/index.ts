@@ -22,3 +22,4 @@ export * from "./event-commands";
 export * from "./command-guide";
 export * from "./scrape";
 export * from "./item-import";
+export * from "./item-catalog";

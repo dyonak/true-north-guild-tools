@@ -94,6 +94,12 @@ export async function requireEvents(): Promise<Viewer> {
   return v;
 }
 
+export async function requireItems(): Promise<Viewer> {
+  const v = await requireMember();
+  if (!featureEnabled(v.guild.settings, "items", v.access)) redirect("/");
+  return v;
+}
+
 /** Officers and Recruiters, with the events feature on for them. */
 export async function requireEventCreator(): Promise<Viewer> {
   const v = await requireEvents();

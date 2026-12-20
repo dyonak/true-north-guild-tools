@@ -41,7 +41,7 @@ const rolesSchema = z
 /** Rollout levels for a feature switch, narrowest first. */
 export const FEATURE_LEVELS = ["off", "admins", "officers", "everyone"] as const;
 export type FeatureLevel = (typeof FEATURE_LEVELS)[number];
-export const FEATURES = ["events", "itemScraping"] as const;
+export const FEATURES = ["events", "itemScraping", "items"] as const;
 export type Feature = (typeof FEATURES)[number];
 
 const featuresSchema = z
@@ -49,6 +49,8 @@ const featuresSchema = z
     events: z.enum(FEATURE_LEVELS).default("off"),
     /** Reading wiki item links posted in Discord into the item list (with droppers and zones). */
     itemScraping: z.enum(FEATURE_LEVELS).default("off"),
+    /** The Items tab and item pages on the site. */
+    items: z.enum(FEATURE_LEVELS).default("off"),
   })
   .prefault({});
 

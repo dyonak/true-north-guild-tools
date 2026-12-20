@@ -5,7 +5,7 @@ import { UserError } from "@tn/core";
 import { listGuildBotTokens, listServedGuilds, type Db, type GuildContext } from "@tn/db";
 import { autocompleteCharacter, handleCharacter } from "./commands/character";
 import { commandPayload } from "./commands/index";
-import { autocompleteItem, handleItem } from "./commands/item";
+import { autocompleteItem, handleItem, handleItemButton, ITEM_LINK_PREFIX } from "./commands/item";
 import { autocompleteEventType, handleEvent } from "./commands/event";
 import { autocompleteMob, handleBatphone, handlePop, handleTod } from "./commands/pop";
 import { handleHelp } from "./commands/help";
@@ -322,6 +322,10 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
   try {
     if ((interaction.isButton() || interaction.isStringSelectMenu()) && interaction.inCachedGuild() && interaction.customId.startsWith("ev:")) {
       await handleEventInteraction(ctx, events, interaction);
+      return;
+    }
+    if (interaction.isButton() && interaction.customId.startsWith(ITEM_LINK_PREFIX)) {
+      await handleItemButton(ctx, interaction);
       return;
     }
     if (interaction.isAutocomplete()) {

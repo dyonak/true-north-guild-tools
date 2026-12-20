@@ -85,6 +85,7 @@ export async function saveItemInfo(db: Tx, id: number, result: { info: ItemInfo 
       flags: info.flags,
       stats: info.stats,
       usableClasses: info.usableClasses,
+      ...(info.gameLinkId ? { gameLinkId: info.gameLinkId } : {}),
       statsFetchedAt: new Date(),
       statsError: null,
       updatedAt: new Date(),

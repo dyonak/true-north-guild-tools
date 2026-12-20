@@ -26,7 +26,7 @@ export const MAX_IMPORT_FAILURES = 6;
 
 /** Fields read from the wiki's "items" bucket. */
 export const ITEM_FIELDS = [
-  "page_name", "slot", "class", "race", "magic", "lore", "unique", "nodrop", "norent", "nozone",
+  "page_name", "item_link_id", "slot", "class", "race", "magic", "lore", "unique", "nodrop", "norent", "nozone",
   "ac", "hp", "mana", "str", "sta", "agi", "dex", "int", "wis", "cha",
   "mr", "fr", "cr", "pr", "dr", "haste", "hp_regen", "mana_regen", "dmg", "delay",
   "effect", "weight", "size",
@@ -79,7 +79,8 @@ export function itemInfoFromRow(row: BucketRow): ItemInfo {
   if (classes.length) stats.push({ label: "Class", value: classes.join(" ") });
   const races = list(row.race);
   if (races.length) stats.push({ label: "Race", value: races.join(" ") });
-  return { slot: slot || null, flags, stats, usableClasses: classes };
+  const link = typeof row.item_link_id === "string" && /^[0-9a-f]{24}$/i.test(row.item_link_id.trim()) ? row.item_link_id.trim().toLowerCase() : null;
+  return { slot: slot || null, flags, stats, usableClasses: classes, gameLinkId: link };
 }
 
 /**
@@ -180,7 +181,10 @@ export async function applyImportPage(db: Tx, job: ItemImport, rows: BucketRow[]
         added++;
       }
       // Stats read from an item page (or by an earlier import) are kept; fill in only what's missing.
-      if (!item.statsFetchedAt || item.statsError) await saveItemInfo(db, item.id, { info: itemInfoFromRow(row) });
+      const info = itemInfoFromRow(row);
+      if (!item.statsFetchedAt || item.statsError) await saveItemInfo(db, item.id, { info });
+      // The in-game link ID is filled in even when stats are kept (so running the import again adds it).
+      else if (info.gameLinkId && !item.gameLinkId) await db.update(items).set({ gameLinkId: info.gameLinkId, updatedAt: new Date() }).where(eq(items.id, item.id));
     }
     const last = rows.length < IMPORT_PAGE_SIZE;
     await db

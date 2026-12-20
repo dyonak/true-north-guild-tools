@@ -886,6 +886,11 @@ export const items = pgTable("items", {
   dropSources: text("drop_sources").array(),
   /** Item flags shown on the wiki, e.g. MAGIC, NODROP. */
   flags: text("flags").array(),
+  /**
+   * The item's in-game link ID (24 hex characters), from the wikis or pasted
+   * by an officer. The game's chat link is <a href="item|ID">[Name]</a>.
+   */
+  gameLinkId: text("game_link_id"),
   /** When stats were last read from the wiki, and why the last read failed. */
   statsFetchedAt: ts("stats_fetched_at"),
   statsError: text("stats_error"),

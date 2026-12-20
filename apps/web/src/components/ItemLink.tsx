@@ -14,8 +14,14 @@ function Row({ s }: { s: ItemStat }) {
   );
 }
 
-/** The hover card: item name, flags, then its stats grouped the way the wikis list them. */
-export function ItemCard({ item }: { item: Item }) {
+/** What the card needs from an item. */
+export type CardItem = Pick<Item, "name" | "flags" | "stats"> & Partial<Pick<Item, "usableClasses" | "statsError">>;
+
+/**
+ * The item card: name, flags, then its stats grouped the way the wikis list
+ * them. A hover card by default; "panel" shows it in place, larger (item pages).
+ */
+export function ItemCard({ item, variant = "hover" }: { item: CardItem; variant?: "hover" | "panel" }) {
   const head = item.stats.filter((s) => HEAD.test(s.label));
   const attrs = item.stats.filter((s) => ATTR.test(s.value) && !HEAD.test(s.label));
   const meta = item.stats.filter((s) => META.test(s.label));
@@ -24,7 +30,7 @@ export function ItemCard({ item }: { item: Item }) {
   const classes = item.usableClasses?.length ? item.usableClasses.join(", ") : tail.find((s) => /^class/i.test(s.label))?.value;
   const race = tail.find((s) => /^race/i.test(s.label))?.value;
   return (
-    <span className="item-card" role="tooltip">
+    <span className={variant === "panel" ? "item-card panel-card" : "item-card"} role={variant === "panel" ? undefined : "tooltip"}>
       <span className="ic-name">{item.name}</span>
       {item.flags?.length ? (
         <span className="ic-flags">
@@ -65,7 +71,7 @@ export function ItemCard({ item }: { item: Item }) {
 }
 
 /** An item's wiki link that shows its stat card on hover or keyboard focus. */
-export function ItemLink({ name, url, item }: { name: string; url: string | null; item?: Item }) {
+export function ItemLink({ name, url, item }: { name: string; url: string | null; item?: CardItem }) {
   const label = url ? (
     <a href={url} target="_blank" rel="noopener noreferrer">
       {name}

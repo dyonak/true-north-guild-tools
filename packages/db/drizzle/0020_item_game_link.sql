@@ -1,0 +1,1 @@
+ALTER TABLE "items" ADD COLUMN "game_link_id" text;
