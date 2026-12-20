@@ -103,11 +103,11 @@ describe("item card", () => {
     expect(text.split("\n")).toHaveLength(16);
     expect(text).toContain("…and 5 more");
   });
-  it("offers Copy to Game only when the in-game link is known", async () => {
+  it("offers Create Game Link only when the in-game link is known", async () => {
     const { itemButtons } = await import("../src/commands/item");
     expect(itemButtons({ id: 3, gameLinkId: null })).toEqual([]);
     const [row] = itemButtons({ id: 3, gameLinkId: "30a7fe570b46f6ee855ebcd8" });
     const json = row!.toJSON() as { components: { custom_id: string; label: string }[] };
-    expect(json.components[0]).toMatchObject({ custom_id: "item:link:3", label: "Copy to Game" });
+    expect(json.components[0]).toMatchObject({ custom_id: "item:link:3", label: "Create Game Link" });
   });
 });

@@ -55,25 +55,24 @@ export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>
   return embed;
 }
 
-/** Buttons under an item card: Copy to Game, when the item's in-game link is known. */
+/** Buttons under an item card: Create Game Link, when the item's in-game link is known. */
 export const ITEM_LINK_PREFIX = "item:link:";
 export function itemButtons(item: { id: number; gameLinkId: string | null }) {
   if (!item.gameLinkId) return [];
   return [
     new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`${ITEM_LINK_PREFIX}${item.id}`).setLabel("Copy to Game").setEmoji("📋").setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(`${ITEM_LINK_PREFIX}${item.id}`).setLabel("Create Game Link").setEmoji("📋").setStyle(ButtonStyle.Secondary),
     ),
   ];
 }
 
-/** Copy to Game: Discord can't write to the clipboard, so reply (only to the clicker) with the link ready to copy. */
+/** Create Game Link: posts the item's chat link in the channel, ready to copy (Discord can't write to the clipboard). */
 export async function handleItemButton(ctx: BotContext, interaction: ButtonInteraction) {
   const id = Number(interaction.customId.slice(ITEM_LINK_PREFIX.length));
   const item = await ctx.run((db) => getItem(db, id));
   if (!item?.gameLinkId) throw new UserError("That item has no in-game link.");
   await interaction.reply({
-    content: `Copy this and paste it into game chat to link **${item.name}**:\n\`\`\`\n${gameLink(item.name, item.gameLinkId)}\n\`\`\``,
-    flags: MessageFlags.Ephemeral,
+    content: `Game link for **${item.name}** (copy it and paste it into game chat):\n\`\`\`\n${gameLink(item.name, item.gameLinkId)}\n\`\`\``,
     allowedMentions: { parse: [] },
   });
 }

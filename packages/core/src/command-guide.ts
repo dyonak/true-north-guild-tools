@@ -34,7 +34,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/item search",
-        what: "Show an item's slot, flags, stats, who can use it and which mobs drop it (with their zones). Copy to Game gives you the item's chat link to paste in game. Works in any channel.",
+        what: "Show an item's slot, flags, stats, who can use it and which mobs drop it (with their zones). Create Game Link posts the item's chat link to paste in game. Works in any channel.",
         example: "/item search item:Robe of Shifting Sand",
         events: true,
       },
