@@ -101,19 +101,22 @@ describe("item card", () => {
     expect(e.fields!.at(-2)!.value).toBe("Thrallmaster Zladen (Fallen Pass)\nLord Ga'Duuz");
     expect(e.footer).toBeUndefined();
   });
+  it("shows the game link as a code block when it's known", async () => {
+    const { itemEmbed } = await import("../src/commands/item");
+    const base = {
+      id: 1, name: "Mirage", wikiUrl: null, imageUrl: null, slot: null, flags: [], stats: [], usableClasses: [], dropSources: [],
+      statsFetchedAt: null, statsError: null, createdAt: new Date(), updatedAt: new Date(),
+    };
+    const withLink = itemEmbed({ ...base, gameLinkId: "30a7fe570b46f6ee855ebcd8" }, []).toJSON();
+    expect(withLink.fields!.find((f) => f.name === "Game Link")!.value).toBe('```\n<a href="item|30a7fe570b46f6ee855ebcd8">[Mirage]</a>\n```');
+    expect(itemEmbed({ ...base, gameLinkId: null }, []).toJSON().fields!.some((f) => f.name === "Game Link")).toBe(false);
+  });
   it("counts droppers past the first 15", async () => {
     const { dropsText } = await import("../src/commands/item");
     const drops = Array.from({ length: 20 }, (_, i) => ({ name: `Mob ${i}`, zone: "Zone" }));
     const text = dropsText(drops);
     expect(text.split("\n")).toHaveLength(16);
     expect(text).toContain("…and 5 more");
-  });
-  it("offers Create Game Link only when the in-game link is known", async () => {
-    const { itemButtons } = await import("../src/commands/item");
-    expect(itemButtons({ id: 3, gameLinkId: null })).toEqual([]);
-    const [row] = itemButtons({ id: 3, gameLinkId: "30a7fe570b46f6ee855ebcd8" });
-    const json = row!.toJSON() as { components: { custom_id: string; label: string }[] };
-    expect(json.components[0]).toMatchObject({ custom_id: "item:link:3", label: "Create Game Link" });
   });
 });
 
