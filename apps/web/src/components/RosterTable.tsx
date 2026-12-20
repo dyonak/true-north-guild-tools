@@ -17,9 +17,14 @@ export interface RosterRow {
   memberDeparted: boolean;
   /** Only set when someone other than the current player owned it first. */
   originalOwner: string | null;
+  /** Points: this character's balance, and its member's total (null when points aren't shown). */
+  dkp?: number | null;
+  memberDkp?: number | null;
+  /** What the DKP column shows and sorts by: the member's total (pooled) or the character's own. */
+  dkpShown?: number | null;
 }
 
-type Key = "memberName" | "name" | "level" | "className" | "raceName" | "skillValue";
+type Key = "memberName" | "name" | "level" | "className" | "raceName" | "skillValue" | "dkpShown";
 
 /** Quotes a CSV cell when needed, and defuses values a spreadsheet would run as a formula. */
 function csvCell(v: string | number | null): string {
@@ -44,7 +49,10 @@ export function RosterTable({
   initialQuery = "",
   formId,
   truncated = false,
+  dkpMode = null,
 }: {
+  /** Show the DKP column: pooled = the member's total on their row; character = each character's own. */
+  dkpMode?: "pooled" | "character" | null;
   rows: RosterRow[];
   skillName?: string;
   initialQuery?: string;
@@ -119,11 +127,13 @@ export function RosterTable({
   function exportCsv() {
     const header = ["Player", "Discord handle", "Character", "Original owner", "Level", "Class", "Race"];
     if (skillName) header.push(skillName);
+    if (dkpMode) header.push("Character DKP", "Member DKP");
     header.push("Departed");
     const lines = [header.map(csvCell).join(",")];
     for (const r of matched) {
       const cells: (string | number | null)[] = [r.memberName, r.memberUsername, r.name, r.originalOwner, r.level, r.className, r.raceName];
       if (skillName) cells.push(r.skillValue);
+      if (dkpMode) cells.push(r.dkp ?? 0, r.memberDkp ?? 0);
       cells.push(r.memberDeparted ? "yes" : "");
       lines.push(cells.map(csvCell).join(","));
     }
@@ -145,7 +155,7 @@ export function RosterTable({
         <button
           type="button"
           className="sort"
-          onClick={() => setSort(active ? { key: k, dir: sort!.dir === 1 ? -1 : 1 } : { key: k, dir: k === "level" || k === "skillValue" ? -1 : 1 })}
+          onClick={() => setSort(active ? { key: k, dir: sort!.dir === 1 ? -1 : 1 } : { key: k, dir: k === "level" || k === "skillValue" || k === "dkpShown" ? -1 : 1 })}
         >
           {children}
           <span className="arrow">{active ? (sort!.dir === 1 ? "▲" : "▼") : "↕"}</span>
@@ -195,6 +205,7 @@ export function RosterTable({
           <Th k="className">Class</Th>
           <Th k="raceName">Race</Th>
           {skillName ? <Th k="skillValue">{skillName}</Th> : null}
+          {dkpMode ? <Th k="dkpShown">DKP</Th> : null}
         </tr>
       </thead>
       <tbody>
@@ -250,6 +261,11 @@ export function RosterTable({
                     <td>{r.className ?? "—"}</td>
                     <td>{r.raceName ?? "—"}</td>
                     {skillName ? <td>{r.skillValue ?? "—"}</td> : null}
+                    {dkpMode ? (
+                      <td className={`dkp-amount${(r.dkpShown ?? 0) < 0 ? " dkp-neg" : ""}`} title={dkpMode === "pooled" ? `${r.memberName}'s total across their characters (this character: ${r.dkp ?? 0})` : undefined}>
+                        {dkpMode === "pooled" && !head ? <span className="muted small">{r.dkp ?? 0}</span> : (r.dkpShown ?? 0)}
+                      </td>
+                    ) : null}
                   </tr>
                 );
               })}

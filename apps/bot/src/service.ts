@@ -406,7 +406,11 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events);
       else if (interaction.commandName === "batphone") await handleBatphone(ctx, interaction);
       else if (interaction.commandName === "item") await handleItem(ctx, interaction);
-      else if (interaction.commandName === "event") await handleEvent(ctx, interaction, (id) => events?.redrawSoon(id) ?? Promise.resolve());
+      else if (interaction.commandName === "event") await handleEvent(ctx, interaction, async (id, now) => {
+          await events?.redrawSoon(id);
+          // A kill: read voice for it now rather than on the next pass.
+          if (now) void events?.runNow().catch(() => undefined);
+        });
       return;
     }
     if (interaction.isStringSelectMenu() && interaction.customId.startsWith(WHO_SELECT_ID)) {

@@ -235,7 +235,7 @@ export default async function SettingsPage() {
             New features start Off. Roll them out in steps: Guild Admins only, then Officers, then Everyone. Until Everyone, event
             channels go to the test category and are marked as test events. Item links from Discord: wiki item links posted by
             people in the chosen group are read into the item list, with the mobs that drop them; turning it on also reads the
-            last month of messages once. Items tab: the searchable item list and item pages on this site.
+            last month of messages once. Items tab: the searchable item list and item pages on this site. DKP: values, awards at events, item costs, and balances.
           </p>
           <div className="row">
             <label>
@@ -261,6 +261,16 @@ export default async function SettingsPage() {
             <label>
               Items tab
               <select name="feature.items" defaultValue={s.features.items}>
+                {FEATURE_LEVELS.map((l) => (
+                  <option key={l} value={l}>
+                    {FEATURE_LEVEL_LABEL[l]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              DKP
+              <select name="feature.dkp" defaultValue={s.features.dkp}>
                 {FEATURE_LEVELS.map((l) => (
                   <option key={l} value={l}>
                     {FEATURE_LEVEL_LABEL[l]}
@@ -319,6 +329,24 @@ export default async function SettingsPage() {
           <p className="small muted">
             Archiving posts a summary to the archive channel, then deletes the event channel. If no archive channel is set, the bot
             creates one in the event category.
+          </p>
+        </div>
+
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>DKP</h2>
+          <div className="row">
+            <label>
+              Spending
+              <select name="dkp.spending" defaultValue={s.dkp.spending}>
+                <option value="pooled">Pooled across a member&apos;s characters</option>
+                <option value="character">Per character</option>
+              </select>
+            </label>
+          </div>
+          <p className="small muted">
+            DKP is always awarded to the character that attended. Pooled: a member spends from the total of all their characters. Per
+            character: each character spends only what it earned. Values are set in Admin &gt; DKP Values (officers). Balances show on the
+            roster and member pages to everyone the DKP feature is on for.
           </p>
         </div>
 
