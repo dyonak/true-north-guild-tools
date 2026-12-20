@@ -1,7 +1,9 @@
 import Link from "next/link";
 import {
   featureEnabled,
+  currentItemImport,
   historyScanStatus,
+  IMPORT_PAGE_SIZE,
   listCatalog,
   listClassGroups,
   listEventTypes,
@@ -35,6 +37,7 @@ import {
   updateKeyEntryAction,
   updateMobAction,
   upgradeMobAction,
+  itemImportAction,
 } from "./actions";
 
 const CATS = ["crafting", "gathering", "refining", "utility"] as const;
@@ -568,9 +571,66 @@ function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item
   );
 }
 
-function ItemsSection({ items }: { items: Item[] }) {
-  if (!items.length) return <p className="muted">No items yet. Items are added when a mob&apos;s loot is read from the wiki or someone links an item in Discord.</p>;
+type ImportRow = Awaited<ReturnType<typeof currentItemImport>>;
+
+function ItemImportPanel({ run }: { run: ImportRow }) {
+  const running = !!run && !run.doneAt;
+  let status: string;
+  if (!run) status = "Not run yet.";
+  else if (running)
+    status =
+      run.phase === "items"
+        ? `Reading items: ${run.itemsRead} so far (${run.itemsAdded} new).`
+        : `Items done (${run.itemsRead} read, ${run.itemsAdded} new). Reading drop sources: ${run.offset} rows so far, ${run.mobsAdded} new general mobs.`;
+  else if (run.phase === "done")
+    status = `Finished: ${run.itemsRead} items read, ${run.itemsAdded} new, ${run.mobsAdded} new general mobs.`;
+  else status = `Stopped after ${run.itemsRead} items. ${run.lastError ?? ""}`;
   return (
+    <div className="panel">
+      <div className="row" style={{ alignItems: "center" }}>
+        <strong>Import from the Miraheze wiki</strong>
+        <ActionForm action={itemImportAction}>
+          <input type="hidden" name="op" value={running ? "stop" : "start"} />
+          <Submit className="secondary small">{running ? "Stop" : run ? "Run again" : "Import all items"}</Submit>
+        </ActionForm>
+      </div>
+      <p className="small" style={{ marginBottom: 0 }}>
+        {status}
+        {running && run.lastError ? <span className="msg error"> Last try failed: {run.lastError} (trying again later)</span> : null}
+      </p>
+      <p className="muted small" style={{ marginBottom: 0 }}>
+        Reads every item, its stats and who drops it from the wiki&apos;s item database, {IMPORT_PAGE_SIZE} at a time, one page every 10
+        to 15 seconds, like someone paging through its ItemSearch. Takes about an hour. Stats already read from an item&apos;s page are
+        kept; new drop sources are added as general mobs.
+      </p>
+    </div>
+  );
+}
+
+const ITEMS_SHOWN = 100;
+
+function ItemsSection({ items, importRun, query }: { items: Item[]; importRun: ImportRow; query: string }) {
+  if (!items.length)
+    return (
+      <>
+        <ItemImportPanel run={importRun} />
+        <p className="muted">No items yet. Items are added when a mob&apos;s loot is read from the wiki or someone links an item in Discord.</p>
+      </>
+    );
+  const q = query.trim().toLowerCase();
+  const matching = q ? items.filter((i) => i.name.toLowerCase().includes(q)) : items;
+  const shown = matching.slice(0, ITEMS_SHOWN);
+  return (
+    <>
+    <ItemImportPanel run={importRun} />
+    <form method="get" className="row" style={{ margin: "0.5rem 0" }}>
+      <input type="hidden" name="tab" value="raids" />
+      <input name="items" defaultValue={query} placeholder="Find an item" aria-label="Find an item" />
+      <button type="submit" className="secondary small">Search</button>
+      <span className="muted small">
+        {matching.length > shown.length ? `Showing ${shown.length} of ${matching.length}` : `${matching.length} item${matching.length === 1 ? "" : "s"}`}
+      </span>
+    </form>
     <div className="panel">
       <table className="items">
         <thead>
@@ -583,7 +643,7 @@ function ItemsSection({ items }: { items: Item[] }) {
           </tr>
         </thead>
         <tbody>
-          {items.map((i) => (
+          {shown.map((i) => (
             <tr key={i.id}>
               <td className="nowrap">
                 <ItemLink name={i.name} url={i.wikiUrl} item={i} />
@@ -609,17 +669,18 @@ function ItemsSection({ items }: { items: Item[] }) {
         </tbody>
       </table>
       <p className="muted small">
-        Items come from raid mobs&apos; loot and from item links posted in Discord. Stats are read from each item&apos;s wiki page;
+        Items come from raid mobs&apos; loot, item links posted in Discord, and the Miraheze import. Stats are read from each item&apos;s wiki page;
         use Refresh loot on a mob to read them again.
       </p>
     </div>
+    </>
   );
 }
 
 /** A collapsible Taxonomy section, closed until opened. */
-function Fold({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
+function Fold({ title, count, open, children }: { title: string; count?: number; open?: boolean; children: React.ReactNode }) {
   return (
-    <details className="fold">
+    <details className="fold" open={open}>
       <summary>
         <h2>
           {title}
@@ -633,12 +694,12 @@ function Fold({ title, count, children }: { title: string; count?: number; child
 
 type Tab = "raids" | "general";
 
-export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ tab?: string; items?: string }> }) {
   const viewer = await requireOfficer();
   const sp = await searchParams;
   const tab: Tab = sp.tab === "general" ? "general" : "raids";
   const events = featureEnabled(viewer.guild.settings, "events", viewer.access);
-  const [catalog, groups, types, allMobs, items, drops, queue, history] = await scoped((db) =>
+  const [catalog, groups, types, allMobs, items, drops, queue, history, importRun] = await scoped((db) =>
     Promise.all([
       listCatalog(db, { includeInactive: true }),
       listClassGroups(db, { includeInactive: true }),
@@ -648,6 +709,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
       mobDrops(db),
       scrapeQueueStatus(db),
       historyScanStatus(db),
+      currentItemImport(db),
     ]),
   );
   const mobs = allMobs.filter((m) => m.kind === "raid");
@@ -670,8 +732,8 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
           <Fold title="Raid mobs" count={mobs.filter((m) => m.active).length}>
             <MobsSection mobs={mobs} itemMap={itemMap} />
           </Fold>
-          <Fold title="Items" count={items.length}>
-            <ItemsSection items={items} />
+          <Fold title="Items" count={items.length} open={!!sp.items}>
+            <ItemsSection items={items} importRun={importRun} query={sp.items ?? ""} />
           </Fold>
           {events ? (
             <>

@@ -19,6 +19,8 @@ import {
   updateKeyEntry,
   updateMob,
   upgradeMob,
+  startItemImport,
+  stopItemImport,
   UserError,
   type CatalogKind,
 } from "@tn/core";
@@ -227,5 +229,18 @@ export async function upgradeMobAction(_: ActionState, fd: FormData): Promise<Ac
     const done = `${mob.name} is now a raid mob. Set its timer under Raids & Events > Raid mobs.`;
     if (!mob.wikiUrl) return done;
     return `${done} ${await readLoot(v.actor, mob.id, mob.name, mob.wikiUrl)}`;
+  }, ["/"]);
+}
+
+/** Starts or stops the one-time import of the item list from the Miraheze wiki (the bot does the reading). */
+export async function itemImportAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    if (str(fd, "op") === "stop") {
+      await scoped((db) => stopItemImport(db, v.actor));
+      return "Stopped the item import.";
+    }
+    await scoped((db) => startItemImport(db, v.actor));
+    return "Started. The bot reads the wiki's item list slowly, about one page of 50 items every 10 to 15 seconds; reload to see progress.";
   }, ["/"]);
 }

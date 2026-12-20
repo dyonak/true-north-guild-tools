@@ -1,6 +1,11 @@
 import { ChannelType, PermissionFlagsBits, type Client, type GuildBasedChannel, type Message } from "discord.js";
 import {
+  applyImportPage,
   applyItemScrape,
+  dueItemImport,
+  failImportPage,
+  fetchBucketRows,
+  nextImportQuery,
   applyZoneScrape,
   failScrape,
   fetchMobPage,
@@ -14,6 +19,7 @@ import {
   recordHistoryPage,
   scrapingEnabled,
   startHistoryScan,
+  IMPORT_GAP_MS,
   UserError,
   type Actor,
 } from "@tn/core";
@@ -136,8 +142,11 @@ export class ScrapeRunner {
   }
 
   async tick() {
-    if (this.busy || this.stopping || !this.enabled) return;
+    if (this.busy || this.stopping) return;
     const run = (async () => {
+      // The one-time item import runs whenever an officer started it, whatever the item link setting.
+      await this.importStep();
+      if (!this.enabled || this.stopping) return;
       const started = Date.now();
       if (!this.zonesQueued) {
         const n = await this.ctx.run((db) => queueZoneChecks(db));
@@ -158,6 +167,29 @@ export class ScrapeRunner {
       this.busy = null;
     });
     await this.busy;
+  }
+
+  /**
+   * The one-time item import: a page of 50 rows at a time, IMPORT_GAP_MS
+   * apart (the import's next_at), for up to one pass. Wiki reads share the
+   * process-wide wiki slot with item links.
+   */
+  private async importStep() {
+    const until = Date.now() + PASS_BUDGET_MS;
+    while (!this.stopping && Date.now() < until) {
+      const job = await this.ctx.run((db) => dueItemImport(db));
+      if (!job) return;
+      try {
+        const rows = await wikiSlot(() => fetchBucketRows(nextImportQuery(job)));
+        await this.ctx.run((db) => applyImportPage(db, job, rows));
+        if (job.phase === "drops" && rows.length < 50) log.info(`[${this.ctx.guild.slug}] Item import from the Miraheze wiki finished`);
+      } catch (err) {
+        log.warn(`[${this.ctx.guild.slug}] item import request failed: ${(err as Error).message}`);
+        await this.ctx.run((db) => failImportPage(db, job, errorText(err)));
+        return;
+      }
+      await sleep(IMPORT_GAP_MS);
+    }
   }
 
   private async readPage(job: Awaited<ReturnType<typeof nextScrape>> & object) {
