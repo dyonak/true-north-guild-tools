@@ -9,7 +9,7 @@ import {
   type GuildMember,
   type StringSelectMenuInteraction,
 } from "discord.js";
-import { computeAccess, durationSince, findMembers, memberSummary, PermissionError } from "@tn/core";
+import { computeAccess, durationSince, findMembers, memberSummary, PermissionError, type Actor } from "@tn/core";
 import type { BotContext } from "../context";
 
 export const WHO_SELECT_ID = "who:select";
@@ -21,13 +21,14 @@ export const whoCommand = new SlashCommandBuilder()
     o.setName("name").setDescription("Discord display name, handle, or character name").setRequired(true).setAutocomplete(true),
   );
 
-function requireRole(ctx: BotContext, interaction: { member: unknown }) {
-  const actor = ctx.actorFor(interaction.member as GuildMember);
+/** `dmActor` is who the person is when they use the command in a DM with the bot. */
+function requireRole(ctx: BotContext, interaction: { member: unknown }, dmActor?: Actor) {
+  const actor = dmActor ?? ctx.actorFor(interaction.member as GuildMember);
   if (!actor.access?.isGuildMember) throw new PermissionError("/who is for guild applicants and members.");
 }
 
-export async function handleWho(ctx: BotContext, interaction: ChatInputCommandInteraction) {
-  requireRole(ctx, interaction);
+export async function handleWho(ctx: BotContext, interaction: ChatInputCommandInteraction, dmActor?: Actor) {
+  requireRole(ctx, interaction, dmActor);
   const query = interaction.options.getString("name", true);
   const matches = await ctx.run((db) => findMembers(db, query));
   if (matches.length === 0) {
@@ -54,8 +55,8 @@ export async function handleWho(ctx: BotContext, interaction: ChatInputCommandIn
   });
 }
 
-export async function handleWhoSelect(ctx: BotContext, interaction: StringSelectMenuInteraction) {
-  requireRole(ctx, interaction);
+export async function handleWhoSelect(ctx: BotContext, interaction: StringSelectMenuInteraction, dmActor?: Actor) {
+  requireRole(ctx, interaction, dmActor);
   const id = interaction.values[0]!;
   await interaction.update({ content: "", components: [], embeds: [await whoEmbed(ctx, id)] });
 }

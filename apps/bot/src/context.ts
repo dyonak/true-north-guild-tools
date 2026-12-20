@@ -1,7 +1,8 @@
 import type { Client, Guild, GuildMember } from "discord.js";
 import type { AppConfig, AppRole } from "@tn/config";
 import { computeAccess, resolveRoleMap, missingRoles, type Actor, type RoleMap } from "@tn/core";
-import { withGuild, type GuildContext, type Tx } from "@tn/db";
+import { eq } from "drizzle-orm";
+import { members, withGuild, type GuildContext, type Tx } from "@tn/db";
 import { log } from "./log";
 
 /**
@@ -45,6 +46,25 @@ export class BotContext {
 
   appRoles(member: GuildMember): AppRole[] {
     return [...member.roles.cache.keys()].map((id) => this.roleMap.get(id)).filter((r): r is AppRole => !!r);
+  }
+
+  /**
+   * Who someone is in this guild from the synced roster, for commands used in
+   * a DM with the bot (no server member to read roles from). Null when they
+   * aren't on the roster.
+   */
+  async actorFromRoster(discordId: string): Promise<Actor | null> {
+    const [m] = await this.run((db) => db.select().from(members).where(eq(members.discordId, discordId)));
+    if (!m) return null;
+    return {
+      discordId,
+      name: m.displayName,
+      source: "discord",
+      access: computeAccess(discordId, m.roles, this.guild.settings, {
+        inServer: m.inServer,
+        superAdmin: this.config.platform.superAdmins.includes(discordId),
+      }),
+    };
   }
 
   actorFor(member: GuildMember): Actor {

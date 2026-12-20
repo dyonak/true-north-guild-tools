@@ -29,12 +29,12 @@ export const COMMAND_GUIDE: GuideCategory[] = [
     commands: [
       {
         command: "/who",
-        what: "Look up a guild member by Discord name or by any of their character names.",
+        what: "Look up a guild member by Discord name or by any of their character names. Works in a DM with the bot too.",
         example: "/who name:Thorin",
       },
       {
         command: "/item search",
-        what: "Show an item's slot, flags, stats, who can use it and which mobs drop it (with their zones). Create Game Link posts the item's chat link to paste in game. Works in any channel.",
+        what: "Show an item's slot, flags, stats, who can use it and which mobs drop it (with their zones). Create Game Link posts the item's chat link to paste in game. Works in any channel or in a DM with the bot.",
         example: "/item search item:Robe of Shifting Sand",
         events: true,
       },

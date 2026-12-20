@@ -116,3 +116,15 @@ describe("item card", () => {
     expect(json.components[0]).toMatchObject({ custom_id: "item:link:3", label: "Create Game Link" });
   });
 });
+
+describe("DM commands", () => {
+  it("registers /who and /item for DMs with the bot only", async () => {
+    const { dmCommandPayload } = await import("../src/commands/index");
+    const cmds = dmCommandPayload();
+    expect(cmds.map((c) => c.name)).toEqual(["who", "item"]);
+    for (const c of cmds) {
+      expect(c.contexts).toEqual([1]); // BotDM
+      expect(c.integration_types).toEqual([0]); // GuildInstall
+    }
+  });
+});

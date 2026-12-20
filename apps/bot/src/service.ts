@@ -1,10 +1,10 @@
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials, type Interaction } from "discord.js";
 import { Cron } from "croner";
 import type { AppConfig } from "@tn/config";
-import { UserError } from "@tn/core";
+import { UserError, type Actor } from "@tn/core";
 import { listGuildBotTokens, listServedGuilds, type Db, type GuildContext } from "@tn/db";
 import { autocompleteCharacter, handleCharacter } from "./commands/character";
-import { commandPayload } from "./commands/index";
+import { commandPayload, dmCommandPayload } from "./commands/index";
 import { autocompleteItem, handleItem, handleItemButton, ITEM_LINK_PREFIX } from "./commands/item";
 import { autocompleteEventType, handleEvent } from "./commands/event";
 import { autocompleteMob, handleBatphone, handlePop, handleTod } from "./commands/pop";
@@ -233,6 +233,34 @@ export class BotService {
     return this.runtimeFor(client, serverId)?.ctx;
   }
 
+  /**
+   * A command used in a DM with the bot: it runs for the first guild this
+   * connection serves where the person is an applicant or member (from the
+   * synced roster, so no Discord calls).
+   */
+  private async handleDm(client: Client, interaction: Interaction) {
+    let found: { ctx: BotContext; actor: Actor } | undefined;
+    try {
+      for (const r of this.runtimes.values()) {
+        if (!r.active || r.ctx.client !== client) continue;
+        const actor = await r.ctx.actorFromRoster(interaction.user.id);
+        if (actor?.access?.isGuildMember) {
+          found = { ctx: r.ctx, actor };
+          break;
+        }
+      }
+    } catch (err) {
+      log.error("DM lookup failed", err);
+    }
+    if (!found) {
+      if (interaction.isAutocomplete()) return interaction.respond([]).catch(() => {});
+      if (interaction.isRepliable())
+        return interaction.reply({ content: "DM commands are for guild applicants and members.", allowedMentions: { parse: [] } }).catch(() => {});
+      return;
+    }
+    await handleDmInteraction(found.ctx, interaction, found.actor);
+  }
+
   private runtimeFor(client: Client, serverId: string): Runtime | undefined {
     for (const r of this.runtimes.values()) {
       if (r.active && r.ctx.client === client && r.ctx.serverId === serverId) return r;
@@ -283,6 +311,8 @@ export class BotService {
     client.once(Events.ClientReady, (c) => {
       conn.ready = true;
       log.info(`Connection ${key} logged in as ${c.user.tag}`);
+      // /who and /item in DMs with the bot: one global registration per connection, at login.
+      c.application.commands.set(dmCommandPayload()).catch((e) => log.warn(`Connection ${key}: couldn't register DM commands: ${(e as Error).message}`));
       for (const r of this.runtimes.values()) if (r.ctx.client === client) void this.activate(r);
     });
     // Invited to a new server: pick it up without waiting for the next refresh.
@@ -294,6 +324,10 @@ export class BotService {
       r?.events?.onInterested(event.id, user).catch((e) => log.error(`[${r.ctx.guild.slug}] Interested nudge failed`, e));
     });
     client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.guildId) {
+        void this.handleDm(client, interaction);
+        return;
+      }
       if (!interaction.inCachedGuild()) return;
       const r = this.runtimeFor(client, interaction.guildId);
       if (!r) return;
@@ -314,6 +348,34 @@ export class BotService {
         return;
       }
       log.error(`Connection ${key} could not log in`, err);
+    }
+  }
+}
+
+/** /who and /item (and their pickers and buttons) in a DM with the bot. */
+async function handleDmInteraction(ctx: BotContext, interaction: Interaction, actor: Actor) {
+  try {
+    if (interaction.isAutocomplete()) {
+      if (interaction.commandName === "who") await autocompleteWho(ctx, interaction);
+      else if (interaction.commandName === "item") await autocompleteItem(ctx, interaction);
+      else await interaction.respond([]);
+      return;
+    }
+    if (interaction.isChatInputCommand()) {
+      if (interaction.commandName === "who") await handleWho(ctx, interaction, actor);
+      else if (interaction.commandName === "item") await handleItem(ctx, interaction, actor);
+      else throw new UserError("That command only works in the server.");
+      return;
+    }
+    if (interaction.isStringSelectMenu() && interaction.customId === WHO_SELECT_ID) await handleWhoSelect(ctx, interaction, actor);
+    else if (interaction.isButton() && interaction.customId.startsWith(ITEM_LINK_PREFIX)) await handleItemButton(ctx, interaction);
+  } catch (err) {
+    if (interaction.isAutocomplete()) return interaction.respond([]).catch(() => {});
+    const message = err instanceof UserError ? err.message : "Something went wrong. The error was logged.";
+    if (!(err instanceof UserError)) log.error(`[${ctx.guild.slug}] DM interaction ${interaction.id} failed`, err);
+    if (interaction.isRepliable()) {
+      const payload = { content: message, allowedMentions: { parse: [] } } as const;
+      await (interaction.replied || interaction.deferred ? interaction.followUp(payload) : interaction.reply(payload)).catch(() => {});
     }
   }
 }
