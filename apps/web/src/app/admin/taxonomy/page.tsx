@@ -1,10 +1,7 @@
 import Link from "next/link";
 import {
   featureEnabled,
-  currentItemImport,
-  gameLinkCounts,
   historyScanStatus,
-  IMPORT_PAGE_SIZE,
   listCatalog,
   listClassGroups,
   listEventTypes,
@@ -38,7 +35,6 @@ import {
   updateKeyEntryAction,
   updateMobAction,
   upgradeMobAction,
-  itemImportAction,
 } from "./actions";
 
 const CATS = ["crafting", "gathering", "refining", "utility"] as const;
@@ -610,56 +606,6 @@ function MobsSection({ mobs, itemMap, canRescan }: { mobs: Mob[]; itemMap: Map<s
   );
 }
 
-type ImportRow = Awaited<ReturnType<typeof currentItemImport>>;
-
-function ItemImportPanel({ run, linkCounts }: { run: ImportRow; linkCounts: LinkCounts }) {
-  const running = !!run && !run.doneAt;
-  let status: string;
-  if (!run) status = "Not run yet.";
-  else if (run.phase === "links")
-    status = running
-      ? `Filling in game links: ${run.itemsRead} items read, ${run.itemsAdded} links added so far.`
-      : run.lastError
-        ? `Game link pass stopped after ${run.itemsRead} items. ${run.lastError}`
-        : `Game links filled in: ${run.itemsRead} items read, ${run.itemsAdded} links added.`;
-  else if (running)
-    status =
-      run.phase === "items"
-        ? `Reading items: ${run.itemsRead} so far (${run.itemsAdded} new).`
-        : `Items done (${run.itemsRead} read, ${run.itemsAdded} new). Reading drop sources: ${run.offset} drop rows so far (the wiki keeps more than one row for some items), ${run.mobsAdded} new general mobs.`;
-  else if (run.phase === "done")
-    status = `Finished: ${run.itemsRead} items read, ${run.itemsAdded} new, ${run.mobsAdded} new general mobs.`;
-  else status = `Stopped after ${run.itemsRead} items. ${run.lastError ?? ""}`;
-  return (
-    <div className="panel">
-      <div className="row" style={{ alignItems: "center" }}>
-        <strong>Import from the Miraheze wiki</strong>
-        <ActionForm action={itemImportAction}>
-          <input type="hidden" name="op" value={running ? "stop" : "start"} />
-          <Submit className="secondary small">{running ? "Stop" : run ? "Run again" : "Import all items"}</Submit>
-        </ActionForm>
-        {!running ? (
-          <ActionForm action={itemImportAction}>
-            <input type="hidden" name="op" value="links" />
-            <Submit className="secondary small">Fill in game links</Submit>
-          </ActionForm>
-        ) : null}
-      </div>
-      <p className="small" style={{ marginBottom: 0 }}>
-        {status}
-        {running && run.lastError ? <span className="msg error"> Last try failed: {run.lastError} (trying again later)</span> : null}
-      </p>
-      <p className="muted small" style={{ marginBottom: 0 }}>
-        Reads every item, its stats and who drops it from the wiki&apos;s item database, {IMPORT_PAGE_SIZE} at a time, one page every 10
-        to 15 seconds, like someone paging through its ItemSearch. Takes about an hour. Stats already read from an item&apos;s page are
-        kept; new drop sources are added as general mobs. Fill in game links reads only each item&apos;s in-game link ID (about 25 minutes), so the Copy to Game buttons
-        work. {linkCounts.linked} of {linkCounts.total} items have a game link. Browse, search and rescan items on the{" "}
-        <Link href="/items">Items tab</Link>.
-      </p>
-    </div>
-  );
-}
-
 const PAGE_SIZE = 100;
 
 type SP = Record<string, string | undefined>;
@@ -691,8 +637,6 @@ function Pager({ sp, param, page, total, anchor }: { sp: SP; param: string; page
     </div>
   );
 }
-
-type LinkCounts = { total: number; linked: number };
 
 /** A collapsible Taxonomy section, closed until opened. */
 function Fold({ title, count, open, children }: { title: string; count?: number; open?: boolean; children: React.ReactNode }) {
@@ -731,7 +675,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
   const lootNames = [...new Set(mobs.flatMap((m) => m.loot.map((l) => l.name)))];
   const raids =
     tab === "raids"
-      ? await scoped((db) => Promise.all([currentItemImport(db), gameLinkCounts(db), itemsByName(db, lootNames)]))
+      ? await scoped((db) => itemsByName(db, lootNames))
       : null;
   const general = tab === "general" ? generalMobsPage(generalMobs, sp) : null;
   const [drops, queue, history, pageItems] =
@@ -743,7 +687,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
         })
       : [new Map() as Drops, null, null, new Map<string, Item>()];
   const scrapeStatus: ScrapeStatus | null = queue && { queue, history, level: viewer.guild.settings.features.itemScraping };
-  const itemMap = tab === "raids" ? raids![2] : pageItems;
+  const itemMap = tab === "raids" ? raids! : pageItems;
   return (
     <>
       <h1>Taxonomy</h1>
@@ -760,8 +704,6 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
           <Fold title="Raid mobs" count={mobs.filter((m) => m.active).length}>
             <MobsSection mobs={mobs} itemMap={itemMap} canRescan={viewer.access.canManageSystem} />
           </Fold>
-          <h2>Items</h2>
-          <ItemImportPanel run={raids![0]} linkCounts={raids![1]} />
           {events ? (
             <>
               <Fold title="Event types" count={types.filter((t) => t.active).length}>
