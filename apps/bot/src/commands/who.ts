@@ -9,7 +9,7 @@ import {
   type GuildMember,
   type StringSelectMenuInteraction,
 } from "discord.js";
-import { computeAccess, durationSince, findMembers, memberSummary, PermissionError, type Actor } from "@tn/core";
+import { computeAccess, durationSince, findMembers, memberActivity, memberDkp, memberSummary, PermissionError, type Actor } from "@tn/core";
 import type { BotContext } from "../context";
 
 export const WHO_SELECT_ID = "who:select";
@@ -113,6 +113,22 @@ export async function whoEmbed(ctx: BotContext, discordId: string) {
       { name: "Membership", value: membership },
       { name: `Characters (${characters.length})`, value: charLines.slice(0, 1024) },
     );
+  // Once DKP is out for everyone: totals, 30-day attendance, recent events and items.
+  if (ctx.guild.settings.features.dkp === "everyone") {
+    const [dkp, act] = await Promise.all([ctx.run((db) => memberDkp(db, discordId, { recent: 1 })), ctx.run((db) => memberActivity(db, discordId))]);
+    const pooled = (ctx.guild.settings.dkp?.spending ?? "pooled") === "pooled";
+    const perChar = dkp.characters.filter((c) => c.earned || c.spent).map((c) => `${c.name}: ${c.balance}`);
+    const d = (t: Date) => `<t:${Math.floor(t.getTime() / 1000)}:d>`;
+    embed.addFields(
+      { name: "DKP", value: `**${dkp.total.balance}**${pooled ? " (pooled)" : ""}${!pooled && perChar.length ? `\n${perChar.join(" · ")}` : ""}`.slice(0, 1024), inline: true },
+      { name: `Attendance (${act.days} days)`, value: act.percent === null ? "No events yet" : `**${act.percent}%** (${act.attended} of ${act.total} events)`, inline: true },
+      { name: "Recent events", value: (act.recentEvents.map((e) => `${d(e.startAt)} ${e.title}`).join("\n") || "None yet").slice(0, 1024) },
+      {
+        name: "Recent items",
+        value: (act.recentLoot.map((l) => `${d(l.createdAt)} ${l.url ? `[${l.name}](<${l.url}>)` : l.name}${l.characterName ? ` → ${l.characterName}` : ""}${l.cost != null ? ` (${l.cost})` : ""}`).join("\n") || "None yet").slice(0, 1024),
+      },
+    );
+  }
   if (member.avatarUrl) embed.setThumbnail(member.avatarUrl);
   return embed;
 }

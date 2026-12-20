@@ -42,9 +42,8 @@ import {
   checkpointLabel,
   pendingKills,
   recordKillVoice,
-  settleEvent,
+  archiveWithAwards,
   KILL_VOICE_GRACE_MINUTES,
-  markArchived,
   purgeDeletedEvent,
   markPanelDirty,
   markReminderSent,
@@ -248,18 +247,9 @@ export class EventRunner {
     await this.busy;
   }
 
-  /** Does every step that is due for one event, in order, then works out its awards if anything changed. */
+  /** Does every step that is due for one event, in order. Awards are written when it is archived. */
   private async work(initial: EventRow) {
     await this.steps(initial);
-    await this.settle(initial.id);
-  }
-
-  /** Works out an event's awards when its attendance, kills or bonus changed (and the points feature is on). */
-  private async settle(eventId: number) {
-    const ev = await this.ctx.run((db) => getEvent(db, eventId));
-    if (!ev?.payoutDirtyAt) return;
-    const r = await this.ctx.run((db) => settleEvent(db, this.ctx.guild, eventId, new Date()));
-    if (r?.written) log.info(`[${this.ctx.guild.slug}] event ${eventId}: ${r.written} award rows written`);
   }
 
   /** Reads voice for kills recorded since the last pass (by /event kill, /tod, the first item, or the web). */
@@ -304,8 +294,6 @@ export class EventRunner {
       const ticks = await this.ctx.run((db) => listTicks(db, ev.id));
       const step = nextEventStep(ev, this.ctx.guild.settings, timedTickCount(ticks));
       if (!step) return;
-      // Awards are final once archived: work them out first.
-      if (step.kind === "archive" && ev.payoutDirtyAt) await this.settle(ev.id);
       // A step that comes back again made no progress (Discord error, missing channel): retry next pass.
       const key = step.kind === "tick" ? `tick:${step.idx}` : step.kind === "discord_event" ? `discord:${step.action}` : step.kind;
       if (this.stopping) return;
@@ -585,7 +573,9 @@ export class EventRunner {
     const guild = await this.ctx.discordGuild();
     const channel = await fetchText(guild, ev.channelId);
     if (channel) await channel.delete(`Event ${ev.id} archived`);
-    await this.ctx.run((db) => markArchived(db, ev.id));
+    // Points count from here: the event's awards are written as it is archived.
+    const r = await this.ctx.run((db) => archiveWithAwards(db, this.ctx.guild, ev.id));
+    if (r?.written) log.info(`[${this.ctx.guild.slug}] event ${ev.id}: ${r.written} award rows written`);
   }
 
   // -------------------------------------------------------------------------

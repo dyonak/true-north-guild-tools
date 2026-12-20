@@ -7,6 +7,7 @@ import { autocompleteCharacter, handleCharacter } from "./commands/character";
 import { commandPayload, dmCommandPayload } from "./commands/index";
 import { autocompleteItem, handleItem, handleItemButton, ITEM_LINK_PREFIX } from "./commands/item";
 import { autocompleteEventType, handleEvent } from "./commands/event";
+import { autocompleteDkp, handleDkp } from "./commands/dkp";
 import { autocompleteMob, handleBatphone, handlePop, handleTod } from "./commands/pop";
 import { handleHelp } from "./commands/help";
 import { autocompleteWho, handleWho, handleWhoSelect, WHO_SELECT_ID } from "./commands/who";
@@ -396,6 +397,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "item") await autocompleteItem(ctx, interaction);
       else if (interaction.commandName === "pop" || interaction.commandName === "tod") await autocompleteMob(ctx, interaction);
       else if (interaction.commandName === "event") await autocompleteEventType(ctx, interaction);
+      else if (interaction.commandName === "dkp") await autocompleteDkp(ctx, interaction);
       return;
     }
     if (interaction.isChatInputCommand()) {
@@ -406,6 +408,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events);
       else if (interaction.commandName === "batphone") await handleBatphone(ctx, interaction);
       else if (interaction.commandName === "item") await handleItem(ctx, interaction);
+      else if (interaction.commandName === "dkp") await handleDkp(ctx, interaction);
       else if (interaction.commandName === "event") await handleEvent(ctx, interaction, async (id, now) => {
           await events?.redrawSoon(id);
           // A kill: read voice for it now rather than on the next pass.

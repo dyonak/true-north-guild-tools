@@ -5,10 +5,6 @@ import {
   listMobPayoutValues,
   listMobs,
   listPayoutTypes,
-  PAYOUT_RECIPIENTS,
-  PAYOUT_TRIGGERS,
-  RECIPIENTS_LABEL,
-  TRIGGER_LABEL,
   type EventType,
   type EventTypePayout,
   type Mob,
@@ -18,7 +14,8 @@ import {
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { scoped } from "@/lib/site";
 import { requireDkpValues } from "@/lib/viewer";
-import { saveEventTypePayoutsAction, saveMobValuesAction, savePayoutTypeAction, setPayoutTypeActiveAction } from "./actions";
+import Link from "next/link";
+import { saveEventTypePayoutsAction, saveMobValuesAction } from "./actions";
 
 /** A collapsible section, closed until opened (same as Taxonomy). */
 function Fold({ title, count, open, children }: { title: string; count?: number; open?: boolean; children: React.ReactNode }) {
@@ -35,96 +32,14 @@ function Fold({ title, count, open, children }: { title: string; count?: number;
   );
 }
 
-function PayoutFields({ p }: { p?: PayoutType }) {
-  return (
-    <>
-      <label>
-        Name
-        <input name="name" defaultValue={p?.name} required maxLength={40} placeholder="Kill" />
-      </label>
-      <label>
-        Pays
-        <select name="trigger" defaultValue={p?.trigger ?? "kill"}>
-          {PAYOUT_TRIGGERS.map((t) => (
-            <option key={t} value={t}>
-              {TRIGGER_LABEL[t]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Who gets it
-        <select name="recipients" defaultValue={p?.recipients ?? "voice"}>
-          {PAYOUT_RECIPIENTS.map((r) => (
-            <option key={r} value={r}>
-              {RECIPIENTS_LABEL[r]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Default amount
-        <input name="defaultAmount" type="number" min={0} max={100000} step={1} defaultValue={p?.defaultAmount ?? 0} required className="num-input" />
-      </label>
-    </>
-  );
-}
-
-function PayoutTypesSection({ payouts }: { payouts: PayoutType[] }) {
-  return (
-    <>
-      <div className="panel">
-        <ActionForm action={savePayoutTypeAction} resetOnSuccess>
-          <div className="row">
-            <PayoutFields />
-            <Submit>Add</Submit>
-          </div>
-        </ActionForm>
-        <p className="muted small">
-          A payout is something an event can pay for. <strong>Kill</strong> pays for each kill recorded at the event (/event kill, /tod for
-          the event&apos;s mob, or the first item). <strong>No kill</strong> pays when the event closes without a kill.{" "}
-          <strong>On time</strong> and <strong>Each hourly check</strong> pay at those voice checks. <strong>Manual</strong> payouts are given
-          by an officer from the event page. &ldquo;In voice at that moment&rdquo; pays whoever is on that check or kill (people can fix
-          their own with My attendance); &ldquo;Everyone who attended&rdquo; pays everyone on any of the event&apos;s checks. Points always go
-          to the character the member signed up with, or their highest-level character.
-        </p>
-      </div>
-      <table>
-        <tbody>
-          {payouts.map((p) => (
-            <tr key={p.id} className={p.active ? undefined : "muted"}>
-              <td>
-                <ActionForm action={savePayoutTypeAction}>
-                  <input type="hidden" name="id" value={p.id} />
-                  <div className="row">
-                    <PayoutFields p={p} />
-                    <Submit className="secondary small">Save</Submit>
-                  </div>
-                </ActionForm>
-              </td>
-              <td>
-                <ActionForm action={setPayoutTypeActiveAction}>
-                  <input type="hidden" name="id" value={p.id} />
-                  <input type="hidden" name="active" value={p.active ? "0" : "1"} />
-                  {p.active ? <Submit className="secondary small">Retire</Submit> : <Submit className="small">Restore</Submit>}
-                </ActionForm>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </>
-  );
-}
-
 function GeneralSection({ types, payouts, applies }: { types: EventType[]; payouts: PayoutType[]; applies: EventTypePayout[] }) {
   if (!types.length) return <p className="muted">No event types yet. Officers add them in Taxonomy &gt; Raids &amp; Events.</p>;
-  if (!payouts.length) return <p className="muted">Add a payout type first.</p>;
+  if (!payouts.length) return <p className="muted">Add a payout type first, in <Link href="/admin/taxonomy?tab=raids">Taxonomy &gt; Raids &amp; Events</Link>.</p>;
   return (
     <>
       <p className="muted small">
-        Tick the payouts each event type can pay and set its default amount. Leave an amount blank to use the payout&apos;s own default.
-        Changes apply to events that start afterwards; running and past events keep the values they started with.
+        Tick the payouts each event type can pay and set how much each pays (blank = 0). Payout types are defined in{" "}
+        <Link href="/admin/taxonomy?tab=raids">Taxonomy &gt; Raids &amp; Events</Link>. Changes apply to events that start afterwards; running and past events keep the values they started with.
       </p>
       {types.map((t) => {
         const mine = new Map(applies.filter((a) => a.eventTypeId === t.id).map((a) => [a.payoutTypeId, a.amount]));
@@ -146,7 +61,7 @@ function GeneralSection({ types, payouts, applies }: { types: EventType[]; payou
                       max={100000}
                       step={1}
                       defaultValue={mine.get(p.id) ?? ""}
-                      placeholder={String(p.defaultAmount)}
+                      placeholder="0"
                       aria-label={`${t.name} ${p.name} amount`}
                       className="num-input"
                     />
@@ -165,7 +80,8 @@ function GeneralSection({ types, payouts, applies }: { types: EventType[]; payou
 function MobCard({ mob, types, payouts, applies, values }: { mob: Mob; types: EventType[]; payouts: Map<number, PayoutType>; applies: EventTypePayout[]; values: MobPayoutValue[] }) {
   const own = new Map(values.filter((v) => v.mobId === mob.id).map((v) => [`${v.eventTypeId}.${v.payoutTypeId}`, v.amount]));
   const rows = types
-    .map((t) => ({ t, cols: applies.filter((a) => a.eventTypeId === t.id && payouts.has(a.payoutTypeId)).map((a) => ({ p: payouts.get(a.payoutTypeId)!, def: a.amount ?? payouts.get(a.payoutTypeId)!.defaultAmount })) }))
+    .filter((t) => t.mobSpecific)
+    .map((t) => ({ t, cols: applies.filter((a) => a.eventTypeId === t.id && payouts.has(a.payoutTypeId)).map((a) => ({ p: payouts.get(a.payoutTypeId)!, def: a.amount ?? 0 })) }))
     .filter((r) => r.cols.length);
   return (
     <details className="panel mob-values">
@@ -207,7 +123,10 @@ function MobCard({ mob, types, payouts, applies, values }: { mob: Mob; types: Ev
           <Submit className="secondary small">Save {mob.name}</Submit>
         </ActionForm>
       ) : (
-        <p className="muted small">No event type has payouts yet. Set them in General first.</p>
+        <p className="muted small">
+          No mob-specific event type has payouts yet. Tick &ldquo;Can be associated with specific mob&rdquo; on an event type in Taxonomy, and give it
+          payouts in General.
+        </p>
       )}
     </details>
   );
@@ -226,15 +145,15 @@ export default async function DkpValuesPage() {
     <>
       <h1>DKP Values</h1>
       <p className="muted">
-        What events pay. Each event uses its raid mob&apos;s own value if it has one, else its event type&apos;s default, else the payout&apos;s
-        default; the event&apos;s bonus applies on top. Values are locked into an event when it starts.
+        What events pay. Each payout&apos;s amount comes from the event type, or from the raid mob&apos;s own value when the event type can be
+        associated with a specific mob; the event&apos;s bonus applies on top. Values are locked into an event when it starts.
       </p>
       <Fold title="General" count={types.length} open>
         <GeneralSection types={types} payouts={active} applies={applies} />
       </Fold>
       <Fold title="Mob Values" count={raidMobs.length}>
         <p className="muted small">
-          A raid mob&apos;s own amounts for each event type&apos;s payouts. Blank uses the event type&apos;s default, shown faintly. Kill pays
+          A raid mob&apos;s own amounts for each mob-specific event type&apos;s payouts. Blank uses the event type&apos;s amount, shown faintly. Kill pays
           the value of the mob that died; the other payouts use the event&apos;s mob.
         </p>
         {raidMobs.length ? (
@@ -242,9 +161,6 @@ export default async function DkpValuesPage() {
         ) : (
           <p className="muted">No raid mobs yet. Officers add them in Taxonomy &gt; Raids &amp; Events.</p>
         )}
-      </Fold>
-      <Fold title="Payout types" count={active.length}>
-        <PayoutTypesSection payouts={payouts} />
       </Fold>
     </>
   );

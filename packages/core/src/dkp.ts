@@ -6,14 +6,16 @@
  * - When it starts, the event takes a snapshot of its event type's payouts and
  *   amounts (and every raid mob's own amounts for that type), so later edits
  *   to the values only affect events that start afterwards.
- * - Awards are worked out from the event's checkpoints and kills each time
- *   something changes (events.payout_dirty_at, cleared by settleEvent). The
- *   ledger is append-only, so a change in attendance writes the difference as
- *   new rows; running it again with nothing changed writes nothing.
+ * - Awards are worked out from the event's checkpoints, kills and bonus and
+ *   written to the ledger when the event is archived (archiveWithAwards).
+ *   Until then the event page shows them as pending (computeAwards).
+ * - Balances count only archived events (isCounted): hand awards and item
+ *   costs at a running event are in the ledger but don't count yet.
+ * - Every ledger row gets its own audit entry.
  * - Points always go to the attending character: the one the member signed up
  *   with, else their highest-level character.
  */
-import { and, asc, desc, eq, inArray, isNull, isNotNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, isNotNull, lte, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
 import {
   PAYOUT_RECIPIENTS,
@@ -39,9 +41,9 @@ import {
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
-import { canEditEvent, checkpointLabel, KILL_IDX_BASE, type EventRow } from "./events";
+import { canEditEvent, checkpointLabel, KILL_IDX_BASE, markArchived, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
-import { isSpend, refundPurchases, reverseNet } from "./ledger";
+import { auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
 export { PAYOUT_TRIGGERS, PAYOUT_RECIPIENTS };
 export type { PayoutTrigger, PayoutRecipients };
@@ -128,7 +130,8 @@ export interface PayoutTypeInput {
   name: string;
   trigger: string;
   recipients: string;
-  defaultAmount: number | null;
+  /** Unused (amounts come from the event type and payout pair); kept so older callers still work. */
+  defaultAmount?: number | null;
 }
 
 function cleanPayoutInput(input: PayoutTypeInput) {
@@ -141,7 +144,6 @@ function cleanPayoutInput(input: PayoutTypeInput) {
     name,
     trigger: input.trigger as PayoutTrigger,
     recipients: input.recipients as PayoutRecipients,
-    defaultAmount: cleanAmount(input.defaultAmount ?? 0, "The default amount")!,
   };
 }
 
@@ -153,7 +155,7 @@ export async function savePayoutType(db: Tx, actor: Actor, guild: GuildLike, id:
     if (id === null) {
       const [{ n } = { n: 0 }] = await db.select({ n: sql<number>`coalesce(max(${payoutTypes.sortOrder}), 0)::int` }).from(payoutTypes);
       const [row] = await db.insert(payoutTypes).values({ ...clean, sortOrder: n + 1 }).returning();
-      await recordAudit(db, actor, { type: "dkp", action: "payout_type.added", summary: `${actor.name} added the payout ${clean.name} (${TRIGGER_LABEL[clean.trigger]}, ${clean.defaultAmount} by default)`, entityType: "payout_type", entityId: row!.id, after: clean });
+      await recordAudit(db, actor, { type: "dkp", action: "payout_type.added", summary: `${actor.name} added the payout ${clean.name} (${TRIGGER_LABEL[clean.trigger]}, ${RECIPIENTS_LABEL[clean.recipients].toLowerCase()})`, entityType: "payout_type", entityId: row!.id, after: clean });
       return row!;
     }
     const [before] = await db.select().from(payoutTypes).where(eq(payoutTypes.id, id));
@@ -226,28 +228,32 @@ export async function saveEventTypePayouts(db: Tx, actor: Actor, guild: GuildLik
       await tx.delete(eventTypePayouts).where(and(eq(eventTypePayouts.eventTypeId, eventTypeId), inArray(eventTypePayouts.payoutTypeId, removed)));
       await tx.delete(mobPayoutValues).where(and(eq(mobPayoutValues.eventTypeId, eventTypeId), inArray(mobPayoutValues.payoutTypeId, removed)));
     }
-    const changes: string[] = [];
+    const changes: { text: string; payout: string; before: number | null | undefined; after: number | null | undefined }[] = [];
     for (const [pid, amount] of clean) {
       const name = known.get(pid)!.name;
-      const show = (a: number | null) => (a === null ? `default (${known.get(pid)!.defaultAmount})` : String(a));
-      if (!had.has(pid)) changes.push(`added ${name} at ${show(amount)}`);
-      else if (had.get(pid) !== amount) changes.push(`${name} ${show(had.get(pid)!)} → ${show(amount)}`);
+      const show = (a: number | null) => String(a ?? 0);
+      if (!had.has(pid)) changes.push({ text: `added ${name} at ${show(amount)}`, payout: name, before: undefined, after: amount });
+      else if (had.get(pid) !== amount) changes.push({ text: `${name} ${show(had.get(pid)!)} → ${show(amount)}`, payout: name, before: had.get(pid), after: amount });
       else continue;
       await tx
         .insert(eventTypePayouts)
         .values({ eventTypeId, payoutTypeId: pid, amount })
         .onConflictDoUpdate({ target: [eventTypePayouts.eventTypeId, eventTypePayouts.payoutTypeId], set: { amount, updatedAt: new Date() } });
     }
-    for (const pid of removed) changes.push(`removed ${known.get(pid)?.name ?? `payout ${pid}`}`);
-    if (changes.length) {
+    for (const pid of removed) {
+      const name = known.get(pid)?.name ?? `payout ${pid}`;
+      changes.push({ text: `removed ${name}`, payout: name, before: had.get(pid), after: undefined });
+    }
+    // One audit entry per value changed.
+    for (const c of changes) {
       await recordAudit(tx, actor, {
         type: "dkp",
         action: "event_type_payouts.changed",
-        summary: `${actor.name} changed ${type.name} payouts: ${changes.join(", ")}`,
+        summary: `${actor.name} changed ${type.name} values: ${c.text}`,
         entityType: "event_type",
         entityId: eventTypeId,
-        before: Object.fromEntries(before.map((b) => [known.get(b.payoutTypeId)?.name ?? b.payoutTypeId, b.amount])),
-        after: Object.fromEntries([...clean].map(([pid, a]) => [known.get(pid)!.name, a])),
+        before: c.before === undefined ? undefined : { payout: c.payout, amount: c.before },
+        after: c.after === undefined ? undefined : { payout: c.payout, amount: c.after },
       });
     }
     return { changed: changes.length };
@@ -263,13 +269,14 @@ export async function saveMobPayoutValues(db: Tx, actor: Actor, guild: GuildLike
   const [mob] = await db.select().from(mobs).where(eq(mobs.id, mobId));
   if (!mob) throw new UserError("That mob no longer exists.");
   if (mob.kind !== "raid") throw new UserError("Only raid mobs have their own values.");
-  const applicable = new Set((await listEventTypePayouts(db)).map((a) => `${a.eventTypeId}:${a.payoutTypeId}`));
+  const mobTypes = new Set((await db.select({ id: eventTemplates.id }).from(eventTemplates).where(eq(eventTemplates.mobSpecific, true))).map((t) => t.id));
+  const applicable = new Set((await listEventTypePayouts(db)).filter((a) => mobTypes.has(a.eventTypeId)).map((a) => `${a.eventTypeId}:${a.payoutTypeId}`));
   const typeNames = new Map((await db.select({ id: eventTemplates.id, name: eventTemplates.name }).from(eventTemplates)).map((t) => [t.id, t.name]));
   const payoutNames = new Map((await listPayoutTypes(db, { includeInactive: true })).map((p) => [p.id, p.name]));
   const wanted = new Map<string, { eventTypeId: number; payoutTypeId: number; amount: number }>();
   for (const e of entries) {
     const key = `${e.eventTypeId}:${e.payoutTypeId}`;
-    if (!applicable.has(key)) continue; // no longer applies to that event type
+    if (!applicable.has(key)) continue; // no longer applies, or the event type isn't mob specific
     const amount = cleanAmount(e.amount, `${typeNames.get(e.eventTypeId) ?? "Event"} ${payoutNames.get(e.payoutTypeId) ?? "payout"}`, { allowNull: true });
     if (amount !== null) wanted.set(key, { eventTypeId: e.eventTypeId, payoutTypeId: e.payoutTypeId, amount });
   }
@@ -280,31 +287,32 @@ export async function saveMobPayoutValues(db: Tx, actor: Actor, guild: GuildLike
       const [t, p] = key.split(":").map(Number);
       return `${typeNames.get(t!) ?? "?"} ${payoutNames.get(p!) ?? "?"}`;
     };
-    const changes: string[] = [];
+    const changes: { text: string; value: string; before: number | null; after: number | null }[] = [];
     for (const [key, amount] of had) {
       if (!wanted.has(key)) {
         const [t, p] = key.split(":").map(Number);
         await tx.delete(mobPayoutValues).where(and(eq(mobPayoutValues.mobId, mobId), eq(mobPayoutValues.eventTypeId, t!), eq(mobPayoutValues.payoutTypeId, p!)));
-        changes.push(`${name(key)} ${amount} → default`);
+        changes.push({ text: `${name(key)} ${amount} → default`, value: name(key), before: amount, after: null });
       }
     }
     for (const [key, w] of wanted) {
       if (had.get(key) === w.amount) continue;
-      changes.push(`${name(key)} ${had.has(key) ? had.get(key) : "default"} → ${w.amount}`);
+      changes.push({ text: `${name(key)} ${had.has(key) ? had.get(key) : "default"} → ${w.amount}`, value: name(key), before: had.get(key) ?? null, after: w.amount });
       await tx
         .insert(mobPayoutValues)
         .values({ mobId, ...w })
         .onConflictDoUpdate({ target: [mobPayoutValues.mobId, mobPayoutValues.eventTypeId, mobPayoutValues.payoutTypeId], set: { amount: w.amount, updatedAt: new Date() } });
     }
-    if (changes.length) {
+    // One audit entry per value changed (null = the event type's default).
+    for (const c of changes) {
       await recordAudit(tx, actor, {
         type: "dkp",
         action: "mob_payouts.changed",
-        summary: `${actor.name} changed ${mob.name}'s values: ${changes.join(", ")}`,
+        summary: `${actor.name} changed ${mob.name}'s value: ${c.text}`,
         entityType: "mob",
         entityId: mobId,
-        before: Object.fromEntries([...had].map(([k, v]) => [name(k), v])),
-        after: Object.fromEntries([...wanted].map(([k, v]) => [name(k), v.amount])),
+        before: { value: c.value, amount: c.before },
+        after: { value: c.value, amount: c.after },
       });
     }
     return { changed: changes.length };
@@ -320,7 +328,7 @@ export interface SnapshotPayout {
   name: string;
   trigger: PayoutTrigger;
   recipients: PayoutRecipients;
-  /** The event type's default (or the payout's own default). */
+  /** What the event type pays for it. */
   amount: number;
 }
 
@@ -328,7 +336,7 @@ export interface PayoutSnapshot {
   at: string;
   typeId: number | null;
   payouts: SnapshotPayout[];
-  /** mob id → payout id → amount, for raid mobs with their own values under this event type. */
+  /** mob id → payout id → amount, for raid mobs with their own values under this event type (mob-specific types only). */
   mobs: Record<string, Record<string, number>>;
 }
 
@@ -347,7 +355,9 @@ export async function currentValues(db: Tx, typeId: number | null): Promise<Payo
     .innerJoin(payoutTypes, eq(payoutTypes.id, eventTypePayouts.payoutTypeId))
     .where(and(eq(eventTypePayouts.eventTypeId, typeId), eq(payoutTypes.active, true)))
     .orderBy(asc(payoutTypes.sortOrder), asc(payoutTypes.id));
-  snap.payouts = rows.map((r) => ({ id: r.p.id, name: r.p.name, trigger: r.p.trigger, recipients: r.p.recipients, amount: r.amount ?? r.p.defaultAmount }));
+  snap.payouts = rows.map((r) => ({ id: r.p.id, name: r.p.name, trigger: r.p.trigger, recipients: r.p.recipients, amount: r.amount ?? 0 }));
+  const [type] = await db.select({ mobSpecific: eventTemplates.mobSpecific }).from(eventTemplates).where(eq(eventTemplates.id, typeId));
+  if (!type?.mobSpecific) return snap;
   const ids = new Set(snap.payouts.map((p) => p.id));
   for (const v of await db.select().from(mobPayoutValues).where(eq(mobPayoutValues.eventTypeId, typeId))) {
     if (!ids.has(v.payoutTypeId)) continue;
@@ -465,7 +475,8 @@ export async function removeKill(db: Tx, actor: Actor, guild: GuildLike, tickId:
   if (!canEditEvent(actor.access, actor.discordId, ev!)) throw new PermissionError("Only officers or the event's creator can remove a kill.");
   if (ev!.status === "archived" || ev!.status === "cancelled") throw new UserError("That event is over.");
   return db.transaction(async (tx) => {
-    await reverseNet(tx, and(eq(dkpLedger.eventId, ev!.id), eq(dkpLedger.tickId, tickId), inArray(dkpLedger.reason, ["payout", "reversal"]), isNull(dkpLedger.reversesId))!, { note: "Kill removed", createdBy: actor.discordId });
+    const back = await reverseNet(tx, and(eq(dkpLedger.eventId, ev!.id), eq(dkpLedger.tickId, tickId), inArray(dkpLedger.reason, ["payout", "reversal"]), isNull(dkpLedger.reversesId))!, { note: "Kill removed", createdBy: actor.discordId });
+    await auditLedgerRows(tx, actor, back, { action: "dkp.reversed", context: ev!.title });
     await tx.delete(eventTicks).where(eq(eventTicks.id, tickId));
     await tx.update(events).set({ panelDirtyAt: new Date(), payoutDirtyAt: new Date() }).where(eq(events.id, ev!.id));
     await recordAudit(tx, actor, { type: "event", action: "event.kill_removed", summary: `${actor.name} removed ${checkpointLabel(tick)} from ${ev!.title}`, entityType: "event", entityId: ev!.id, before: { tickId, mobId: tick.mobId } });
@@ -520,7 +531,7 @@ function autoRows(eventId: number) {
   return and(eq(dkpLedger.eventId, eventId), inArray(dkpLedger.reason, ["payout", "reversal"]), isNull(dkpLedger.reversesId), isNull(dkpLedger.lootId))!;
 }
 
-interface Award {
+export interface Award {
   payoutTypeId: number | null;
   tickId: number | null;
   memberId: string;
@@ -530,16 +541,76 @@ interface Award {
 }
 
 /**
- * Brings an event's automatic awards in line with its checkpoints, kills and
- * bonus. Safe to run any number of times: it writes only the difference.
- * Does nothing (but clears the flag) while the feature is off.
+ * The automatic awards an event's checkpoints, kills and bonus come to right
+ * now, one per payout, checkpoint and member. Writes nothing: the event page
+ * shows these as pending until the event is archived.
+ */
+export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot): Promise<Award[]> {
+  const ticks = await db.select().from(eventTicks).where(eq(eventTicks.eventId, ev.id)).orderBy(asc(eventTicks.idx));
+  const att = ticks.length
+    ? await db
+        .select({ tickId: tickAttendance.tickId, memberId: tickAttendance.memberId })
+        .from(tickAttendance)
+        .where(inArray(tickAttendance.tickId, ticks.map((t) => t.id)))
+    : [];
+  const byTick = new Map<number, string[]>();
+  for (const a of att) byTick.set(a.tickId, [...(byTick.get(a.tickId) ?? []), a.memberId]);
+  const everyone = [...new Set(att.map((a) => a.memberId))];
+  const chars = await attendingCharacters(db, ev.id, everyone);
+  const killMobIds = [...new Set(ticks.filter((t) => t.kind === "kill" && t.mobId).map((t) => t.mobId!))];
+  const mobNames = new Map(killMobIds.length ? (await db.select({ id: mobs.id, name: mobs.name }).from(mobs).where(inArray(mobs.id, killMobIds))).map((m) => [m.id, m.name]) : []);
+  const factor = ev.bonusKind === "multiplier" && ev.bonusValue && ev.bonusValue > 0 ? ev.bonusValue : 1;
+  const want: Award[] = [];
+  const pay = (payoutTypeId: number | null, tickId: number | null, who: string[], amount: number, label: string) => {
+    if (!amount) return;
+    for (const memberId of who) want.push({ payoutTypeId, tickId, memberId, characterId: chars.get(memberId)?.id ?? null, amount, label });
+  };
+  const timed = ticks.filter((t) => t.kind !== "kill");
+  const kills = ticks.filter((t) => t.kind === "kill" && !t.voicePending);
+  // "No kill" pays once the event is over (closed, or being archived now).
+  const over = ev.status === "closed" || ev.status === "archived";
+  for (const p of snap.payouts) {
+    const scaled = (mobId: number | null | undefined) => Math.round(amountFor(snap, p, mobId) * factor);
+    const who = (tickId: number | null) => (p.recipients === "attendees" || tickId === null ? everyone : (byTick.get(tickId) ?? []));
+    if (p.trigger === "on_time") {
+      const t = timed.find((x) => x.idx === 0);
+      if (t) pay(p.id, t.id, who(t.id), scaled(ev.mobId), p.name);
+    } else if (p.trigger === "hourly") {
+      for (const t of timed.filter((x) => x.idx >= 1)) pay(p.id, t.id, who(t.id), scaled(ev.mobId), `${p.name}: ${checkpointLabel({ idx: t.idx })}`);
+    } else if (p.trigger === "kill") {
+      for (const t of kills) pay(p.id, t.id, who(t.id), scaled(t.mobId), t.mobId && mobNames.get(t.mobId) ? `${p.name}: ${mobNames.get(t.mobId)}` : `${p.name} (${checkpointLabel({ idx: t.idx })})`);
+    } else if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) {
+      // Whoever was on the last checkpoint (or everyone who attended).
+      const last = timed[timed.length - 1];
+      pay(p.id, null, p.recipients === "attendees" || !last ? everyone : (byTick.get(last.id) ?? []), scaled(ev.mobId), p.name);
+    }
+  }
+  if (ev.bonusKind === "flat" && ev.bonusValue && ev.bonusValue > 0) pay(null, null, everyone, Math.round(ev.bonusValue), "Event bonus");
+  const byKey = new Map<string, Award>();
+  for (const a of want) {
+    const k = awardKey(a);
+    const prev = byKey.get(k);
+    byKey.set(k, prev ? { ...prev, amount: prev.amount + a.amount } : a);
+  }
+  return [...byKey.values()];
+}
+
+function awardKey(a: { payoutTypeId: number | null; tickId: number | null; memberId: string }) {
+  return `${a.payoutTypeId ?? "bonus"}|${a.tickId ?? "-"}|${a.memberId}`;
+}
+
+/**
+ * Writes an event's automatic awards to the ledger. Points count only once an
+ * event is archived, so this runs as part of archiving (archiveWithAwards).
+ * Safe to run again: it writes only the difference, one audit entry per row.
+ * Does nothing while the feature is off.
  */
 export async function settleEvent(db: Tx, guild: GuildLike, eventId: number, seenAt = new Date()) {
   return db.transaction(async (tx) => {
     const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
     if (!ev) return null;
     const clear = () => tx.update(events).set({ payoutDirtyAt: null }).where(and(eq(events.id, eventId), lte(events.payoutDirtyAt, seenAt)));
-    if ((guild.settings.features.dkp ?? "off") === "off" || (ev.status !== "live" && ev.status !== "closed")) {
+    if ((guild.settings.features.dkp ?? "off") === "off" || ev.status === "scheduled" || ev.status === "cancelled") {
       await clear();
       return null;
     }
@@ -548,53 +619,8 @@ export async function settleEvent(db: Tx, guild: GuildLike, eventId: number, see
       snap = await currentValues(tx, ev.templateId);
       await tx.update(events).set({ payoutRule: snap }).where(eq(events.id, eventId));
     }
-    const ticks = await tx.select().from(eventTicks).where(eq(eventTicks.eventId, eventId)).orderBy(asc(eventTicks.idx));
-    const att = ticks.length
-      ? await tx
-          .select({ tickId: tickAttendance.tickId, memberId: tickAttendance.memberId })
-          .from(tickAttendance)
-          .where(inArray(tickAttendance.tickId, ticks.map((t) => t.id)))
-      : [];
-    const byTick = new Map<number, string[]>();
-    for (const a of att) byTick.set(a.tickId, [...(byTick.get(a.tickId) ?? []), a.memberId]);
-    const everyone = [...new Set(att.map((a) => a.memberId))];
-    const chars = await attendingCharacters(tx, eventId, everyone);
-    const killMobIds = [...new Set(ticks.filter((t) => t.kind === "kill" && t.mobId).map((t) => t.mobId!))];
-    const mobNames = new Map(killMobIds.length ? (await tx.select({ id: mobs.id, name: mobs.name }).from(mobs).where(inArray(mobs.id, killMobIds))).map((m) => [m.id, m.name]) : []);
-    const factor = ev.bonusKind === "multiplier" && ev.bonusValue && ev.bonusValue > 0 ? ev.bonusValue : 1;
-    const want: Award[] = [];
-    const pay = (payoutTypeId: number | null, tickId: number | null, who: string[], amount: number, label: string) => {
-      if (!amount) return;
-      for (const memberId of who) want.push({ payoutTypeId, tickId, memberId, characterId: chars.get(memberId)?.id ?? null, amount, label });
-    };
-    const timed = ticks.filter((t) => t.kind !== "kill");
-    const kills = ticks.filter((t) => t.kind === "kill" && !t.voicePending);
-    for (const p of snap.payouts) {
-      const scaled = (mobId: number | null | undefined) => Math.round(amountFor(snap!, p, mobId) * factor);
-      const who = (tickId: number | null) => (p.recipients === "attendees" || tickId === null ? everyone : (byTick.get(tickId) ?? []));
-      if (p.trigger === "on_time") {
-        const t = timed.find((x) => x.idx === 0);
-        if (t) pay(p.id, t.id, who(t.id), scaled(ev.mobId), p.name);
-      } else if (p.trigger === "hourly") {
-        for (const t of timed.filter((x) => x.idx >= 1)) pay(p.id, t.id, who(t.id), scaled(ev.mobId), `${p.name}: ${checkpointLabel({ idx: t.idx })}`);
-      } else if (p.trigger === "kill") {
-        for (const t of kills) pay(p.id, t.id, who(t.id), scaled(t.mobId), t.mobId && mobNames.get(t.mobId) ? `${p.name}: ${mobNames.get(t.mobId)}` : `${p.name} (${checkpointLabel({ idx: t.idx })})`);
-      } else if (p.trigger === "no_kill" && ev.status === "closed" && !ticks.some((t) => t.kind === "kill")) {
-        // Whoever was on the last checkpoint (or everyone who attended).
-        const last = timed[timed.length - 1];
-        pay(p.id, null, p.recipients === "attendees" || !last ? everyone : (byTick.get(last.id) ?? []), scaled(ev.mobId), p.name);
-      }
-    }
-    if (ev.bonusKind === "flat" && ev.bonusValue && ev.bonusValue > 0) pay(null, null, everyone, Math.round(ev.bonusValue), "Event bonus");
-
+    const wantBy = new Map((await computeAwards(tx, ev, snap)).map((a) => [awardKey(a), a]));
     // Compare with what's already in the ledger, per payout, checkpoint and member.
-    const key = (a: { payoutTypeId: number | null; tickId: number | null; memberId: string }) => `${a.payoutTypeId ?? "bonus"}|${a.tickId ?? "-"}|${a.memberId}`;
-    const wantBy = new Map<string, Award>();
-    for (const a of want) {
-      const k = key(a);
-      const prev = wantBy.get(k);
-      wantBy.set(k, prev ? { ...prev, amount: prev.amount + a.amount } : a);
-    }
     const have = await tx
       .select({
         payoutTypeId: dkpLedger.payoutTypeId,
@@ -611,7 +637,7 @@ export async function settleEvent(db: Tx, guild: GuildLike, eventId: number, see
     const settled = new Set<string>();
     for (const h of have) {
       if (!h.total) continue;
-      const k = key(h);
+      const k = awardKey(h);
       const w = wantBy.get(k);
       if (w && w.characterId === h.characterId) {
         settled.add(k);
@@ -626,28 +652,25 @@ export async function settleEvent(db: Tx, guild: GuildLike, eventId: number, see
       writes.push({ memberId: w.memberId, characterId: w.characterId, eventId, payoutTypeId: w.payoutTypeId, tickId: w.tickId, amount: w.amount, reason: "payout", label: w.label });
     }
     if (writes.length) {
-      await tx.insert(dkpLedger).values(writes);
-      const plus = writes.filter((r) => r.amount > 0);
-      const minus = writes.filter((r) => r.amount < 0);
-      const sum = (rs: typeof writes) => rs.reduce((n, r) => n + r.amount, 0);
-      const parts = [plus.length ? `${sum(plus)} awarded in ${plus.length} ${plus.length === 1 ? "entry" : "entries"}` : "", minus.length ? `${-sum(minus)} taken back in ${minus.length}` : ""].filter(Boolean);
-      await recordAudit(tx, SYSTEM_ACTOR, {
-        type: "dkp",
-        action: "dkp.payout",
-        summary: `${ev.title}: ${parts.join(", ")}`,
-        entityType: "event",
-        entityId: eventId,
-        after: { rows: writes.map((w) => ({ memberId: w.memberId, characterId: w.characterId, amount: w.amount, label: w.label })) },
-      });
+      const rows = await tx.insert(dkpLedger).values(writes).returning();
+      await auditLedgerRows(tx, SYSTEM_ACTOR, rows, { action: "dkp.award", context: ev.title });
     }
     await clear();
     return { written: writes.length };
   });
 }
 
-/** Events whose awards need working out (the bot runs settleEvent for each). */
-export async function eventsNeedingPayout(db: Tx) {
-  return db.select({ id: events.id }).from(events).where(and(isNotNull(events.payoutDirtyAt), inArray(events.status, ["live", "closed"])));
+/**
+ * Archives an event and writes its automatic awards in one go, so its points
+ * start counting at the same moment (and a restart can't leave one without
+ * the other).
+ */
+export async function archiveWithAwards(db: Tx, guild: GuildLike, eventId: number) {
+  return db.transaction(async (tx) => {
+    const r = await settleEvent(tx, guild, eventId);
+    await markArchived(tx, eventId);
+    return r;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -702,7 +725,7 @@ export async function awardManual(
   if (input.payoutTypeId && !payout) throw new UserError("That payout no longer exists.");
   const snap = snapshotOf(ev);
   const snapPayout = payout && snap?.payouts.find((p) => p.id === payout.id);
-  const amount = cleanAmount(input.amount ?? (snapPayout ? amountFor(snap!, snapPayout, ev.mobId) : payout?.defaultAmount ?? null), "The award", { allowNegative: true })!;
+  const amount = cleanAmount(input.amount ?? (snapPayout ? amountFor(snap!, snapPayout, ev.mobId) : null), "The award", { allowNegative: true })!;
   if (!amount) throw new UserError("The award can't be 0.");
   let who: string[];
   if (input.memberIds === "attendees") {
@@ -726,14 +749,7 @@ export async function awardManual(
     .insert(dkpLedger)
     .values(who.map((memberId) => ({ memberId, characterId: chars.get(memberId)?.id ?? null, eventId, payoutTypeId: payout?.id ?? null, amount, reason: "manual" as const, label, note, createdBy: actor.discordId })))
     .returning();
-  await recordAudit(db, actor, {
-    type: "dkp",
-    action: "dkp.manual",
-    summary: `${actor.name} gave ${amount} (${label}) to ${who.length} ${who.length === 1 ? "person" : "people"} at ${ev.title}${note ? `: ${note}` : ""}`,
-    entityType: "event",
-    entityId: eventId,
-    after: { amount, label, note, to: rows.map((r) => ({ memberId: r.memberId, characterId: r.characterId })) },
-  });
+  await auditLedgerRows(db, actor, rows, { action: "dkp.manual", context: `${actor.name} at ${ev.title}` });
   return { count: rows.length, amount, label };
 }
 
@@ -788,7 +804,7 @@ export async function chargeItem(db: Tx, actor: Actor, loot: typeof eventLoot.$i
 /** Refunds an item's cost (the item was deleted from the event). Call before deleting the loot row. */
 export async function refundItem(db: Tx, actor: Actor, loot: typeof eventLoot.$inferSelect, eventTitle: string) {
   const n = await refundPurchases(db, eq(dkpLedger.lootId, loot.id), { note: "Item deleted from the event", createdBy: actor.discordId });
-  if (n) {
+  if (n.length) {
     await recordAudit(db, actor, {
       type: "dkp",
       action: "dkp.item_refund",
@@ -812,7 +828,10 @@ export interface Balance {
 
 const ZERO: Balance = { earned: 0, spent: 0, balance: 0 };
 
-/** Every character's and member's balance. Earned = awards net of corrections; spent = item costs net of refunds. */
+/**
+ * Every character's and member's balance. Earned = awards net of corrections;
+ * spent = item costs net of refunds. Only archived events count (isCounted).
+ */
 export async function allBalances(db: Tx) {
   const rows = await db
     .select({
@@ -822,6 +841,7 @@ export async function allBalances(db: Tx) {
       spent: sql<number>`coalesce(-sum(${dkpLedger.amount}) filter (where ${isSpend}), 0)::int`,
     })
     .from(dkpLedger)
+    .where(isCounted)
     .groupBy(dkpLedger.memberId, dkpLedger.characterId);
   const byCharacter = new Map<number, Balance>();
   const byMember = new Map<string, Balance>();
@@ -873,12 +893,12 @@ async function entries(db: Tx, where: ReturnType<typeof and>, limit: number): Pr
     .limit(limit);
 }
 
-/** A member's points for their page: totals, each character, recent awards and recent item purchases. */
+/** A member's points for their page: totals, each character, recent awards and recent item purchases (archived events only). */
 export async function memberDkp(db: Tx, memberId: string, { recent = 20 } = {}) {
   const balances = await allBalances(db);
   const chars = await db.select({ id: characters.id, name: characters.name }).from(characters).where(eq(characters.memberId, memberId)).orderBy(asc(characters.name));
   const [awards, purchases] = await Promise.all([
-    entries(db, and(eq(dkpLedger.memberId, memberId), sql`not ${isSpend}`), recent),
+    entries(db, and(eq(dkpLedger.memberId, memberId), sql`not ${isSpend}`, isCounted), recent),
     db
       .select({
         id: dkpLedger.id,
@@ -896,7 +916,7 @@ export async function memberDkp(db: Tx, memberId: string, { recent = 20 } = {}) 
       .leftJoin(characters, eq(characters.id, dkpLedger.characterId))
       .leftJoin(events, eq(events.id, dkpLedger.eventId))
       .leftJoin(eventLoot, eq(eventLoot.id, dkpLedger.lootId))
-      .where(and(eq(dkpLedger.memberId, memberId), isSpend))
+      .where(and(eq(dkpLedger.memberId, memberId), isSpend, isCounted))
       .orderBy(desc(dkpLedger.createdAt), desc(dkpLedger.id))
       .limit(recent),
   ]);
@@ -908,13 +928,19 @@ export async function memberDkp(db: Tx, memberId: string, { recent = 20 } = {}) 
   };
 }
 
-/** An event's points for its page: what it pays, totals per character, and hand awards. */
+/**
+ * An event's points for its page: what it pays, totals per character, and
+ * hand awards. Until the event is archived nothing counts yet: totals show the
+ * automatic awards as they stand now (pending), plus hand awards and items.
+ */
 export async function eventDkp(db: Tx, ev: EventRow) {
-  const snap = snapshotOf(ev) ?? (ev.status === "scheduled" ? await currentValues(db, ev.templateId) : null);
-  const totals = await db
+  const snap = snapshotOf(ev) ?? (ev.status === "scheduled" || ev.status === "live" || ev.status === "closed" ? await currentValues(db, ev.templateId) : null);
+  const pending = ev.status !== "archived";
+  const rows = await db
     .select({
       memberId: dkpLedger.memberId,
       memberName: members.displayName,
+      characterId: dkpLedger.characterId,
       characterName: characters.name,
       total: sql<number>`coalesce(sum(${dkpLedger.amount}) filter (where not ${isSpend}), 0)::int`,
       spent: sql<number>`coalesce(-sum(${dkpLedger.amount}) filter (where ${isSpend}), 0)::int`,
@@ -922,9 +948,27 @@ export async function eventDkp(db: Tx, ev: EventRow) {
     .from(dkpLedger)
     .innerJoin(members, eq(members.discordId, dkpLedger.memberId))
     .leftJoin(characters, eq(characters.id, dkpLedger.characterId))
-    .where(eq(dkpLedger.eventId, ev.id))
-    .groupBy(dkpLedger.memberId, members.displayName, characters.name)
-    .orderBy(asc(sql`lower(coalesce(${characters.name}, ${members.displayName}))`));
+    // Before archiving, automatic awards come from the preview, not the ledger.
+    .where(and(eq(dkpLedger.eventId, ev.id), pending ? sql`not (${autoRows(ev.id)})` : undefined))
+    .groupBy(dkpLedger.memberId, members.displayName, dkpLedger.characterId, characters.name);
+  const byKey = new Map(rows.map((r) => [`${r.memberId}|${r.characterId ?? "-"}`, { ...r }]));
+  if (pending && snap && (ev.status === "live" || ev.status === "closed")) {
+    const awards = await computeAwards(db, ev, snap);
+    const missing = awards.filter((a) => !byKey.has(`${a.memberId}|${a.characterId ?? "-"}`));
+    const memberIds = [...new Set(missing.map((a) => a.memberId))];
+    const charIds = [...new Set(missing.map((a) => a.characterId).filter((c): c is number => c !== null))];
+    const mNames = new Map(memberIds.length ? (await db.select({ id: members.discordId, name: members.displayName }).from(members).where(inArray(members.discordId, memberIds))).map((m) => [m.id, m.name]) : []);
+    const cNames = new Map(charIds.length ? (await db.select({ id: characters.id, name: characters.name }).from(characters).where(inArray(characters.id, charIds))).map((c) => [c.id, c.name]) : []);
+    for (const a of awards) {
+      const k = `${a.memberId}|${a.characterId ?? "-"}`;
+      const t = byKey.get(k);
+      if (t) t.total += a.amount;
+      else byKey.set(k, { memberId: a.memberId, memberName: mNames.get(a.memberId) ?? a.memberId, characterId: a.characterId, characterName: a.characterId !== null ? (cNames.get(a.characterId) ?? null) : null, total: a.amount, spent: 0 });
+    }
+  }
+  const totals = [...byKey.values()]
+    .filter((t) => t.total || t.spent)
+    .sort((x, y) => (x.characterName ?? x.memberName).toLowerCase().localeCompare((y.characterName ?? y.memberName).toLowerCase()));
   const manual = await db
     .select({
       id: dkpLedger.id,
@@ -941,5 +985,97 @@ export async function eventDkp(db: Tx, ev: EventRow) {
     .leftJoin(characters, eq(characters.id, dkpLedger.characterId))
     .where(and(eq(dkpLedger.eventId, ev.id), eq(dkpLedger.reason, "manual")))
     .orderBy(desc(dkpLedger.createdAt), desc(dkpLedger.id));
-  return { snapshot: snap, locked: !!snapshotOf(ev), totals: totals.filter((t) => t.total || t.spent), manual };
+  return { snapshot: snap, locked: !!snapshotOf(ev), pending, totals, manual };
+}
+
+// ---------------------------------------------------------------------------
+// Adjustments (/dkp adjust) and activity (/who, member pages)
+// ---------------------------------------------------------------------------
+
+/** The character a name means: a character on the roster, else a member (their highest-level character). */
+export async function resolveCharacterOrMember(db: Tx, raw: string): Promise<{ memberId: string; characterId: number | null; characterName: string | null; memberName: string }> {
+  const name = raw.trim().replace(/^@/, "");
+  if (!name) throw new UserError("Name a character or member.");
+  const [c] = await db
+    .select({ id: characters.id, name: characters.name, memberId: characters.memberId, memberName: members.displayName })
+    .from(characters)
+    .innerJoin(members, eq(members.discordId, characters.memberId))
+    .where(sql`lower(${characters.name}) = ${name.toLowerCase()}`)
+    .limit(1);
+  if (c) return { memberId: c.memberId, characterId: c.id, characterName: c.name, memberName: c.memberName };
+  const found = await db
+    .select({ id: members.discordId, name: members.displayName })
+    .from(members)
+    .where(or(sql`lower(${members.displayName}) = ${name.toLowerCase()}`, sql`lower(${members.username}) = ${name.toLowerCase()}`, eq(members.discordId, name)));
+  if (found.length > 1) throw new UserError(`More than one member is called ${name}. Use a character name.`);
+  const m = found[0];
+  if (!m) throw new UserError(`There's no character or member called ${name} on the roster.`);
+  const [lead] = await db
+    .select({ id: characters.id, name: characters.name })
+    .from(characters)
+    .where(eq(characters.memberId, m.id))
+    .orderBy(sql`${characters.level} desc nulls last`, asc(sql`lower(${characters.name})`))
+    .limit(1);
+  return { memberId: m.id, characterId: lead?.id ?? null, characterName: lead?.name ?? null, memberName: m.name };
+}
+
+/**
+ * /dkp adjust: an officer adds or takes away points from a character (or a
+ * member's highest-level character), with a reason. Not tied to an event.
+ */
+export async function adjustDkp(db: Tx, actor: Actor, guild: GuildLike, name: string, amount: number, justification: string) {
+  if (!dkpVisible(guild, actor.access)) throw new PermissionError("This isn't turned on for you yet.");
+  if (!canEditDkpValues(guild, actor.access)) throw new PermissionError("Only officers and up can adjust points.");
+  const n = cleanAmount(amount, "The adjustment", { allowNegative: true })!;
+  if (!n) throw new UserError("The adjustment can't be 0.");
+  const why = justification.replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!why) throw new UserError("Give a reason for the adjustment.");
+  const who = await resolveCharacterOrMember(db, name);
+  const [row] = await db
+    .insert(dkpLedger)
+    .values({ memberId: who.memberId, characterId: who.characterId, amount: n, reason: "manual", label: "Adjustment", note: why, createdBy: actor.discordId })
+    .returning();
+  const target = who.characterName ? `${who.characterName} (${who.memberName})` : who.memberName;
+  await recordAudit(db, actor, {
+    type: "dkp",
+    action: "dkp.adjust",
+    summary: `${actor.name} adjusted ${target} by ${n > 0 ? `+${n}` : n}: ${why}`,
+    entityType: "member",
+    entityId: who.memberId,
+    after: { ledgerId: row!.id, amount: n, characterId: who.characterId, justification: why },
+  });
+  const balances = await allBalances(db);
+  return { ...who, amount: n, justification: why, balance: spendable(guild.settings, balances, who.memberId, who.characterId) };
+}
+
+export const ATTENDANCE_DAYS = 30;
+
+/**
+ * A member's recent activity: share of the guild's events in the last 30 days
+ * they were on attendance for (any checkpoint or kill), their 5 most recent
+ * events, and their 5 most recent items won. Test events don't count.
+ */
+export async function memberActivity(db: Tx, memberId: string, now = new Date(), recent = 5) {
+  const since = new Date(now.getTime() - ATTENDANCE_DAYS * 86_400_000);
+  const held = and(inArray(events.status, ["live", "closed", "archived"]), eq(events.testMode, false));
+  const attendedSql = sql<boolean>`exists (select 1 from ${tickAttendance} ta join ${eventTicks} t on t.id = ta.tick_id where t.event_id = ${events.id} and ta.member_id = ${memberId})`;
+  const [{ total, attended } = { total: 0, attended: 0 }] = await db
+    .select({ total: sql<number>`count(*)::int`, attended: sql<number>`count(*) filter (where ${attendedSql})::int` })
+    .from(events)
+    .where(and(held, gte(events.startAt, since), lte(events.startAt, now)));
+  const recentEvents = await db
+    .select({ id: events.id, title: events.title, startAt: events.startAt, typeName: eventTemplates.name })
+    .from(events)
+    .leftJoin(eventTemplates, eq(eventTemplates.id, events.templateId))
+    .where(and(held, attendedSql))
+    .orderBy(desc(events.startAt))
+    .limit(recent);
+  const recentLoot = await db
+    .select({ id: eventLoot.id, name: eventLoot.name, url: eventLoot.url, itemId: eventLoot.itemId, characterName: eventLoot.characterName, cost: eventLoot.cost, createdAt: eventLoot.createdAt, eventTitle: events.title })
+    .from(eventLoot)
+    .innerJoin(events, eq(events.id, eventLoot.eventId))
+    .where(and(eq(eventLoot.memberId, memberId), eq(events.testMode, false)))
+    .orderBy(desc(eventLoot.createdAt), desc(eventLoot.id))
+    .limit(recent);
+  return { days: ATTENDANCE_DAYS, total, attended, percent: total ? Math.round((attended / total) * 100) : null, recentEvents, recentLoot };
 }

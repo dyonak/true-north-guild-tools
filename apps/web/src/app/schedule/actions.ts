@@ -154,7 +154,7 @@ export async function bonusAction(_: ActionState, fd: FormData): Promise<ActionS
     const value = raw ? Number(raw) : null;
     if (raw && !Number.isFinite(value)) throw new UserError("The bonus must be a number.");
     await scoped((db) => setEventBonus(db, v.actor, v.guild, Number(str(fd, "eventId")), kind === "flat" || kind === "multiplier" ? kind : null, value));
-    return "Bonus saved. Awards update within a minute.";
+    return "Bonus saved. It applies when the event is archived.";
   }, ["/schedule"]);
 }
 
@@ -169,7 +169,7 @@ export async function manualAwardAction(_: ActionState, fd: FormData): Promise<A
     const r = await scoped((db) =>
       awardManual(db, v.actor, v.guild, Number(str(fd, "eventId")), { payoutTypeId: payout ? Number(payout) : null, amount, memberIds: who, note: str(fd, "note") }),
     );
-    return `Gave ${r.amount} (${r.label}) to ${r.count} ${r.count === 1 ? "person" : "people"}.`;
+    return `Gave ${r.amount} (${r.label}) to ${r.count} ${r.count === 1 ? "person" : "people"}. It counts once the event is archived.`;
   }, ["/schedule"]);
 }
 
