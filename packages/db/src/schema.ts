@@ -502,6 +502,8 @@ export const mobs = pgTable(
     /** Respawn timing, for mob timers later. */
     respawnMinutes: integer("respawn_minutes"),
     varianceMinutes: integer("variance_minutes").notNull().default(0),
+    /** DKP per hour for tracking this mob's spawn window (raid mobs with variance); null = 0. Paid per session, rounded down. */
+    trackingPerHour: integer("tracking_per_hour"),
     lastDeathAt: ts("last_death_at"),
     lastDeathBy: discordId("last_death_by"),
     isUp: boolean("is_up").notNull().default(false),

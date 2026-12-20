@@ -1,0 +1,1 @@
+ALTER TABLE "mobs" ADD COLUMN "tracking_per_hour" integer;

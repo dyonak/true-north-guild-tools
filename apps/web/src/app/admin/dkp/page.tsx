@@ -1,5 +1,6 @@
 import {
   ensureStarterPayoutTypes,
+  hasTrackingValue,
   listEventTypePayouts,
   listEventTypes,
   listMobPayoutValues,
@@ -83,17 +84,33 @@ function MobCard({ mob, types, payouts, applies, values }: { mob: Mob; types: Ev
     .filter((t) => t.mobSpecific)
     .map((t) => ({ t, cols: applies.filter((a) => a.eventTypeId === t.id && payouts.has(a.payoutTypeId)).map((a) => ({ p: payouts.get(a.payoutTypeId)!, def: a.amount ?? 0 })) }))
     .filter((r) => r.cols.length);
+  const tracking = hasTrackingValue(mob);
+  const ownCount = own.size + (tracking && mob.trackingPerHour !== null ? 1 : 0);
   return (
     <details className="panel mob-values">
       <summary>
         <strong>{mob.name}</strong>
-        <span className="muted small"> {own.size ? `${own.size} own ${own.size === 1 ? "value" : "values"}` : "event type defaults"}</span>
+        <span className="muted small"> {ownCount ? `${ownCount} own ${ownCount === 1 ? "value" : "values"}` : "event type defaults"}</span>
       </summary>
-      {rows.length ? (
+      {rows.length || tracking ? (
         <ActionForm action={saveMobValuesAction} keepValues>
           <input type="hidden" name="mobId" value={mob.id} />
           <table className="values-grid">
             <tbody>
+              {tracking ? (
+                <tr>
+                  <th scope="row">Tracking</th>
+                  <td>
+                    <div className="row">
+                      <label>
+                        Per hour
+                        <input name="tracking" type="number" min={0} max={100000} step={1} defaultValue={mob.trackingPerHour ?? ""} placeholder="0" className="num-input" />
+                      </label>
+                      <span className="muted small">Paid to members tracking its spawn window, per session, rounded down (6 per hour pays 1 per full 10 minutes).</span>
+                    </div>
+                  </td>
+                </tr>
+              ) : null}
               {rows.map(({ t, cols }) => (
                 <tr key={t.id}>
                   <th scope="row">{t.name}</th>
@@ -154,7 +171,8 @@ export default async function DkpValuesPage() {
       <Fold title="Mob Values" count={raidMobs.length}>
         <p className="muted small">
           A raid mob&apos;s own amounts for each mob-specific event type&apos;s payouts. Blank uses the event type&apos;s amount, shown faintly. Kill pays
-          the value of the mob that died; the other payouts use the event&apos;s mob.
+          the value of the mob that died; the other payouts use the event&apos;s mob. Raid mobs with a respawn variance also get a Tracking value
+          (per hour, blank = 0).
         </p>
         {raidMobs.length ? (
           raidMobs.map((m) => <MobCard key={m.id} mob={m} types={types} payouts={new Map(active.map((p) => [p.id, p]))} applies={applies} values={values} />)

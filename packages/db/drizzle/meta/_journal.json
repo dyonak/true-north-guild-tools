@@ -162,6 +162,13 @@
       "when": 1797807435258,
       "tag": "0022_event_type_mob_specific",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797810133824,
+      "tag": "0023_mob_tracking_value",
+      "breakpoints": true
     }
   ]
 }

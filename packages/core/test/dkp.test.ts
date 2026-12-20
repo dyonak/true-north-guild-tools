@@ -30,6 +30,8 @@ import {
   saveEventTypePayouts,
   saveMobPayoutValues,
   savePayoutType,
+  saveMobTracking,
+  hasTrackingValue,
   setEventBonus,
   setSignup,
   setTickAttendance,
@@ -145,6 +147,24 @@ describe("values", () => {
     await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: farm!.id, payoutTypeId: p.Kill!, amount: 50 }]);
     const left2 = await db.execute(sql`select count(*)::int as n from mob_payout_values`);
     expect((left2 as unknown as { n: number }[])[0]!.n).toBe(0);
+  });
+});
+
+describe("tracking value", () => {
+  it("is editable only on raid mobs with a variance, with an audit entry", async () => {
+    const [noVar] = await db.select().from(mobs).where(eq(mobs.id, ids.zladen!));
+    expect(hasTrackingValue(noVar!)).toBe(false);
+    await expect(saveMobTracking(db, officer, on, ids.zladen!, 6)).rejects.toThrow(/variance/);
+    await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
+    await expect(saveMobTracking(db, a, on, ids.zladen!, 6)).rejects.toThrow();
+    expect((await saveMobTracking(db, officer, on, ids.zladen!, 6)).changed).toBe(1);
+    expect((await saveMobTracking(db, officer, on, ids.zladen!, 6)).changed).toBe(0);
+    const [m] = await db.select().from(mobs).where(eq(mobs.id, ids.zladen!));
+    expect(m!.trackingPerHour).toBe(6);
+    const rows = await db.select().from(auditLog).where(eq(auditLog.action, "mob_tracking.changed"));
+    expect(rows.map((r) => r.summary)).toEqual(["Olive changed Zladen's value: Tracking 0 → 6 per hour"]);
+    await db.update(mobs).set({ varianceMinutes: 30 }).where(eq(mobs.id, ids.goblin!));
+    await expect(saveMobTracking(db, officer, on, ids.goblin!, 6)).rejects.toThrow(/variance/);
   });
 });
 

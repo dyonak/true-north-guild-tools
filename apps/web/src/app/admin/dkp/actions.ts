@@ -1,6 +1,6 @@
 "use server";
 
-import { savePayoutType, saveEventTypePayouts, saveMobPayoutValues, setPayoutTypeActive, UserError } from "@tn/core";
+import { savePayoutType, saveEventTypePayouts, saveMobPayoutValues, saveMobTracking, setPayoutTypeActive, UserError } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireDkpValues } from "@/lib/viewer";
 import { scoped } from "@/lib/site";
@@ -52,7 +52,7 @@ export async function saveEventTypePayoutsAction(_: ActionState, fd: FormData): 
   }, ["/admin"]);
 }
 
-/** One raid mob's grid: inputs named v.<eventTypeId>.<payoutTypeId>; blank = the event type's default. */
+/** One raid mob's grid: inputs named v.<eventTypeId>.<payoutTypeId> (blank = the event type's default), plus tracking (per hour, blank = 0). */
 export async function saveMobValuesAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireDkpValues();
@@ -63,7 +63,12 @@ export async function saveMobValuesAction(_: ActionState, fd: FormData): Promise
       if (!m || typeof raw !== "string") continue;
       entries.push({ eventTypeId: Number(m[1]), payoutTypeId: Number(m[2]), amount: amount(raw.trim(), "Each value") });
     }
-    const r = await scoped((db) => saveMobPayoutValues(db, v.actor, v.guild, mobId, entries));
-    return r.changed ? "Saved." : "No changes.";
+    const tracking = fd.has("tracking") ? amount((str(fd, "tracking") ?? "").trim(), "The tracking value") : undefined;
+    const changed = await scoped(async (db) => {
+      const r = entries.length ? await saveMobPayoutValues(db, v.actor, v.guild, mobId, entries) : { changed: 0 };
+      const t = tracking !== undefined ? await saveMobTracking(db, v.actor, v.guild, mobId, tracking) : { changed: 0 };
+      return r.changed + t.changed;
+    });
+    return changed ? "Saved." : "No changes.";
   }, ["/admin"]);
 }

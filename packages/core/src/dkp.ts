@@ -319,6 +319,35 @@ export async function saveMobPayoutValues(db: Tx, actor: Actor, guild: GuildLike
   });
 }
 
+/** Raid mobs with a spawn variance have a window worth tracking, so they get a tracking value. */
+export function hasTrackingValue(mob: Pick<typeof mobs.$inferSelect, "kind" | "varianceMinutes">) {
+  return mob.kind === "raid" && mob.varianceMinutes > 0;
+}
+
+/**
+ * Sets a raid mob's tracking value: DKP per hour signed in to track its spawn
+ * window (null = 0). Tracking sessions pay it, rounded down per session.
+ */
+export async function saveMobTracking(db: Tx, actor: Actor, guild: GuildLike, mobId: number, perHour: number | null) {
+  requireValuesEditor(guild, actor);
+  const [mob] = await db.select().from(mobs).where(eq(mobs.id, mobId));
+  if (!mob) throw new UserError("That mob no longer exists.");
+  if (!hasTrackingValue(mob)) throw new UserError("Only raid mobs with a respawn variance have a tracking value.");
+  const amount = cleanAmount(perHour, `${mob.name}'s tracking value`, { allowNull: true });
+  if ((mob.trackingPerHour ?? null) === amount) return { changed: 0 };
+  await db.update(mobs).set({ trackingPerHour: amount, updatedAt: new Date() }).where(eq(mobs.id, mobId));
+  await recordAudit(db, actor, {
+    type: "dkp",
+    action: "mob_tracking.changed",
+    summary: `${actor.name} changed ${mob.name}'s value: Tracking ${mob.trackingPerHour ?? 0} → ${amount ?? 0} per hour`,
+    entityType: "mob",
+    entityId: mobId,
+    before: { trackingPerHour: mob.trackingPerHour },
+    after: { trackingPerHour: amount },
+  });
+  return { changed: 1 };
+}
+
 // ---------------------------------------------------------------------------
 // The snapshot an event takes when it starts
 // ---------------------------------------------------------------------------
