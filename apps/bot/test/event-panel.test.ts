@@ -90,10 +90,15 @@ describe("item card", () => {
       flags: ["MAGIC"], stats: [{ label: "AC", value: "12" }, { label: "INT", value: "+5" }], usableClasses: ["Wizard"], dropSources: ["Lord Ga'Duuz"], gameLinkId: null,
       statsFetchedAt: new Date(), statsError: null, createdAt: new Date(), updatedAt: new Date(),
     }, [{ name: "Thrallmaster Zladen", zone: "Fallen Pass" }, { name: "Lord Ga'Duuz", zone: null }]).toJSON();
-    expect(e.url).toContain("robe-of-shifting-sand");
+    expect(e.url).toBeUndefined(); // the name isn't a link; the Links field is
+    expect(e.fields!.at(-1)).toEqual({
+      name: "Links",
+      value:
+        "[Miraheze Wiki](https://monstersandmemories.miraheze.org/wiki/Robe_of_Shifting_Sand) · [MnM Wiki](https://monstersandmemories.wiki/items/robe-of-shifting-sand) · [MnM DB](https://mnm-db.com/#/item/robe_of_shifting_sand)",
+    });
     expect(e.description).toContain("**Slot:** Chest");
-    expect(e.fields!.map((f) => f.name)).toEqual(["AC", "INT", "Usable by", "Drops From:"]);
-    expect(e.fields!.at(-1)!.value).toBe("Thrallmaster Zladen (Fallen Pass)\nLord Ga'Duuz");
+    expect(e.fields!.map((f) => f.name)).toEqual(["AC", "INT", "Usable by", "Drops From:", "Links"]);
+    expect(e.fields!.at(-2)!.value).toBe("Thrallmaster Zladen (Fallen Pass)\nLord Ga'Duuz");
     expect(e.footer).toBeUndefined();
   });
   it("counts droppers past the first 15", async () => {

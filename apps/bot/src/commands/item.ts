@@ -10,7 +10,7 @@ import {
   type ChatInputCommandInteraction,
   type GuildMember,
 } from "discord.js";
-import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, type ItemDrop, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
+import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, itemSiteLinks, type ItemDrop, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
 import type { BotContext } from "../context";
 
 export const itemCommand = new SlashCommandBuilder()
@@ -43,7 +43,6 @@ export function dropsText(drops: Pick<ItemDrop, "name" | "zone">[]) {
 /** A clean card for one item: slot, flags, stats, who can use it, where it drops. */
 export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>>, drops?: Pick<ItemDrop, "name" | "zone">[]) {
   const embed = new EmbedBuilder().setTitle(item.name.slice(0, 256)).setColor(0xd4a72c);
-  if (item.wikiUrl) embed.setURL(item.wikiUrl);
   if (item.imageUrl) embed.setThumbnail(item.imageUrl);
   const top = [item.slot ? `**Slot:** ${item.slot}` : null, item.flags?.length ? `**Flags:** ${item.flags.join(", ")}` : null].filter(Boolean);
   if (top.length) embed.setDescription(top.join("\n"));
@@ -51,6 +50,7 @@ export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>
   if (item.usableClasses?.length) embed.addFields({ name: "Usable by", value: item.usableClasses.join(", ").slice(0, 1024) });
   const dropList = drops ?? (item.dropSources ?? []).map((name) => ({ name, zone: null }));
   if (dropList.length) embed.addFields({ name: "Drops From:", value: dropsText(dropList) });
+  embed.addFields({ name: "Links", value: itemSiteLinks(item).map((l) => `[${l.label}](${l.url})`).join(" · ") });
   if (!item.stats.length && !item.slot) embed.setFooter({ text: item.statsError ? `Stats couldn't be read: ${item.statsError}`.slice(0, 2048) : "No stats read from the wiki yet." });
   return embed;
 }

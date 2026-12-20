@@ -9,10 +9,13 @@ import {
   itemClassCodes,
   itemDrops,
   itemRaceCodes,
+  itemSiteLinks,
   itemStatNumbers,
   linkDroppers,
   listItemRows,
   mmWikiGameLinkId,
+  mmWikiSlug,
+  mnmDbSlug,
   parseGameLinkId,
   saveItemInfo,
   setItemGameLink,
@@ -53,6 +56,22 @@ describe("item list helpers", () => {
     expect(parseGameLinkId("[Thing]")).toBeNull();
     expect(formatDrop({ name: "Thrallmaster Zladen", zone: "Fallen Pass" })).toBe("Thrallmaster Zladen (Fallen Pass)");
     expect(formatDrop({ name: "A rat", zone: null })).toBe("A rat");
+  });
+
+  it("builds each item site's address from the name", () => {
+    expect(mmWikiSlug("Aashir's Journal (Restored)")).toBe("aashirs-journal-restored");
+    expect(mmWikiSlug("'For Sale' Notice")).toBe("for-sale-notice");
+    expect(mmWikiSlug("Scroll: Polar Alignment: North")).toBe("scroll-polar-alignment-north");
+    expect(mnmDbSlug("Scroll: Polar Alignment: North")).toBe("scroll_polar_alignment_north");
+    expect(itemSiteLinks({ name: "Ail'trist Bonemeal" })).toEqual([
+      { label: "Miraheze Wiki", url: "https://monstersandmemories.miraheze.org/wiki/Ail'trist_Bonemeal" },
+      { label: "MnM Wiki", url: "https://monstersandmemories.wiki/items/ailtrist-bonemeal" },
+      { label: "MnM DB", url: "https://mnm-db.com/#/item/ail_trist_bonemeal" },
+    ]);
+    // A stored wiki link is kept for its own wiki.
+    const links = itemSiteLinks({ name: "Mirage", wikiUrl: "https://monstersandmemories.wiki/items/mirage-2" });
+    expect(links[1]!.url).toBe("https://monstersandmemories.wiki/items/mirage-2");
+    expect(links[0]!.url).toBe("https://monstersandmemories.miraheze.org/wiki/Mirage");
   });
 
   it("finds the item's own link ID in a monstersandmemories.wiki page", () => {
