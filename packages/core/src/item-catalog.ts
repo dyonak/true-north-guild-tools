@@ -207,27 +207,6 @@ export function parseGameLinkId(text: string): string | null {
   return null;
 }
 
-/** An officer sets (or clears, with empty text) an item's in-game link from a pasted link. */
-export async function setItemGameLink(db: Tx, actor: Actor, itemId: number, text: string) {
-  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can set an item's game link.");
-  const item = await getItem(db, itemId);
-  if (!item) throw new UserError("That item isn't on the item list.");
-  const trimmed = text.trim();
-  const id = trimmed ? parseGameLinkId(trimmed) : null;
-  if (trimmed && !id) throw new UserError("Paste the item's link from game chat (it has item| and a 24-character ID), or just the ID.");
-  if (id === (item.gameLinkId ?? null)) return { item, changed: false };
-  await db.update(items).set({ gameLinkId: id, updatedAt: new Date() }).where(eq(items.id, item.id));
-  await recordAudit(db, actor, {
-    type: "event",
-    action: id ? "item.game_link_set" : "item.game_link_cleared",
-    summary: id ? `${actor.name} set the in-game link for ${item.name}` : `${actor.name} cleared the in-game link for ${item.name}`,
-    entityType: "item",
-    entityId: item.id,
-    before: { gameLinkId: item.gameLinkId },
-    after: { gameLinkId: id },
-  });
-  return { item: { ...item, gameLinkId: id }, changed: true };
-}
 
 /** monstersandmemories.wiki's item address part: "Aashir's Journal (Restored)" → "aashirs-journal-restored". */
 export function mmWikiSlug(name: string) {

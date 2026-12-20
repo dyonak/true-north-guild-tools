@@ -550,7 +550,8 @@ export const historyScans = pgTable(
 export const itemImports = pgTable("item_imports", {
   id: serial("id").primaryKey(),
   guildId: guildId(),
-  phase: text("phase").$type<"items" | "drops" | "done">().notNull().default("items"),
+  /** "links" = a pass that only fills in items' in-game link IDs. */
+  phase: text("phase").$type<"items" | "drops" | "links" | "done">().notNull().default("items"),
   offset: integer("offset").notNull().default(0),
   nextAt: ts("next_at").notNull().defaultNow(),
   itemsRead: integer("items_read").notNull().default(0),

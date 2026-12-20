@@ -18,7 +18,6 @@ import {
   mnmDbSlug,
   parseGameLinkId,
   saveItemInfo,
-  setItemGameLink,
 } from "../src/index";
 import { actorFor, guildDb, setupDb, teardownDb } from "./helpers";
 
@@ -121,22 +120,5 @@ describe("the Items tab and item pages", () => {
     ]);
     // Another guild's mobs stay out; it sees only the item's drop names.
     expect((await itemDrops(await guildDb(2), fresh)).map((d) => [d.name, d.mobId])).toEqual([["Old Name", null], ["A goblin", null], ["Thrallmaster Zladen", null]]);
-  });
-
-  it("officers set and clear an item's in-game link, with an audit entry", async () => {
-    const [item] = await db.insert(items).values({ name: "Mirage" }).returning();
-    await expect(setItemGameLink(db, member, item!.id, "30a7fe570b46f6ee855ebcd8")).rejects.toThrow(/Only officers/);
-    await expect(setItemGameLink(db, officer, item!.id, "[Mirage]")).rejects.toThrow(/Paste the item's link/);
-    await expect(setItemGameLink(db, officer, 9999, "")).rejects.toThrow(/isn't on the item list/);
-    const r = await setItemGameLink(db, officer, item!.id, '<a link="item|30A7FE570B46F6EE855EBCD8|0">[Mirage]</a>');
-    expect(r).toMatchObject({ changed: true, item: { gameLinkId: "30a7fe570b46f6ee855ebcd8" } });
-    expect((await setItemGameLink(db, officer, item!.id, "30a7fe570b46f6ee855ebcd8")).changed).toBe(false);
-    await setItemGameLink(db, officer, item!.id, "");
-    expect((await getItem(db, item!.id))!.gameLinkId).toBeNull();
-    const audit = await db.select().from(auditLog).where(eq(auditLog.entityType, "item"));
-    expect(audit.map((a) => [a.action, a.type, a.summary])).toEqual([
-      ["item.game_link_set", "event", "Olive set the in-game link for Mirage"],
-      ["item.game_link_cleared", "event", "Olive cleared the in-game link for Mirage"],
-    ]);
   });
 });

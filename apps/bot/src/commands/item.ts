@@ -10,7 +10,7 @@ import {
   type ChatInputCommandInteraction,
   type GuildMember,
 } from "discord.js";
-import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, itemSiteLinks, type ItemDrop, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
+import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, itemSiteLinks, type Actor, type ItemDrop, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
 import type { BotContext } from "../context";
 
 export const itemCommand = new SlashCommandBuilder()
@@ -88,8 +88,8 @@ export const NO_EVENT_ITEMS = "No items have been added to this event yet.";
 const NO_ITEMS_VALUE = "none";
 
 /** /item search: works anywhere. */
-export async function handleItem(ctx: BotContext, interaction: ChatInputCommandInteraction) {
-  const actor = ctx.actorFor(interaction.member as GuildMember);
+export async function handleItem(ctx: BotContext, interaction: ChatInputCommandInteraction, dmActor?: Actor) {
+  const actor = dmActor ?? ctx.actorFor(interaction.member as GuildMember);
   if (!actor.access?.isGuildMember) throw new UserError("/item search is for guild applicants and members.");
   const name = interaction.options.getString("item", true);
   const item = await ctx.run((db) => findItem(db, name));

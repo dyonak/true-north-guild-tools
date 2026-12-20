@@ -32,6 +32,8 @@ export const ITEM_FIELDS = [
   "effect", "weight", "size",
 ] as const;
 export const DROP_FIELDS = ["page_name", "item_drop_mobs", "item_drop_zones"] as const;
+/** Fields for the pass that only fills in in-game link IDs. */
+export const LINK_FIELDS = ["page_name", "item_link_id"] as const;
 
 export type BucketRow = Record<string, unknown>;
 
@@ -111,16 +113,26 @@ export async function currentItemImport(db: Tx): Promise<ItemImport | undefined>
   return row;
 }
 
-/** Starts the one-time import. Only one runs at a time; a finished one can be run again. */
-export async function startItemImport(db: Tx, actor: Actor) {
+/**
+ * Starts the one-time import. Only one runs at a time; a finished one can be
+ * run again. mode "links" only fills in items' in-game link IDs (one quick
+ * pass over the item list, no stats or drops).
+ */
+export async function startItemImport(db: Tx, actor: Actor, mode: "all" | "links" = "all") {
   requireOfficer(actor);
   const running = await currentItemImport(db);
   if (running && !running.doneAt) throw new UserError("The item import is already running.");
-  const [row] = await db.insert(itemImports).values({ startedBy: actor.discordId, startedByName: actor.name }).returning();
+  const [row] = await db
+    .insert(itemImports)
+    .values({ startedBy: actor.discordId, startedByName: actor.name, phase: mode === "links" ? "links" : "items" })
+    .returning();
   await recordAudit(db, actor, {
     type: "event",
     action: "item.import_started",
-    summary: `${actor.name} started importing the item list from the Miraheze wiki`,
+    summary:
+      mode === "links"
+        ? `${actor.name} started filling in item game links from the Miraheze wiki`
+        : `${actor.name} started importing the item list from the Miraheze wiki`,
     entityType: "item_import",
     entityId: row!.id,
   });
@@ -154,12 +166,16 @@ async function findItem(db: Tx, name: string) {
 
 async function finish(db: Tx, job: ItemImport, patch: Partial<typeof itemImports.$inferInsert>) {
   const done = { ...job, ...patch };
-  await db.update(itemImports).set({ ...patch, phase: "done", doneAt: new Date() }).where(eq(itemImports.id, job.id));
+  // A links-only pass keeps its phase so its result can be told apart (done_at marks it finished).
+  await db.update(itemImports).set({ ...patch, phase: job.phase === "links" ? "links" : "done", doneAt: new Date() }).where(eq(itemImports.id, job.id));
   const actor: Actor = { discordId: job.startedBy, name: job.startedByName ?? "System", source: "system", access: null };
   await recordAudit(db, actor, {
     type: "event",
     action: "item.import_finished",
-    summary: `Item import from the Miraheze wiki finished: ${done.itemsRead} items read, ${done.itemsAdded} new, ${done.mobsAdded} new general mob${done.mobsAdded === 1 ? "" : "s"}`,
+    summary:
+      job.phase === "links"
+        ? `Filling in item game links from the Miraheze wiki finished: ${done.itemsRead} items read, ${done.itemsAdded} game link${done.itemsAdded === 1 ? "" : "s"} added`
+        : `Item import from the Miraheze wiki finished: ${done.itemsRead} items read, ${done.itemsAdded} new, ${done.mobsAdded} new general mob${done.mobsAdded === 1 ? "" : "s"}`,
     entityType: "item_import",
     entityId: job.id,
   });
@@ -201,6 +217,24 @@ export async function applyImportPage(db: Tx, job: ItemImport, rows: BucketRow[]
       .where(eq(itemImports.id, job.id));
     return;
   }
+  if (job.phase === "links") {
+    let filled = 0;
+    for (const row of rows) {
+      const name = String(row.page_name ?? "").trim().replace(/\s+/g, " ");
+      const id = typeof row.item_link_id === "string" ? row.item_link_id.trim().toLowerCase() : "";
+      if (!name || !/^[0-9a-f]{24}$/.test(id)) continue;
+      const updated = await db
+        .update(items)
+        .set({ gameLinkId: id, updatedAt: new Date() })
+        .where(sql`lower(${items.name}) = ${name.toLowerCase()} and ${isNull(items.gameLinkId)}`)
+        .returning({ id: items.id });
+      filled += updated.length;
+    }
+    const patch = { itemsRead: job.itemsRead + rows.length, itemsAdded: job.itemsAdded + filled, offset: job.offset + rows.length, failures: 0, lastError: null };
+    if (rows.length < IMPORT_PAGE_SIZE) return finish(db, job, patch);
+    await db.update(itemImports).set({ ...patch, nextAt: next }).where(eq(itemImports.id, job.id));
+    return;
+  }
   if (job.phase === "drops") {
     let mobsAdded = 0;
     for (const row of rows) {
@@ -233,5 +267,12 @@ export async function failImportPage(db: Tx, job: ItemImport, error: string) {
 
 /** The request for an import's next page: which bucket and fields, from where. */
 export function nextImportQuery(job: ItemImport) {
+  if (job.phase === "links") return bucketQuery("items", LINK_FIELDS, job.offset);
   return job.phase === "items" ? bucketQuery("items", ITEM_FIELDS, job.offset) : bucketQuery("itemsinformation", DROP_FIELDS, job.offset);
+}
+
+/** How many items have an in-game link ID, for the import panel. */
+export async function gameLinkCounts(db: Tx) {
+  const [row] = await db.select({ total: sql<number>`count(*)::int`, linked: sql<number>`count(${items.gameLinkId})::int` }).from(items);
+  return row ?? { total: 0, linked: 0 };
 }

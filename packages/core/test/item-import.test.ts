@@ -18,6 +18,7 @@ import {
   startItemImport,
   stopItemImport,
   currentItemImport,
+  gameLinkCounts,
 } from "../src/index";
 import { actorFor, guildDb, setupDb, teardownDb } from "./helpers";
 
@@ -88,6 +89,28 @@ async function due() {
 }
 
 describe("the one-time item import", () => {
+  it("a links-only pass fills in game link IDs, keeping the ones items have", async () => {
+    await db.insert(items).values([{ name: "Chain of the Construct" }, { name: "Mirage", gameLinkId: "aaaaaaaaaaaaaaaaaaaaaaaa" }, { name: "No Id" }]);
+    await startItemImport(db, officer, "links");
+    let job = (await dueItemImport(db))!;
+    expect(job.phase).toBe("links");
+    expect(nextImportQuery(job)).toBe("bucket('items').select('page_name','item_link_id').orderBy('page_name','asc').limit(50).offset(0).run()");
+    await applyImportPage(db, job, [
+      { page_name: "chain of the construct", item_link_id: "12331F1850EE94625029BC27" },
+      { page_name: "Mirage", item_link_id: "bbbbbbbbbbbbbbbbbbbbbbbb" },
+      { page_name: "No Id" },
+      { page_name: "Unknown Item", item_link_id: "cccccccccccccccccccccccc" },
+    ]);
+    const byName = Object.fromEntries((await db.select().from(items)).map((i) => [i.name, i.gameLinkId]));
+    expect(byName).toEqual({ "Chain of the Construct": "12331f1850ee94625029bc27", Mirage: "aaaaaaaaaaaaaaaaaaaaaaaa", "No Id": null });
+    job = (await currentItemImport(db))!;
+    expect(job).toMatchObject({ phase: "links", itemsRead: 4, itemsAdded: 1 });
+    expect(job.doneAt).not.toBeNull();
+    const finished = (await db.select().from(auditLog).where(eq(auditLog.action, "item.import_finished")))[0]!;
+    expect(finished.summary).toBe("Filling in item game links from the Miraheze wiki finished: 4 items read, 1 game link added");
+    expect(await gameLinkCounts(db)).toEqual({ total: 3, linked: 2 });
+  });
+
   it("officers start and stop it; one runs at a time", async () => {
     await expect(startItemImport(db, member)).rejects.toThrow(/Only officers/);
     await startItemImport(db, officer);
