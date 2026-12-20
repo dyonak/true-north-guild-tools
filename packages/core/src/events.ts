@@ -1072,6 +1072,72 @@ export async function startEvent(db: Tx, eventId: number, timezone: string): Pro
   });
 }
 
+/** The week after `from` for a series: a week later, on the series' weekday and local time (edits may have moved them). */
+function nextWeek(from: Date, series: Pick<typeof eventSeries.$inferSelect, "weekday" | "startTime">, timezone: string) {
+  const [hh, mm] = series.startTime.split(":").map(Number);
+  let next = addZonedDays(from, 7, timezone);
+  const p = zonedParts(next, timezone);
+  next = addZonedDays(next, (series.weekday - p.weekday + 7) % 7, timezone);
+  const np = zonedParts(next, timezone);
+  return zonedTimeToUtc(np.year, np.month, np.day, hh!, mm!, timezone);
+}
+
+/** How far ahead the calendar shows a weekly event's coming weeks. */
+export const SERIES_PREVIEW_WEEKS = 26;
+
+export type ProjectedOccurrence = {
+  seriesId: number;
+  /** The latest occurrence that exists; the coming weeks copy its series' settings. */
+  fromEventId: number;
+  startAt: Date;
+  title: string;
+  typeId: number | null;
+  mobId: number | null;
+  description: string | null;
+  minLevel: number | null;
+  signupCap: number | null;
+  imageId: number | null;
+  testMode: boolean;
+  createdBy: string | null;
+};
+
+/**
+ * The coming weeks of each repeating event, for the calendar only. Nothing is
+ * stored: each week's real event (and its Discord channel) is still made when
+ * the week before starts. Looks at most SERIES_PREVIEW_WEEKS ahead of now.
+ */
+export async function projectedOccurrences(db: Tx, from: Date, to: Date, timezone: string, now = new Date()): Promise<ProjectedOccurrence[]> {
+  const limit = new Date(Math.min(to.getTime(), now.getTime() + SERIES_PREVIEW_WEEKS * 7 * 86_400_000));
+  if (limit <= from) return [];
+  const series = await db.select().from(eventSeries).where(eq(eventSeries.active, true));
+  const out: ProjectedOccurrence[] = [];
+  for (const s of series) {
+    const [latest] = await db.select().from(events).where(eq(events.seriesId, s.id)).orderBy(sql`${events.startAt} desc`).limit(1);
+    if (!latest || latest.status === "cancelled") continue;
+    const c = s.config as Partial<EventConfig>;
+    let at = nextWeek(latest.startAt, s, timezone);
+    while (at < limit) {
+      if (at >= from)
+        out.push({
+          seriesId: s.id,
+          fromEventId: latest.id,
+          startAt: at,
+          title: c.title ?? s.title ?? latest.title,
+          typeId: c.typeId ?? s.templateId,
+          mobId: c.mobId ?? null,
+          description: c.description ?? null,
+          minLevel: c.minLevel ?? null,
+          signupCap: c.signupCap ?? null,
+          imageId: c.imageId ?? null,
+          testMode: latest.testMode,
+          createdBy: s.createdBy,
+        });
+      at = nextWeek(at, s, timezone);
+    }
+  }
+  return out;
+}
+
 /**
  * A weekly event's next week, made once per occurrence: when it starts, or
  * when it's cancelled before starting so the series carries on.
@@ -1082,13 +1148,7 @@ async function createNextOccurrence(tx: Tx, ev: EventRow, timezone: string): Pro
   await tx.update(events).set({ nextCreatedAt: new Date() }).where(eq(events.id, ev.id));
   if (!series?.active) return null;
   const c = series.config as Partial<EventConfig>;
-  const [hh, mm] = series.startTime.split(":").map(Number);
-  let next = addZonedDays(ev.startAt, 7, timezone);
-  const p = zonedParts(next, timezone);
-  // Series edits may have moved the day or time: land on the series' weekday and time.
-  next = addZonedDays(next, (series.weekday - p.weekday + 7) % 7, timezone);
-  const np = zonedParts(next, timezone);
-  next = zonedTimeToUtc(np.year, np.month, np.day, hh!, mm!, timezone);
+  const next = nextWeek(ev.startAt, series, timezone);
   const [row] = await tx
     .insert(events)
     .values({

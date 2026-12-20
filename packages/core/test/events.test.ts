@@ -21,6 +21,8 @@ import {
   canEditEvent,
   deleteEvent,
   deleteSeries,
+  stopRepeat,
+  projectedOccurrences,
   purgeDeletedEvent,
   createCharacter,
   createEvent,
@@ -475,6 +477,21 @@ describe("events", () => {
     expect(next.startAt.getTime()).toBe(addZonedDays(start, 7, TZ).getTime());
     expect(next.startAt.getTime() - start.getTime()).toBe(7 * 86_400_000 - 3600_000); // an hour less: DST began
     expect(await startEvent(db, created.id, TZ)).toBeNull();
+  });
+
+  it("previews a weekly event's coming weeks on the calendar without storing them", async () => {
+    const now = new Date();
+    const start = new Date(now.getTime() + 2 * 86_400_000);
+    const ev = await createEvent(db, officer, guild, input({ title: "Weekly", repeatWeekly: true, startAt: start }));
+    const before = (await db.select().from(events)).length;
+    const weeks = await projectedOccurrences(db, now, new Date(now.getTime() + 25 * 86_400_000), TZ, now);
+    expect(weeks.map((w) => w.startAt.getTime())).toEqual([1, 2, 3].map((n) => addZonedDays(start, 7 * n, TZ).getTime()));
+    expect(weeks[0]).toMatchObject({ title: "Weekly", fromEventId: ev.id });
+    expect((await db.select().from(events)).length).toBe(before);
+    // Capped at half a year ahead, and nothing once it stops repeating.
+    expect((await projectedOccurrences(db, now, new Date(now.getTime() + 400 * 86_400_000), TZ, now)).length).toBeLessThanOrEqual(26);
+    await stopRepeat(db, officer, guild, ev.id);
+    expect(await projectedOccurrences(db, now, new Date(now.getTime() + 30 * 86_400_000), TZ, now)).toEqual([]);
   });
 
   it("cancels one week of a weekly event and the series carries on; deleting the series removes this and later weeks", async () => {
