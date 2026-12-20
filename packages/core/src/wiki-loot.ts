@@ -120,19 +120,146 @@ async function get(url: string): Promise<string> {
  * officers can act on) when the page can't be read.
  */
 export async function fetchMobLoot(wikiUrl: string): Promise<LootItem[]> {
+  return (await fetchMobPage(wikiUrl)).loot;
+}
+
+/** Fetches a mob page and returns its loot and the zone it spawns in. */
+export async function fetchMobPage(wikiUrl: string): Promise<{ loot: LootItem[]; zone: WikiRef | null }> {
   const kind = wikiKind(wikiUrl);
   if (kind === "mmwiki") {
-    return parseMmWikiLoot(await get(wikiUrl));
+    const html = await get(wikiUrl);
+    return { loot: parseMmWikiLoot(html), zone: parseMmWikiZone(html) };
   }
   if (kind === "miraheze") {
-    const title = mirahezeTitle(wikiUrl);
-    if (!title) throw new UserError("That Miraheze link doesn't name a wiki page.");
-    const api = `https://${WIKI_HOSTS.miraheze}/w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&page=${encodeURIComponent(title)}`;
-    const body = JSON.parse(await get(api)) as { parse?: { text?: string }; error?: { info?: string } };
-    if (body.error || !body.parse?.text) throw new UserError(`The wiki couldn't find that page${body.error?.info ? `: ${body.error.info}` : "."}`);
-    return parseMirahezeLoot(body.parse.text);
+    const html = (await mirahezePage(wikiUrl)).text;
+    return { loot: parseMirahezeLoot(html), zone: parseMirahezeZone(html) };
   }
   throw new UserError(`Loot can only be read from ${WIKI_HOSTS.mmwiki} or ${WIKI_HOSTS.miraheze}.`);
+}
+
+/** A Miraheze page's parsed HTML and title, through the MediaWiki API (the plain page is behind a bot check). */
+async function mirahezePage(wikiUrl: string): Promise<{ title: string; text: string }> {
+  const title = mirahezeTitle(wikiUrl);
+  if (!title) throw new UserError("That Miraheze link doesn't name a wiki page.");
+  const api = `https://${WIKI_HOSTS.miraheze}/w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&page=${encodeURIComponent(title)}`;
+  const body = JSON.parse(await get(api)) as { parse?: { title?: string; text?: string }; error?: { info?: string } };
+  if (body.error || !body.parse?.text) throw new UserError(`The wiki couldn't find that page${body.error?.info ? `: ${body.error.info}` : "."}`);
+  return { title: body.parse.title ?? title.replace(/_/g, " "), text: body.parse.text };
+}
+
+// ---------------------------------------------------------------------------
+// Zones and droppers
+// ---------------------------------------------------------------------------
+
+/** A named page on a wiki (a mob or a zone). */
+export interface WikiRef {
+  name: string;
+  url: string;
+}
+
+/** A mob an item drops from, with the zone the wiki lists for it. */
+export interface ItemDropper extends WikiRef {
+  zone: WikiRef | null;
+}
+
+const A_TAG = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+
+function attr(attrs: string, name: string): string | null {
+  const m = new RegExp(`\\b${name}="([^"]*)"`, "i").exec(attrs);
+  return m ? decodeEntities(m[1]!) : null;
+}
+
+/** Links in some HTML whose href starts with the given path, as { name, url } on that wiki's host. */
+function links(html: string, host: string, pathPrefix: string): (WikiRef & { title: string | null })[] {
+  const out: (WikiRef & { title: string | null })[] = [];
+  for (const m of html.matchAll(A_TAG)) {
+    const href = attr(m[1]!, "href");
+    if (!href || !href.startsWith(pathPrefix)) continue;
+    const path = href.replace(/[#?].*$/, "");
+    const rest = path.slice(pathPrefix.length);
+    if (!rest || (pathPrefix !== "/wiki/" && rest.includes("/"))) continue;
+    const title = attr(m[1]!, "title");
+    const name = text(m[2]!) || (title ?? "");
+    if (!name) continue;
+    out.push({ name, url: `https://${host}${path}`, title });
+  }
+  return out;
+}
+
+/** The zone on a monstersandmemories.wiki NPC page: the "Zone" fact (a link titled "<zone> (zone)"), else the breadcrumb. */
+export function parseMmWikiZone(html: string): WikiRef | null {
+  const all = links(html, WIKI_HOSTS.mmwiki, "/zones/");
+  const z = all.find((l) => l.title && /\(zone\)$/i.test(l.title)) ?? all[0];
+  return z ? { name: z.name, url: z.url } : null;
+}
+
+/** The zone on a Miraheze mob page: the first link in the stat box's Zone row. */
+export function parseMirahezeZone(html: string): WikiRef | null {
+  const row = /class="mob-label"[^>]*>\s*Zones?\s*<\/td>\s*<td\b[^>]*>([\s\S]*?)<\/td>/i.exec(html);
+  if (!row) return null;
+  const z = links(row[1]!, WIKI_HOSTS.miraheze, "/wiki/").find((l) => !/^[A-Za-z ]+:/.test(decodeURIComponent(l.url.split("/wiki/")[1]!)));
+  return z ? { name: z.name, url: z.url } : null;
+}
+
+/** The most droppers kept for one item; common drops (bone chips) list hundreds of mobs. */
+export const MAX_DROPPERS = 25;
+
+/**
+ * Who drops an item on monstersandmemories.wiki: the "Dropped by" table, one
+ * row per mob, with its zone in a second column when the wiki has one. Rows
+ * come sorted by drop rate, so the cap keeps the likeliest droppers.
+ */
+export function parseMmWikiDrops(html: string): ItemDropper[] {
+  const start = html.search(/<h[1-6]\b[^>]*>\s*Dropped by/i);
+  if (start < 0) return [];
+  const rest = html.slice(start);
+  const end = rest.indexOf("</table>");
+  const table = end > 0 ? rest.slice(0, end) : rest.slice(0, 20000);
+  const out: ItemDropper[] = [];
+  const seen = new Set<string>();
+  for (const row of table.split(/<tr\b/i).slice(1)) {
+    const mob = links(row, WIKI_HOSTS.mmwiki, "/npcs/")[0];
+    if (!mob || seen.has(mob.url)) continue;
+    seen.add(mob.url);
+    const zone = links(row, WIKI_HOSTS.mmwiki, "/zones/")[0];
+    out.push({ name: mob.name, url: mob.url, zone: zone ? { name: zone.name, url: zone.url } : null });
+    if (out.length >= MAX_DROPPERS) break;
+  }
+  return out;
+}
+
+/**
+ * Who drops an item on Miraheze: the "Drops From" section groups mobs under
+ * collapsible zone headers (zone link in the toggle, mobs in a list).
+ */
+export function parseMirahezeDrops(html: string): ItemDropper[] {
+  const start = html.search(/<h2\b[^>]*id="Drops_From"/i);
+  if (start < 0) return [];
+  const rest = html.slice(start + 4);
+  const end = rest.search(/<h2\b/i);
+  const body = end >= 0 ? rest.slice(0, end) : rest;
+  const out: ItemDropper[] = [];
+  const seen = new Set<string>();
+  const isArticle = (l: WikiRef) => !/^[A-Za-z ]+:/.test(decodeURIComponent(l.url.split("/wiki/")[1]!));
+  const groups = body.split(/<div\b[^>]*class="[^"]*\bitem-drops-wrapper\b/i);
+  for (const g of groups) {
+    const toggle = /class="[^"]*\bmw-collapsible-toggle\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(g);
+    const zoneLink = toggle ? links(toggle[1]!, WIKI_HOSTS.miraheze, "/wiki/").find(isArticle) : undefined;
+    const zone = zoneLink ? { name: zoneLink.name, url: zoneLink.url } : null;
+    for (const li of g.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+      const mob = links(li[1]!, WIKI_HOSTS.miraheze, "/wiki/").find(isArticle);
+      if (!mob || seen.has(mob.url)) continue;
+      seen.add(mob.url);
+      out.push({ name: mob.name, url: mob.url, zone });
+      if (out.length >= MAX_DROPPERS) return out;
+    }
+  }
+  return out;
+}
+
+/** Miraheze pages can be anything: an item page has the item box. */
+export function isMirahezeItemPage(html: string): boolean {
+  return /class="[^"]*\bitem-box\b/i.test(html);
 }
 
 // ---------------------------------------------------------------------------
@@ -272,14 +399,7 @@ export function parseMirahezeItem(html: string): ItemInfo {
 export async function fetchItemInfo(wikiUrl: string): Promise<ItemInfo> {
   const kind = wikiKind(wikiUrl);
   if (kind === "mmwiki") return parseMmWikiItem(await get(wikiUrl));
-  if (kind === "miraheze") {
-    const title = mirahezeTitle(wikiUrl);
-    if (!title) throw new UserError("That Miraheze link doesn't name a wiki page.");
-    const api = `https://${WIKI_HOSTS.miraheze}/w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&page=${encodeURIComponent(title)}`;
-    const body = JSON.parse(await get(api)) as { parse?: { text?: string }; error?: { info?: string } };
-    if (body.error || !body.parse?.text) throw new UserError(`The wiki couldn't find that page${body.error?.info ? `: ${body.error.info}` : "."}`);
-    return parseMirahezeItem(body.parse.text);
-  }
+  if (kind === "miraheze") return parseMirahezeItem((await mirahezePage(wikiUrl)).text);
   throw new UserError(`Item stats can only be read from ${WIKI_HOSTS.mmwiki} or ${WIKI_HOSTS.miraheze}.`);
 }
 
@@ -291,21 +411,25 @@ export function pageItemName(html: string): string | null {
   return name || null;
 }
 
-/** Reads an item page for its name and stats (used when someone pastes an item link). */
-export async function fetchWikiItem(wikiUrl: string): Promise<{ name: string | null; info: ItemInfo }> {
+/** What an item page says: its name, stats, and the mobs that drop it. isItem is false for a page that isn't an item. */
+export interface WikiItemPage {
+  name: string | null;
+  info: ItemInfo;
+  drops: ItemDropper[];
+  isItem: boolean;
+}
+
+/** Reads an item page for its name, stats and droppers (used when someone pastes or posts an item link). */
+export async function fetchWikiItem(wikiUrl: string): Promise<WikiItemPage> {
   const kind = wikiKind(wikiUrl);
   if (kind === "mmwiki") {
     const html = await get(wikiUrl);
-    return { name: pageItemName(html), info: parseMmWikiItem(html) };
+    const isItem = /^\/items\/[^/]+\/?$/.test(new URL(wikiUrl).pathname);
+    return { name: pageItemName(html), info: parseMmWikiItem(html), drops: parseMmWikiDrops(html), isItem };
   }
   if (kind === "miraheze") {
-    const title = mirahezeTitle(wikiUrl);
-    if (!title) throw new UserError("That Miraheze link doesn't name a wiki page.");
-    const api = `https://${WIKI_HOSTS.miraheze}/w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&page=${encodeURIComponent(title)}`;
-    const body = JSON.parse(await get(api)) as { parse?: { title?: string; text?: string }; error?: { info?: string } };
-    if (body.error || !body.parse?.text) throw new UserError(`The wiki couldn't find that page${body.error?.info ? `: ${body.error.info}` : "."}`);
-    return { name: body.parse.title ?? title.replace(/_/g, " "), info: parseMirahezeItem(body.parse.text) };
+    const page = await mirahezePage(wikiUrl);
+    return { name: page.title, info: parseMirahezeItem(page.text), drops: parseMirahezeDrops(page.text), isItem: isMirahezeItemPage(page.text) };
   }
   throw new UserError(`Item pages can only be read from ${WIKI_HOSTS.mmwiki} or ${WIKI_HOSTS.miraheze}.`);
 }
-

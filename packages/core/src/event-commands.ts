@@ -89,7 +89,7 @@ export async function upcomingList(db: Tx, actor: Actor, guild: GuildLike, now =
   const mobRows = await db
     .select()
     .from(mobs)
-    .where(and(eq(mobs.active, true), isNotNull(mobs.respawnMinutes), isNotNull(mobs.lastDeathAt)));
+    .where(and(eq(mobs.active, true), eq(mobs.kind, "raid"), isNotNull(mobs.respawnMinutes), isNotNull(mobs.lastDeathAt)));
   const windows: MobWindow[] = [];
   for (const m of mobRows) {
     const w = mobWindow(m);

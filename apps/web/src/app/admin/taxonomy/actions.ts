@@ -18,6 +18,7 @@ import {
   updateClassGroup,
   updateKeyEntry,
   updateMob,
+  upgradeMob,
   UserError,
   type CatalogKind,
 } from "@tn/core";
@@ -156,7 +157,7 @@ async function readLoot(actor: Parameters<typeof saveMobLoot>[1], id: number, na
   const result = await lookupMobLoot(wikiUrl);
   await scoped((db) => saveMobLoot(db, actor, id, result));
   if ("error" in result) return `Saved ${name}, but its loot couldn't be read: ${result.error}`;
-  const toRead = await scoped((db) => recordLootItems(db, actor, name, result.loot, { refresh }));
+  const toRead = await scoped((db) => recordLootItems(db, actor, name, result.loot, { refresh, mobId: id }));
   const read = await lookupItems(toRead);
   await scoped(async (db) => {
     for (const r of read) await saveItemInfo(db, r.item.id, r.result);
@@ -215,5 +216,16 @@ export async function refreshMobLootAction(_: ActionState, fd: FormData): Promis
     if (!mob) throw new UserError("That mob no longer exists.");
     if (!mob.wikiUrl) throw new UserError(`${mob.name} has no wiki link.`);
     return readLoot(v.actor, mob.id, mob.name, mob.wikiUrl, true);
+  }, ["/"]);
+}
+
+/** General mob → raid mob. Its loot is read from the wiki right away, like a newly added raid mob. */
+export async function upgradeMobAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireOfficer();
+    const mob = await scoped((db) => upgradeMob(db, v.actor, Number(str(fd, "id"))));
+    const done = `${mob.name} is now a raid mob. Set its timer under Raids & Events > Raid mobs.`;
+    if (!mob.wikiUrl) return done;
+    return `${done} ${await readLoot(v.actor, mob.id, mob.name, mob.wikiUrl)}`;
   }, ["/"]);
 }

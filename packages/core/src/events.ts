@@ -164,7 +164,11 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
   const title = (input.title.trim() || type?.name || "").replace(/\s+/g, " ");
   if (title.length < 2 || title.length > 80) throw new UserError("Give the event a title (2 to 80 characters) or pick an event type.");
   const mobId = input.mobId ?? null;
-  if (mobId !== null && !(await getMob(db, mobId))) throw new UserError("Mob not found.");
+  if (mobId !== null) {
+    const mob = await getMob(db, mobId);
+    if (!mob) throw new UserError("Mob not found.");
+    if (mob.kind !== "raid") throw new UserError(`${mob.name} is a general mob. Upgrade it to a raid mob in Admin > Taxonomy to tie events to it.`);
+  }
   if (type?.requiresMob && mobId === null) throw new UserError(`${type.name} events need a mob. Pick one.`);
   if (typeof input.imageId === "number" && !(await db.select({ id: eventImages.id }).from(eventImages).where(eq(eventImages.id, input.imageId))).length) throw new UserError("Image not found.");
   if (input.voiceChannelId && !/^\d{17,20}$/.test(input.voiceChannelId)) throw new UserError("Pick a voice channel from the list.");

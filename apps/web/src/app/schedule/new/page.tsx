@@ -11,7 +11,7 @@ export default async function NewEventPage() {
   const { guild } = viewer;
   const [types, mobs, groups, catalog, discord] = await Promise.all([
     scoped((db) => listEventTypes(db)),
-    scoped((db) => listMobs(db)),
+    scoped((db) => listMobs(db, { kind: "raid" })),
     scoped((db) => listClassGroups(db)),
     scoped((db) => listCatalog(db)),
     discordServerInfo(guild),

@@ -13,10 +13,13 @@ import { autocompleteWho, handleWho, handleWhoSelect, WHO_SELECT_ID } from "./co
 import { BotContext } from "./context";
 import { EventRunner, handleEventInteraction } from "./events";
 import { log } from "./log";
+import { noteRateLimited, ScrapeRunner } from "./scrape";
 import { fullSync, registerSync } from "./sync";
 
 const REFRESH_MS = 60_000;
 const EVENT_TICK_MS = 30_000;
+/** Item link reading: wiki pages and the one-time read of past messages. */
+const SCRAPE_TICK_MS = 30_000;
 /** After a failed activation (bot not invited yet, Discord busy), wait this long before trying again, doubling up to the max. */
 const RETRY_BASE_MS = 60_000;
 const RETRY_MAX_MS = 30 * 60_000;
@@ -32,6 +35,8 @@ interface Connection {
   token: string;
   client: Client;
   ready: boolean;
+  /** False when Discord refused the Message Content intent (not turned on for the bot), so messages arrive without text. */
+  content: boolean;
 }
 
 interface Runtime {
@@ -41,6 +46,8 @@ interface Runtime {
   cron?: Cron;
   events?: EventRunner;
   eventTimer?: ReturnType<typeof setInterval>;
+  scrape?: ScrapeRunner;
+  scrapeTimer?: ReturnType<typeof setInterval>;
   activating?: boolean;
   failures?: number;
   retryAt?: number;
@@ -86,8 +93,9 @@ export class BotService {
     for (const r of this.runtimes.values()) {
       r.cron?.stop();
       if (r.eventTimer) clearInterval(r.eventTimer);
+      if (r.scrapeTimer) clearInterval(r.scrapeTimer);
     }
-    const draining = Promise.all([...this.runtimes.values()].map((r) => r.events?.stop()));
+    const draining = Promise.all([...this.runtimes.values()].flatMap((r) => [r.events?.stop(), r.scrape?.stop()]));
     await Promise.race([draining, new Promise((resolve) => setTimeout(resolve, graceMs))]);
     for (const c of this.connections.values()) await c.client.destroy();
   }
@@ -156,7 +164,9 @@ export class BotService {
     const r = this.runtimes.get(id);
     r?.cron?.stop();
     if (r?.eventTimer) clearInterval(r.eventTimer);
+    if (r?.scrapeTimer) clearInterval(r.scrapeTimer);
     void r?.events?.stop();
+    void r?.scrape?.stop();
     this.runtimes.delete(id);
   }
 
@@ -191,6 +201,10 @@ export class BotService {
       // Event channels, reminders, attendance checkpoints and archiving.
       r.events = new EventRunner(ctx);
       r.eventTimer = setInterval(() => void r.events?.tick(), EVENT_TICK_MS);
+      // Item links posted in Discord, zone checks, and the one-time read of past messages.
+      const conn = [...this.connections.values()].find((c) => c.client === ctx.client);
+      r.scrape = new ScrapeRunner(ctx, () => conn?.content ?? false);
+      r.scrapeTimer = setInterval(() => void r.scrape?.tick(), SCRAPE_TICK_MS);
       r.failures = 0;
       r.retryAt = undefined;
     } catch (err) {
@@ -226,22 +240,43 @@ export class BotService {
     return undefined;
   }
 
-  private async connect(key: string, token: string) {
+  private async connect(key: string, token: string, content = true) {
     const client = new Client({
       intents: [
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMembers, // privileged: enable "Server Members Intent" in the developer portal
-        GatewayIntentBits.GuildMessages, // message author and time only, for "last seen"; no message content
+        GatewayIntentBits.GuildMessages, // "last seen" stamps, and item links when message content is on
         GatewayIntentBits.GuildVoiceStates, // attendance checkpoints
         GatewayIntentBits.GuildScheduledEvents, // "Interested" clicks on our Discord events
+        // privileged: enable "Message Content Intent" in the developer portal so item links in messages can be read.
+        // Without it Discord refuses the connection, and we connect again without it.
+        ...(content ? [GatewayIntentBits.MessageContent] : []),
       ],
       partials: [Partials.GuildMember, Partials.GuildScheduledEvent, Partials.User],
     });
-    const conn: Connection = { key, token, client, ready: false };
+    const conn: Connection = { key, token, client, ready: false, content };
     this.connections.set(key, conn);
+
+    // Discord refused the Message Content intent (4014): connect again without it.
+    let retried = false;
+    const withoutContent = async () => {
+      if (retried || !content) return;
+      retried = true;
+      log.warn(`Connection ${key}: "Message Content Intent" isn't turned on for this bot, so item links in messages won't be read. Connecting without it.`);
+      await client.destroy().catch(() => {});
+      if (this.connections.get(key) === conn) this.connections.delete(key);
+      await this.connect(key, token, false);
+      for (const r of [...this.runtimes.values()]) if (r.ctx.client === client) this.dropRuntime(r.ctx.guild.id);
+      void this.refresh();
+    };
+    client.on(Events.ShardDisconnect, (event) => {
+      if (event.code === 4014) void withoutContent();
+    });
 
     // discord.js waits out rate limits itself; log them so a busy bot shows up in the logs.
     client.rest.on("rateLimited", (info) => {
+      // The one-time read of past messages backs off on this connection so everything else gets the room.
+      noteRateLimited(client);
       log.warn(`Connection ${key} rate limited on ${info.method} ${info.route} for ${info.timeToReset}ms${info.global ? " (global)" : ""}`);
     });
 
@@ -265,9 +300,19 @@ export class BotService {
       void handleInteraction(r.ctx, interaction, r.events);
     });
 
+    client.on(Events.MessageCreate, (message) => {
+      if (!conn.content || !message.inGuild() || message.author.bot) return;
+      const r = this.runtimeFor(client, message.guildId);
+      r?.scrape?.onMessage(message).catch((e) => log.error(`[${r.ctx.guild.slug}] item link queue failed`, e));
+    });
+
     try {
       await client.login(token);
     } catch (err) {
+      if (content && /intent/i.test(String((err as Error)?.message))) {
+        await withoutContent();
+        return;
+      }
       log.error(`Connection ${key} could not log in`, err);
     }
   }

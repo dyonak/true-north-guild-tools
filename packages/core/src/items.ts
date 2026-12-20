@@ -1,5 +1,5 @@
 import { asc, eq, inArray, sql } from "drizzle-orm";
-import { items, type Tx } from "@tn/db";
+import { items, mobItems, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { fetchItemInfo, type ItemInfo, type ItemStat, type LootItem } from "./wiki-loot";
@@ -29,7 +29,7 @@ export async function itemsByName(db: Tx, names: string[]): Promise<Map<string, 
  * already there). Returns the items whose stats should be read: those never
  * read, or all of them when refresh is set.
  */
-export async function recordLootItems(db: Tx, actor: Actor, mobName: string, loot: LootItem[], { refresh = false } = {}) {
+export async function recordLootItems(db: Tx, actor: Actor, mobName: string, loot: LootItem[], { refresh = false, mobId }: { refresh?: boolean; mobId?: number } = {}) {
   if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change the item list.");
   const toRead: { id: number; name: string; wikiUrl: string }[] = [];
   const added: string[] = [];
@@ -55,6 +55,7 @@ export async function recordLootItems(db: Tx, actor: Actor, mobName: string, loo
           .where(eq(items.id, row.id));
       }
     }
+    if (mobId) await db.insert(mobItems).values({ mobId, itemId: row.id }).onConflictDoNothing();
     const wikiUrl = row.wikiUrl ?? l.url;
     if (refresh || !row.statsFetchedAt || row.statsError) toRead.push({ id: row.id, name: row.name, wikiUrl });
   }
