@@ -115,7 +115,7 @@ export function CharacterAutoSave({
           <input
             type="number"
             min={1}
-            max={100}
+            max={60}
             required
             defaultValue={level ?? ""}
             onChange={(e) => {

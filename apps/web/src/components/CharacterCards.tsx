@@ -43,7 +43,7 @@ export function AddCharacterForm({
         </label>
         <label>
           Level
-          <input name="level" type="number" min={1} max={100} defaultValue={1} required />
+          <input name="level" type="number" min={1} max={60} defaultValue={1} required />
         </label>
         <label>
           Class
@@ -196,7 +196,7 @@ export function CharacterCards({
                         </optgroup>
                       ))}
                     </select>
-                    <input name="value" type="number" min={0} max={1000} required placeholder="Value" aria-label="Skill value" />
+                    <input name="value" type="number" min={0} max={300} required placeholder="Value" aria-label="Skill value" />
                     <Submit className="secondary">Add</Submit>
                   </div>
                 </ActionForm>

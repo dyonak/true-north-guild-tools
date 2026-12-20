@@ -13,8 +13,8 @@ import {
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError, isUniqueViolation } from "./errors";
 
-export const MAX_LEVEL = 100;
-export const MAX_SKILL = 1000;
+export const MAX_LEVEL = 60;
+export const MAX_SKILL = 300;
 const NAME_RE = /^[\p{L}][\p{L}'\- ]{1,30}[\p{L}]$/u;
 
 // ---------------------------------------------------------------------------

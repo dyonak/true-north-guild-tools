@@ -50,11 +50,11 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
         </label>
         <label>
           Level from
-          <input name="minLevel" type="number" min={1} max={100} defaultValue={filters.minLevel ?? ""} />
+          <input name="minLevel" type="number" min={1} max={60} defaultValue={filters.minLevel ?? ""} />
         </label>
         <label>
           to
-          <input name="maxLevel" type="number" min={1} max={100} defaultValue={filters.maxLevel ?? ""} />
+          <input name="maxLevel" type="number" min={1} max={60} defaultValue={filters.maxLevel ?? ""} />
         </label>
         <label>
           Skill
@@ -67,7 +67,7 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
         </label>
         <label>
           at least
-          <input name="minSkill" type="number" min={0} max={1000} defaultValue={filters.minSkill ?? ""} />
+          <input name="minSkill" type="number" min={0} max={300} defaultValue={filters.minSkill ?? ""} />
         </label>
         <label style={{ flexDirection: "row", alignItems: "center" }}>
           <input type="checkbox" name="departed" value="1" defaultChecked={filters.includeDeparted} /> Include departed
