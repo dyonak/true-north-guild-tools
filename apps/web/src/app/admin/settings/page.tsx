@@ -1,12 +1,13 @@
 import { inArray } from "drizzle-orm";
 import { FEATURE_LEVELS } from "@tn/config";
-import { FEATURE_LEVEL_LABEL } from "@tn/core";
+import Link from "next/link";
+import { currentItemImport, FEATURE_LEVEL_LABEL, gameLinkCounts, IMPORT_PAGE_SIZE } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { discordServerInfo, type DiscordChannel, type DiscordRole } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
 import { requireSystemAdmin } from "@/lib/viewer";
-import { saveSettingsAction } from "./actions";
+import { itemImportAction, saveSettingsAction } from "./actions";
 
 const ROLE_LABELS = { applicant: "Applicant", member: "Member", recruiter: "Recruiter", officer: "Officer" } as const;
 
@@ -60,6 +61,59 @@ function ChannelPicker({
   );
 }
 
+type LinkCounts = { total: number; linked: number };
+
+type ImportRow = Awaited<ReturnType<typeof currentItemImport>>;
+
+function WikiDataPanel({ run, linkCounts }: { run: ImportRow; linkCounts: LinkCounts }) {
+  const running = !!run && !run.doneAt;
+  let status: string;
+  if (!run) status = "Not run yet.";
+  else if (run.phase === "links")
+    status = running
+      ? `Filling in game links: ${run.itemsRead} items read, ${run.itemsAdded} links added so far.`
+      : run.lastError
+        ? `Game link pass stopped after ${run.itemsRead} items. ${run.lastError}`
+        : `Game links filled in: ${run.itemsRead} items read, ${run.itemsAdded} links added.`;
+  else if (running)
+    status =
+      run.phase === "items"
+        ? `Reading items: ${run.itemsRead} so far (${run.itemsAdded} new).`
+        : `Items done (${run.itemsRead} read, ${run.itemsAdded} new). Reading drop sources: ${run.offset} drop rows so far (the wiki keeps more than one row for some items), ${run.mobsAdded} new general mobs.`;
+  else if (run.phase === "done")
+    status = `Finished: ${run.itemsRead} items read, ${run.itemsAdded} new, ${run.mobsAdded} new general mobs.`;
+  else status = `Stopped after ${run.itemsRead} items. ${run.lastError ?? ""}`;
+  return (
+    <div className="panel" style={{ marginTop: "2rem" }}>
+      <h2 style={{ marginTop: 0 }}>Wiki data</h2>
+      <div className="row" style={{ alignItems: "center" }}>
+        <strong>Import from the Miraheze wiki</strong>
+        <ActionForm action={itemImportAction}>
+          <input type="hidden" name="op" value={running ? "stop" : "start"} />
+          <Submit className="secondary small">{running ? "Stop" : run ? "Run again" : "Import all items"}</Submit>
+        </ActionForm>
+        {!running ? (
+          <ActionForm action={itemImportAction}>
+            <input type="hidden" name="op" value="links" />
+            <Submit className="secondary small">Fill in game links</Submit>
+          </ActionForm>
+        ) : null}
+      </div>
+      <p className="small" style={{ marginBottom: 0 }}>
+        {status}
+        {running && run.lastError ? <span className="msg error"> Last try failed: {run.lastError} (trying again later)</span> : null}
+      </p>
+      <p className="muted small" style={{ marginBottom: 0 }}>
+        Reads every item, its stats and who drops it from the wiki&apos;s item database, {IMPORT_PAGE_SIZE} at a time, one page every 10
+        to 15 seconds, like someone paging through its ItemSearch. Takes about an hour. Stats already read from an item&apos;s page are
+        kept; new drop sources are added as general mobs. Fill in game links reads only each item&apos;s in-game link ID (about 25 minutes), so the Copy to Game buttons
+        work. {linkCounts.linked} of {linkCounts.total} items have a game link. Browse, search and rescan items on the{" "}
+        <Link href="/items">Items tab</Link>.
+      </p>
+    </div>
+  );
+}
+
 export default async function SettingsPage() {
   const viewer = await requireSystemAdmin();
   const { guild, access } = viewer;
@@ -72,6 +126,7 @@ export default async function SettingsPage() {
   const nameOf = (id: string) => names.find((n) => n.id === id)?.name ?? "not on the roster";
   const canEditPeople = access.isGuildAdmin || access.isSuperAdmin;
   const zones = Intl.supportedValuesOf("timeZone");
+  const [importRun, linkCounts] = await scoped((db) => Promise.all([currentItemImport(db), gameLinkCounts(db)]));
 
   const peopleList = (ids: string[]) =>
     ids.length ? (
@@ -269,6 +324,8 @@ export default async function SettingsPage() {
 
         <Submit>Save settings</Submit>
       </ActionForm>
+
+      <WikiDataPanel run={importRun} linkCounts={linkCounts} />
     </>
   );
 }

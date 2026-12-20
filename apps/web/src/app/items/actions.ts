@@ -5,10 +5,11 @@ import { runAction, str, type ActionState } from "@/lib/action";
 import { scoped } from "@/lib/site";
 import { requireOfficer } from "@/lib/viewer";
 
-/** Rescan: read the item's wiki page again (stats, game link ID, droppers) after a game update. */
+/** Rescan (Guild Leaders and Guild Admins): read the item's wiki page again (stats, game link ID, droppers) after a game update. */
 export async function rescanItemAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireOfficer();
+    if (!v.access.canManageSystem) throw new UserError("Only Guild Leaders and Guild Admins can rescan.");
     const item = await scoped((db) => getItem(db, Number(str(fd, "itemId"))));
     if (!item) throw new UserError("That item isn't on the item list.");
     let page;

@@ -255,7 +255,7 @@ export function itemRescanUrl(item: Pick<Item, "name" | "wikiUrl">) {
  * the page has one, and new droppers are linked.
  */
 export async function applyItemRescan(db: Tx, actor: Actor, itemId: number, page: WikiItemPage) {
-  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can rescan items.");
+  if (!actor.access?.canManageSystem) throw new PermissionError("Only Guild Leaders and Guild Admins can rescan items.");
   const item = await getItem(db, itemId);
   if (!item) throw new UserError("That item isn't on the item list.");
   if (!page.isItem || (!page.info.stats.length && !page.drops.length)) throw new UserError(`The wiki page for ${item.name} didn't have item details to read.`);

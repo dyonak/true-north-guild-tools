@@ -1,11 +1,12 @@
 "use server";
 
 import { FEATURES, type FeatureLevel, type GuildSettings } from "@tn/config";
-import { isFeatureLevel, parseIdList, saveGuildSettings, UserError } from "@tn/core";
+import { isFeatureLevel, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
 import { platformDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { clearRoleCache } from "@/lib/discord";
 import { requireSystemAdmin } from "@/lib/viewer";
+import { scoped } from "@/lib/site";
 
 const CHANNEL_KEYS = ["audit", "timers", "batphone", "raidVoice", "eventCategory", "eventTestCategory", "eventArchive"] as const;
 const ROLE_KEYS = ["applicant", "member", "recruiter", "officer"] as const;
@@ -60,5 +61,22 @@ export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<
     });
     clearRoleCache(v.guild.id);
     return "Settings saved. The bot picks them up within a minute.";
+  }, ["/"]);
+}
+
+export async function itemImportAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireSystemAdmin();
+    const op = str(fd, "op");
+    if (op === "stop") {
+      await scoped((db) => stopItemImport(db, v.actor));
+      return "Stopped the item import.";
+    }
+    if (op === "links") {
+      await scoped((db) => startItemImport(db, v.actor, "links"));
+      return "Started filling in game links. The bot reads the wiki's item list a page of 50 at a time; reload to see progress.";
+    }
+    await scoped((db) => startItemImport(db, v.actor));
+    return "Started. The bot reads the wiki's item list slowly, about one page of 50 items every 10 to 15 seconds; reload to see progress.";
   }, ["/"]);
 }
