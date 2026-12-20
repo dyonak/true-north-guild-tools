@@ -13,13 +13,20 @@ import { computeAccess, durationSince, findMembers, memberSummary, PermissionErr
 import type { BotContext } from "../context";
 
 export const WHO_SELECT_ID = "who:select";
+/** The picker's id when the answer should be posted for everyone. */
+const WHO_SELECT_PUBLIC = `${WHO_SELECT_ID}:public`;
+
+/** The "public" option on /who and /item search: answers are only shown to you unless it's set. */
+export const PUBLIC_OPTION = "public";
+export const PUBLIC_OPTION_TEXT = "Post the answer in the channel for everyone (default: only you see it)";
 
 export const whoCommand = new SlashCommandBuilder()
   .setName("who")
   .setDescription("Look up a guild member by Discord name or character name")
   .addStringOption((o) =>
     o.setName("name").setDescription("Discord display name, handle, or character name").setRequired(true).setAutocomplete(true),
-  );
+  )
+  .addBooleanOption((o) => o.setName(PUBLIC_OPTION).setDescription(PUBLIC_OPTION_TEXT));
 
 /** `dmActor` is who the person is when they use the command in a DM with the bot. */
 function requireRole(ctx: BotContext, interaction: { member: unknown }, dmActor?: Actor) {
@@ -30,15 +37,21 @@ function requireRole(ctx: BotContext, interaction: { member: unknown }, dmActor?
 export async function handleWho(ctx: BotContext, interaction: ChatInputCommandInteraction, dmActor?: Actor) {
   requireRole(ctx, interaction, dmActor);
   const query = interaction.options.getString("name", true);
+  const isPublic = interaction.options.getBoolean(PUBLIC_OPTION) ?? false;
   const matches = await ctx.run((db) => findMembers(db, query));
   if (matches.length === 0) {
     return interaction.reply({ content: `Nobody on the roster matches "${query}".`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
   }
   if (matches.length === 1) {
-    return interaction.reply({ embeds: [await whoEmbed(ctx, matches[0]!.discordId)], allowedMentions: { parse: [] } });
+    return interaction.reply({
+      embeds: [await whoEmbed(ctx, matches[0]!.discordId)],
+      ...(isPublic ? {} : { flags: MessageFlags.Ephemeral }),
+      allowedMentions: { parse: [] },
+    });
   }
+  // The picker itself is only shown to you; a public answer is posted once you pick.
   const menu = new StringSelectMenuBuilder()
-    .setCustomId(WHO_SELECT_ID)
+    .setCustomId(isPublic ? WHO_SELECT_PUBLIC : WHO_SELECT_ID)
     .setPlaceholder(`${matches.length} matches for "${query}"`)
     .addOptions(
       matches.slice(0, 25).map((m) => ({
@@ -58,7 +71,13 @@ export async function handleWho(ctx: BotContext, interaction: ChatInputCommandIn
 export async function handleWhoSelect(ctx: BotContext, interaction: StringSelectMenuInteraction, dmActor?: Actor) {
   requireRole(ctx, interaction, dmActor);
   const id = interaction.values[0]!;
-  await interaction.update({ content: "", components: [], embeds: [await whoEmbed(ctx, id)] });
+  const embed = await whoEmbed(ctx, id);
+  if (interaction.customId === WHO_SELECT_PUBLIC) {
+    await interaction.update({ content: "Posted below.", components: [] });
+    await interaction.followUp({ embeds: [embed], allowedMentions: { parse: [] } });
+    return;
+  }
+  await interaction.update({ content: "", components: [], embeds: [embed] });
 }
 
 export async function whoEmbed(ctx: BotContext, discordId: string) {

@@ -128,3 +128,14 @@ describe("DM commands", () => {
     }
   });
 });
+
+describe("public option", () => {
+  it("/who and /item search answer privately unless public is set", async () => {
+    const { whoCommand } = await import("../src/commands/who");
+    const { itemCommand } = await import("../src/commands/item");
+    const who = whoCommand.toJSON().options!.find((o) => o.name === "public")!;
+    expect(who).toMatchObject({ type: 5, required: false });
+    const search = (itemCommand.toJSON().options![0] as { options: { name: string; type: number }[] }).options.find((o) => o.name === "public")!;
+    expect(search.type).toBe(5);
+  });
+});

@@ -12,6 +12,7 @@ import {
 } from "discord.js";
 import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, itemSiteLinks, type Actor, type ItemDrop, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
 import type { BotContext } from "../context";
+import { PUBLIC_OPTION, PUBLIC_OPTION_TEXT } from "./who";
 
 export const itemCommand = new SlashCommandBuilder()
   .setName("item")
@@ -20,7 +21,8 @@ export const itemCommand = new SlashCommandBuilder()
     s
       .setName("search")
       .setDescription("Show an item's details and stats")
-      .addStringOption((o) => o.setName("item").setDescription("Item name").setRequired(true).setAutocomplete(true)),
+      .addStringOption((o) => o.setName("item").setDescription("Item name").setRequired(true).setAutocomplete(true))
+      .addBooleanOption((o) => o.setName(PUBLIC_OPTION).setDescription(PUBLIC_OPTION_TEXT)),
   );
 
 /** Most droppers listed on the card; the rest are counted. */
@@ -66,12 +68,15 @@ export function itemButtons(item: { id: number; gameLinkId: string | null }) {
   ];
 }
 
-/** Create Game Link: posts the item's chat link in the channel, ready to copy (Discord can't write to the clipboard). */
+/** Create Game Link: replies with the item's chat link, ready to copy (Discord can't write to the clipboard). */
 export async function handleItemButton(ctx: BotContext, interaction: ButtonInteraction) {
   const id = Number(interaction.customId.slice(ITEM_LINK_PREFIX.length));
   const item = await ctx.run((db) => getItem(db, id));
   if (!item?.gameLinkId) throw new UserError("That item has no in-game link.");
+  // Under a card only you can see, the link is only for you too; under a public card it's posted in the channel.
+  const privateCard = interaction.message.flags.has(MessageFlags.Ephemeral);
   await interaction.reply({
+    ...(privateCard ? { flags: MessageFlags.Ephemeral } : {}),
     content: `Game link for **${item.name}** (copy it and paste it into game chat):\n\`\`\`\n${gameLink(item.name, item.gameLinkId)}\n\`\`\``,
     allowedMentions: { parse: [] },
   });
@@ -95,7 +100,13 @@ export async function handleItem(ctx: BotContext, interaction: ChatInputCommandI
   const item = await ctx.run((db) => findItem(db, name));
   if (!item) throw new UserError(`"${name}" isn't on the item list yet. Items are added from mob loot and from /event item add.`);
   const drops = await ctx.run((db) => itemDrops(db, item));
-  await interaction.reply({ embeds: [itemEmbed(item, drops)], components: itemButtons(item), allowedMentions: { parse: [] } });
+  const isPublic = interaction.options.getBoolean(PUBLIC_OPTION) ?? false;
+  await interaction.reply({
+    embeds: [itemEmbed(item, drops)],
+    components: itemButtons(item),
+    ...(isPublic ? {} : { flags: MessageFlags.Ephemeral }),
+    allowedMentions: { parse: [] },
+  });
 }
 
 /** /event item add and /event item delete, in an event's channel or discussion thread. */

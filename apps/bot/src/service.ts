@@ -367,7 +367,7 @@ async function handleDmInteraction(ctx: BotContext, interaction: Interaction, ac
       else throw new UserError("That command only works in the server.");
       return;
     }
-    if (interaction.isStringSelectMenu() && interaction.customId === WHO_SELECT_ID) await handleWhoSelect(ctx, interaction, actor);
+    if (interaction.isStringSelectMenu() && interaction.customId.startsWith(WHO_SELECT_ID)) await handleWhoSelect(ctx, interaction, actor);
     else if (interaction.isButton() && interaction.customId.startsWith(ITEM_LINK_PREFIX)) await handleItemButton(ctx, interaction);
   } catch (err) {
     if (interaction.isAutocomplete()) return interaction.respond([]).catch(() => {});
@@ -409,7 +409,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "event") await handleEvent(ctx, interaction, (id) => events?.redrawSoon(id) ?? Promise.resolve());
       return;
     }
-    if (interaction.isStringSelectMenu() && interaction.customId === WHO_SELECT_ID) {
+    if (interaction.isStringSelectMenu() && interaction.customId.startsWith(WHO_SELECT_ID)) {
       await handleWhoSelect(ctx, interaction);
     }
   } catch (err) {
