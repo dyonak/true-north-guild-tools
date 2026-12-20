@@ -8,7 +8,8 @@ import { items, mobItems, mobs, zones, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import type { Item } from "./items";
-import type { ItemStat } from "./wiki-loot";
+import { mirahezeUrl } from "./item-import";
+import { WIKI_HOSTS, wikiKind, type ItemStat } from "./wiki-loot";
 
 /** The game's classes, as the wikis abbreviate them. */
 export const GAME_CLASSES: [code: string, name: string][] = [
@@ -226,4 +227,39 @@ export async function setItemGameLink(db: Tx, actor: Actor, itemId: number, text
     after: { gameLinkId: id },
   });
   return { item: { ...item, gameLinkId: id }, changed: true };
+}
+
+/** monstersandmemories.wiki's item address part: "Aashir's Journal (Restored)" → "aashirs-journal-restored". */
+export function mmWikiSlug(name: string) {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/['’`]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** mnm-db.com's item id: "Scroll: Polar Alignment: North" → "scroll_polar_alignment_north". */
+export function mnmDbSlug(name: string) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+}
+
+export interface ItemSiteLink {
+  label: "Miraheze Wiki" | "MnM Wiki" | "MnM DB";
+  url: string;
+}
+
+/**
+ * The item's page on each item site, built from its name. A wiki link we
+ * already stored for that wiki wins, since it came from the wiki itself.
+ */
+export function itemSiteLinks(item: { name: string; wikiUrl?: string | null }): ItemSiteLink[] {
+  const stored = item.wikiUrl ? wikiKind(item.wikiUrl) : null;
+  const name = item.name.trim();
+  return [
+    { label: "Miraheze Wiki", url: stored === "miraheze" ? item.wikiUrl! : mirahezeUrl(name) },
+    { label: "MnM Wiki", url: stored === "mmwiki" ? item.wikiUrl! : `https://${WIKI_HOSTS.mmwiki}/items/${mmWikiSlug(name)}` },
+    { label: "MnM DB", url: `https://mnm-db.com/#/item/${encodeURIComponent(mnmDbSlug(name))}` },
+  ];
 }
