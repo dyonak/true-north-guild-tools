@@ -180,7 +180,7 @@ export default async function SettingsPage() {
             New features start Off. Roll them out in steps: Guild Admins only, then Officers, then Everyone. Until Everyone, event
             channels go to the test category and are marked as test events. Item links from Discord: wiki item links posted by
             people in the chosen group are read into the item list, with the mobs that drop them; turning it on also reads the
-            last month of messages once.
+            last month of messages once. Items tab: the searchable item list and item pages on this site.
           </p>
           <div className="row">
             <label>
@@ -196,6 +196,16 @@ export default async function SettingsPage() {
             <label>
               Item links from Discord
               <select name="feature.itemScraping" defaultValue={s.features.itemScraping}>
+                {FEATURE_LEVELS.map((l) => (
+                  <option key={l} value={l}>
+                    {FEATURE_LEVEL_LABEL[l]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Items tab
+              <select name="feature.items" defaultValue={s.features.items}>
                 {FEATURE_LEVELS.map((l) => (
                   <option key={l} value={l}>
                     {FEATURE_LEVEL_LABEL[l]}

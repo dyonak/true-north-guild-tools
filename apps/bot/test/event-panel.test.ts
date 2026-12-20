@@ -87,12 +87,27 @@ describe("item card", () => {
     const { itemEmbed } = await import("../src/commands/item");
     const e = itemEmbed({
       id: 1, name: "Robe of Shifting Sand", wikiUrl: "https://monstersandmemories.wiki/items/robe-of-shifting-sand", imageUrl: null, slot: "Chest",
-      flags: ["MAGIC"], stats: [{ label: "AC", value: "12" }, { label: "INT", value: "+5" }], usableClasses: ["Wizard"], dropSources: ["Lord Ga'Duuz"],
+      flags: ["MAGIC"], stats: [{ label: "AC", value: "12" }, { label: "INT", value: "+5" }], usableClasses: ["Wizard"], dropSources: ["Lord Ga'Duuz"], gameLinkId: null,
       statsFetchedAt: new Date(), statsError: null, createdAt: new Date(), updatedAt: new Date(),
-    }).toJSON();
+    }, [{ name: "Thrallmaster Zladen", zone: "Fallen Pass" }, { name: "Lord Ga'Duuz", zone: null }]).toJSON();
     expect(e.url).toContain("robe-of-shifting-sand");
     expect(e.description).toContain("**Slot:** Chest");
-    expect(e.fields!.map((f) => f.name)).toEqual(["AC", "INT", "Usable by", "Drops from"]);
+    expect(e.fields!.map((f) => f.name)).toEqual(["AC", "INT", "Usable by", "Drops From:"]);
+    expect(e.fields!.at(-1)!.value).toBe("Thrallmaster Zladen (Fallen Pass)\nLord Ga'Duuz");
     expect(e.footer).toBeUndefined();
+  });
+  it("counts droppers past the first 15", async () => {
+    const { dropsText } = await import("../src/commands/item");
+    const drops = Array.from({ length: 20 }, (_, i) => ({ name: `Mob ${i}`, zone: "Zone" }));
+    const text = dropsText(drops);
+    expect(text.split("\n")).toHaveLength(16);
+    expect(text).toContain("…and 5 more");
+  });
+  it("offers Create Game Link only when the in-game link is known", async () => {
+    const { itemButtons } = await import("../src/commands/item");
+    expect(itemButtons({ id: 3, gameLinkId: null })).toEqual([]);
+    const [row] = itemButtons({ id: 3, gameLinkId: "30a7fe570b46f6ee855ebcd8" });
+    const json = row!.toJSON() as { components: { custom_id: string; label: string }[] };
+    expect(json.components[0]).toMatchObject({ custom_id: "item:link:3", label: "Create Game Link" });
   });
 });

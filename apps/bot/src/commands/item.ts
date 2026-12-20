@@ -1,5 +1,16 @@
-import { EmbedBuilder, MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ChatInputCommandInteraction, type GuildMember } from "discord.js";
-import { addEventLoot, eventForChannel, findItem, itemByUrl, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  MessageFlags,
+  SlashCommandBuilder,
+  type AutocompleteInteraction,
+  type ButtonInteraction,
+  type ChatInputCommandInteraction,
+  type GuildMember,
+} from "discord.js";
+import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, type ItemDrop, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
 import type { BotContext } from "../context";
 
 export const itemCommand = new SlashCommandBuilder()
@@ -12,8 +23,25 @@ export const itemCommand = new SlashCommandBuilder()
       .addStringOption((o) => o.setName("item").setDescription("Item name").setRequired(true).setAutocomplete(true)),
   );
 
+/** Most droppers listed on the card; the rest are counted. */
+const MAX_DROPS_SHOWN = 15;
+
+/** The "Drops from" lines: "Thrallmaster Zladen (Fallen Pass)", raid mobs first. */
+export function dropsText(drops: Pick<ItemDrop, "name" | "zone">[]) {
+  const lines: string[] = [];
+  let used = 0;
+  for (const d of drops.slice(0, MAX_DROPS_SHOWN)) {
+    const line = formatDrop(d);
+    if (used + line.length + 1 > 1000) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  const more = drops.length - lines.length;
+  return lines.join("\n") + (more > 0 ? `\n…and ${more} more` : "");
+}
+
 /** A clean card for one item: slot, flags, stats, who can use it, where it drops. */
-export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>>) {
+export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>>, drops?: Pick<ItemDrop, "name" | "zone">[]) {
   const embed = new EmbedBuilder().setTitle(item.name.slice(0, 256)).setColor(0xd4a72c);
   if (item.wikiUrl) embed.setURL(item.wikiUrl);
   if (item.imageUrl) embed.setThumbnail(item.imageUrl);
@@ -21,9 +49,32 @@ export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>
   if (top.length) embed.setDescription(top.join("\n"));
   for (const st of item.stats.slice(0, 18)) embed.addFields({ name: st.label.slice(0, 256) || "\u200b", value: st.value.slice(0, 1024) || "—", inline: true });
   if (item.usableClasses?.length) embed.addFields({ name: "Usable by", value: item.usableClasses.join(", ").slice(0, 1024) });
-  if (item.dropSources?.length) embed.addFields({ name: "Drops from", value: item.dropSources.join(", ").slice(0, 1024) });
+  const dropList = drops ?? (item.dropSources ?? []).map((name) => ({ name, zone: null }));
+  if (dropList.length) embed.addFields({ name: "Drops From:", value: dropsText(dropList) });
   if (!item.stats.length && !item.slot) embed.setFooter({ text: item.statsError ? `Stats couldn't be read: ${item.statsError}`.slice(0, 2048) : "No stats read from the wiki yet." });
   return embed;
+}
+
+/** Buttons under an item card: Create Game Link, when the item's in-game link is known. */
+export const ITEM_LINK_PREFIX = "item:link:";
+export function itemButtons(item: { id: number; gameLinkId: string | null }) {
+  if (!item.gameLinkId) return [];
+  return [
+    new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(`${ITEM_LINK_PREFIX}${item.id}`).setLabel("Create Game Link").setEmoji("📋").setStyle(ButtonStyle.Secondary),
+    ),
+  ];
+}
+
+/** Create Game Link: posts the item's chat link in the channel, ready to copy (Discord can't write to the clipboard). */
+export async function handleItemButton(ctx: BotContext, interaction: ButtonInteraction) {
+  const id = Number(interaction.customId.slice(ITEM_LINK_PREFIX.length));
+  const item = await ctx.run((db) => getItem(db, id));
+  if (!item?.gameLinkId) throw new UserError("That item has no in-game link.");
+  await interaction.reply({
+    content: `Game link for **${item.name}** (copy it and paste it into game chat):\n\`\`\`\n${gameLink(item.name, item.gameLinkId)}\n\`\`\``,
+    allowedMentions: { parse: [] },
+  });
 }
 
 async function eventHere(ctx: BotContext, channelId: string) {
@@ -43,7 +94,8 @@ export async function handleItem(ctx: BotContext, interaction: ChatInputCommandI
   const name = interaction.options.getString("item", true);
   const item = await ctx.run((db) => findItem(db, name));
   if (!item) throw new UserError(`"${name}" isn't on the item list yet. Items are added from mob loot and from /event item add.`);
-  await interaction.reply({ embeds: [itemEmbed(item)], allowedMentions: { parse: [] } });
+  const drops = await ctx.run((db) => itemDrops(db, item));
+  await interaction.reply({ embeds: [itemEmbed(item, drops)], components: itemButtons(item), allowedMentions: { parse: [] } });
 }
 
 /** /event item add and /event item delete, in an event's channel or discussion thread. */

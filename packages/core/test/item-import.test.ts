@@ -41,7 +41,10 @@ describe("reading the wiki's item database", () => {
         { label: "Race", value: "ALL" },
       ],
       usableClasses: ["ALL"],
+      gameLinkId: null,
     });
+    expect(itemInfoFromRow({ ...CHAIN, item_link_id: "30A7FE570B46F6EE855EBCD8" }).gameLinkId).toBe("30a7fe570b46f6ee855ebcd8");
+    expect(itemInfoFromRow({ ...CHAIN, item_link_id: "not an id" }).gameLinkId).toBeNull();
     const dagger = itemInfoFromRow(DAGGER);
     expect(dagger.slot).toBe("PRIMARY SECONDARY");
     expect(dagger.stats.slice(1, 6)).toEqual([
@@ -111,13 +114,14 @@ describe("the one-time item import", () => {
     expect(await dueItemImport(db)).toBeUndefined(); // waits before the next request
     job = await due();
     expect(job).toMatchObject({ phase: "items", offset: 50, itemsRead: 50, itemsAdded: 50 });
-    await applyImportPage(db, job, [CHAIN, DAGGER]);
+    await applyImportPage(db, job, [{ ...CHAIN, item_link_id: "12331f1850ee94625029bc27" }, DAGGER]);
     job = await due();
     expect(job).toMatchObject({ phase: "drops", offset: 0, itemsRead: 52, itemsAdded: 51 });
     expect(nextImportQuery(job)).toContain("bucket('itemsinformation')");
 
     const [chain] = await db.select().from(items).where(eq(items.id, kept!.id));
     expect(chain!.stats).toEqual([{ label: "AC", value: "12" }]);
+    expect(chain!.gameLinkId).toBe("12331f1850ee94625029bc27");
     expect(chain!.wikiUrl).toBe("https://monstersandmemories.wiki/items/chain-of-the-construct");
     const [dagger] = await db.select().from(items).where(eq(items.name, "Albury's Arming Dagger"));
     expect(dagger).toMatchObject({ slot: "PRIMARY SECONDARY", flags: ["MAGIC"], wikiUrl: "https://monstersandmemories.miraheze.org/wiki/Albury's_Arming_Dagger" });

@@ -1,0 +1,123 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { auditLog, items, mobItems, type Db } from "@tn/db";
+import {
+  addMob,
+  formatDrop,
+  gameLink,
+  getItem,
+  itemClassCodes,
+  itemDrops,
+  itemRaceCodes,
+  itemStatNumbers,
+  linkDroppers,
+  listItemRows,
+  mmWikiGameLinkId,
+  parseGameLinkId,
+  saveItemInfo,
+  setItemGameLink,
+} from "../src/index";
+import { actorFor, guildDb, setupDb, teardownDb } from "./helpers";
+
+describe("item list helpers", () => {
+  it("reads class and race codes from either wiki's wording", () => {
+    expect(itemClassCodes({ usableClasses: ["Fighter", "Shadow Knight"], stats: [] })).toEqual(["FTR", "SHD"]);
+    expect(itemClassCodes({ usableClasses: ["ARC", "BRD"], stats: [] })).toEqual(["ARC", "BRD"]);
+    expect(itemClassCodes({ usableClasses: [], stats: [{ label: "Class", value: "FTR INQ PAL" }] })).toEqual(["FTR", "INQ", "PAL"]);
+    expect(itemClassCodes({ usableClasses: ["ALL"], stats: [] })).toBe("all");
+    expect(itemClassCodes({ usableClasses: null, stats: [] })).toEqual([]);
+    expect(itemRaceCodes({ stats: [{ label: "Race", value: "ALL" }] })).toBe("all");
+    expect(itemRaceCodes({ stats: [{ label: "Race", value: "HUM ELF DEF" }] })).toEqual(["HUM", "ELF", "DEF"]);
+    expect(itemRaceCodes({ stats: [{ label: "Races", value: "Wood Elf, Var'nai" }] })).toEqual(["ELF", "VRN"]);
+  });
+
+  it("turns stats into numbers for sorting, whatever the wiki calls them", () => {
+    expect(
+      itemStatNumbers([
+        { label: "Weapon DMG", value: "32" },
+        { label: "ATK Delay", value: "37" },
+        { label: "STR", value: "+18" },
+        { label: "SV Fire", value: "-5" },
+        { label: "Haste", value: "20%" },
+        { label: "Weight", value: "14.0" },
+        { label: "Class", value: "ALL" },
+      ]),
+    ).toEqual({ dmg: 32, delay: 37, str: 18, fr: -5, haste: 20 });
+  });
+
+  it("builds and reads the game's chat link", () => {
+    expect(gameLink("Mirage", "30A7FE570B46F6EE855EBCD8")).toBe('<a href="item|30a7fe570b46f6ee855ebcd8">[Mirage]</a>');
+    expect(parseGameLinkId('<a link="item|befad0738412063bd8fe5bd7|x">[Thing]</a>')).toBe("befad0738412063bd8fe5bd7");
+    expect(parseGameLinkId('<a href="item|befad0738412063bd8fe5bd7">[Thing]</a>')).toBe("befad0738412063bd8fe5bd7");
+    expect(parseGameLinkId(" BEFAD0738412063BD8FE5BD7 ")).toBe("befad0738412063bd8fe5bd7");
+    expect(parseGameLinkId("[Thing]")).toBeNull();
+    expect(formatDrop({ name: "Thrallmaster Zladen", zone: "Fallen Pass" })).toBe("Thrallmaster Zladen (Fallen Pass)");
+    expect(formatDrop({ name: "A rat", zone: null })).toBe("A rat");
+  });
+
+  it("finds the item's own link ID in a monstersandmemories.wiki page", () => {
+    const page = `<script>window.__d = "{\\"item\\":{\\"id\\":\\"mirage\\",\\"item_name\\":\\"Mirage\\",\\"item_link_id\\":\\"30a7fe570b46f6ee855ebcd8\\"},\\"similar\\":[{\\"item\\":{\\"id\\":\\"x\\",\\"item_link_id\\":\\"ffffffffffffffffffffffff\\"}}]}"</script>`;
+    expect(mmWikiGameLinkId(page)).toBe("30a7fe570b46f6ee855ebcd8");
+    expect(mmWikiGameLinkId(`{"item":{"id":"y","item_link_id":""},"other":{"item_link_id":"ffffffffffffffffffffffff"}}`)).toBeNull();
+  });
+});
+
+const officer = actorFor("300000000000000001", ["officer"], "Olive");
+const member = actorFor("300000000000000002", ["member"], "Ann");
+
+let db: Db;
+beforeEach(async () => {
+  db = await setupDb();
+});
+afterAll(teardownDb);
+
+describe("the Items tab and item pages", () => {
+  it("lists every item with codes and stat numbers", async () => {
+    const [a] = await db.insert(items).values({ name: "zebra hide" }).returning();
+    const [b] = await db.insert(items).values({ name: "Amber Ring" }).returning();
+    await saveItemInfo(db, b!.id, {
+      info: { slot: "FINGER", flags: ["MAGIC"], stats: [{ label: "AC", value: "3" }, { label: "Class", value: "ALL" }, { label: "Race", value: "HUM GNM" }], usableClasses: ["ALL"] },
+    });
+    const rows = await listItemRows(db);
+    expect(rows.map((r) => r.name)).toEqual(["Amber Ring", "zebra hide"]);
+    expect(rows[0]).toMatchObject({ id: b!.id, slot: "FINGER", flags: ["MAGIC"], classes: "all", races: ["HUM", "GNM"], n: { ac: 3 } });
+    expect(rows[1]).toMatchObject({ id: a!.id, classes: [], races: [], n: {}, stats: [] });
+  });
+
+  it("lists droppers with zones, raid mobs first, plus older drop names", async () => {
+    const [item] = await db.insert(items).values({ name: "Amulet of Loyalty", dropSources: ["Old Name"] }).returning();
+    await linkDroppers(db, item!.id, [
+      { name: "A goblin", url: "https://monstersandmemories.miraheze.org/wiki/A_goblin", zone: null },
+      { name: "Thrallmaster Zladen", url: "https://monstersandmemories.miraheze.org/wiki/Thrallmaster_Zladen", zone: { name: "Fallen Pass", url: "https://x.test/zone" } },
+    ]);
+    const raid = await addMob(db, officer, { name: "Lady Elana Torvald" });
+    await db.insert(mobItems).values({ mobId: raid.id, itemId: item!.id });
+    const fresh = (await getItem(db, item!.id))!;
+    const drops = await itemDrops(db, fresh);
+    expect(drops.map((d) => [d.name, d.zone, d.raid])).toEqual([
+      ["Lady Elana Torvald", null, true],
+      ["A goblin", null, false],
+      ["Thrallmaster Zladen", "Fallen Pass", false],
+      ["Old Name", null, false],
+    ]);
+    // Another guild's mobs stay out; it sees only the item's drop names.
+    expect((await itemDrops(await guildDb(2), fresh)).map((d) => [d.name, d.mobId])).toEqual([["Old Name", null], ["A goblin", null], ["Thrallmaster Zladen", null]]);
+  });
+
+  it("officers set and clear an item's in-game link, with an audit entry", async () => {
+    const [item] = await db.insert(items).values({ name: "Mirage" }).returning();
+    await expect(setItemGameLink(db, member, item!.id, "30a7fe570b46f6ee855ebcd8")).rejects.toThrow(/Only officers/);
+    await expect(setItemGameLink(db, officer, item!.id, "[Mirage]")).rejects.toThrow(/Paste the item's link/);
+    await expect(setItemGameLink(db, officer, 9999, "")).rejects.toThrow(/isn't on the item list/);
+    const r = await setItemGameLink(db, officer, item!.id, '<a link="item|30A7FE570B46F6EE855EBCD8|0">[Mirage]</a>');
+    expect(r).toMatchObject({ changed: true, item: { gameLinkId: "30a7fe570b46f6ee855ebcd8" } });
+    expect((await setItemGameLink(db, officer, item!.id, "30a7fe570b46f6ee855ebcd8")).changed).toBe(false);
+    await setItemGameLink(db, officer, item!.id, "");
+    expect((await getItem(db, item!.id))!.gameLinkId).toBeNull();
+    const audit = await db.select().from(auditLog).where(eq(auditLog.entityType, "item"));
+    expect(audit.map((a) => [a.action, a.type, a.summary])).toEqual([
+      ["item.game_link_set", "event", "Olive set the in-game link for Mirage"],
+      ["item.game_link_cleared", "event", "Olive cleared the in-game link for Mirage"],
+    ]);
+  });
+});

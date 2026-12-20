@@ -141,6 +141,13 @@
       "when": 1797788252399,
       "tag": "0019_item_import",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797789954606,
+      "tag": "0020_item_game_link",
+      "breakpoints": true
     }
   ]
 }

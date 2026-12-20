@@ -276,6 +276,8 @@ export interface ItemInfo {
   flags: string[];
   stats: ItemStat[];
   usableClasses: string[];
+  /** The in-game link ID, when the page gives one. */
+  gameLinkId?: string | null;
 }
 
 /** Text pieces between tags, with React's <!-- --> separators removed and "Label:" joined to its value. */
@@ -364,7 +366,21 @@ export function parseMmWikiItem(html: string): ItemInfo {
     const names = text(who[1]!).split(/\s*,\s*/).filter(Boolean);
     if (names.length) info.usableClasses = names;
   }
+  info.gameLinkId = mmWikiGameLinkId(html);
   return info;
+}
+
+/**
+ * The page's own item_link_id, from the data the page is built with (the
+ * item's record starts {"id":"<slug>","item_name":...}; linked items come later).
+ */
+export function mmWikiGameLinkId(html: string): string | null {
+  const start = html.search(/\\?"item\\?":\{\\?"id\\?":/);
+  if (start < 0) return null;
+  // The first item_link_id after that is the item's own (it may be empty).
+  const m = /\\?"item_link_id\\?":\\?"([^"\\]*)\\?"/.exec(html.slice(start, start + 4000));
+  const id = m?.[1] ?? "";
+  return /^[0-9a-fA-F]{24}$/.test(id) ? id.toLowerCase() : null;
 }
 
 /**
