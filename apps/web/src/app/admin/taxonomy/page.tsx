@@ -9,7 +9,6 @@ import {
   listClassGroups,
   listEventTypes,
   itemsByName,
-  listItems,
   listMobs,
   mobDrops,
   mobTimerHours,
@@ -26,7 +25,6 @@ import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
 import { RaidIcon } from "@/components/RaidIcon";
 import { ItemLink } from "@/components/ItemLink";
-import { rescanItemAction } from "@/app/items/actions";
 import {
   addClassGroupAction,
   addEntryAction,
@@ -653,7 +651,8 @@ function ItemImportPanel({ run, linkCounts }: { run: ImportRow; linkCounts: Link
         Reads every item, its stats and who drops it from the wiki&apos;s item database, {IMPORT_PAGE_SIZE} at a time, one page every 10
         to 15 seconds, like someone paging through its ItemSearch. Takes about an hour. Stats already read from an item&apos;s page are
         kept; new drop sources are added as general mobs. Fill in game links reads only each item&apos;s in-game link ID (about 25 minutes), so the Copy to Game buttons
-        work. {linkCounts.linked} of {linkCounts.total} items have a game link.
+        work. {linkCounts.linked} of {linkCounts.total} items have a game link. Browse, search and rescan items on the{" "}
+        <Link href="/items">Items tab</Link>.
       </p>
     </div>
   );
@@ -693,83 +692,6 @@ function Pager({ sp, param, page, total, anchor }: { sp: SP; param: string; page
 
 type LinkCounts = { total: number; linked: number };
 
-function ItemsSection({ items, importRun, linkCounts, sp }: { items: Item[]; importRun: ImportRow; linkCounts: LinkCounts; sp: SP }) {
-  const query = sp.items ?? "";
-  if (!items.length)
-    return (
-      <>
-        <ItemImportPanel run={importRun} linkCounts={linkCounts} />
-        <p className="muted">No items yet. Items are added when a mob&apos;s loot is read from the wiki or someone links an item in Discord.</p>
-      </>
-    );
-  const q = query.trim().toLowerCase();
-  const matching = q ? items.filter((i) => i.name.toLowerCase().includes(q)) : items;
-  const page = pageOf(sp.ip, matching.length);
-  const shown = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  return (
-    <>
-    <ItemImportPanel run={importRun} linkCounts={linkCounts} />
-    <form method="get" className="row" style={{ margin: "0.5rem 0" }} id="items-list">
-      <input type="hidden" name="tab" value="raids" />
-      <input name="items" defaultValue={query} placeholder="Find an item" aria-label="Find an item" />
-      <button type="submit" className="secondary small">Search</button>
-      <span className="muted small">{`${matching.length} item${matching.length === 1 ? "" : "s"}`}</span>
-    </form>
-    <Pager sp={sp} param="ip" page={page} total={matching.length} anchor="items-list" />
-    <div className="panel">
-      <table className="items">
-        <thead>
-          <tr>
-            <th>Item</th>
-            <th>Slot</th>
-            <th>Stats</th>
-            <th>Classes</th>
-            <th>Dropped by</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((i) => (
-            <tr key={i.id}>
-              <td className="nowrap">
-                <ItemLink name={i.name} url={i.wikiUrl} item={i} />
-                {i.flags?.length ? <div className="muted small">{i.flags.join(" ")}</div> : null}
-              </td>
-              <td className="small">{i.slot ?? ""}</td>
-              <td className="small">
-                {i.stats.length ? (
-                  i.stats
-                    .filter((s) => !/^(slot|class|classes|race|races)$/i.test(s.label))
-                    .map((s) => `${s.label}: ${s.value}`)
-                    .join(" · ")
-                ) : i.statsError ? (
-                  <span className="msg error">Couldn&apos;t read: {i.statsError}</span>
-                ) : (
-                  <span className="muted">not read yet</span>
-                )}
-              </td>
-              <td className="small">{i.usableClasses?.join(", ") ?? ""}</td>
-              <td className="small">{i.dropSources?.join(", ") ?? ""}</td>
-              <td className="nowrap">
-                <ActionForm action={rescanItemAction}>
-                  <input type="hidden" name="itemId" value={i.id} />
-                  <Submit className="secondary small">Rescan</Submit>
-                </ActionForm>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <Pager sp={sp} param="ip" page={page} total={matching.length} anchor="items-list" />
-      <p className="muted small">
-        Items come from raid mobs&apos; loot, item links posted in Discord, and the Miraheze import. Rescan reads an item&apos;s wiki page again
-        (stats, game link and who drops it) after a game update.
-      </p>
-    </div>
-    </>
-  );
-}
-
 /** A collapsible Taxonomy section, closed until opened. */
 function Fold({ title, count, open, children }: { title: string; count?: number; open?: boolean; children: React.ReactNode }) {
   return (
@@ -803,11 +725,12 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
   const mobs = allMobs.filter((m) => m.kind === "raid");
   const generalMobs = allMobs.filter((m) => m.kind === "general");
   // Each tab reads only what it shows: the whole item list is only needed on Raids & Events.
+  // Raid mobs' loot gets item cards; the full item list lives on the Items tab.
+  const lootNames = [...new Set(mobs.flatMap((m) => m.loot.map((l) => l.name)))];
   const raids =
     tab === "raids"
-      ? await scoped((db) => Promise.all([listItems(db), currentItemImport(db), gameLinkCounts(db)]))
+      ? await scoped((db) => Promise.all([currentItemImport(db), gameLinkCounts(db), itemsByName(db, lootNames)]))
       : null;
-  const items = raids?.[0] ?? [];
   const general = tab === "general" ? generalMobsPage(generalMobs, sp) : null;
   const [drops, queue, history, pageItems] =
     tab === "general" && general
@@ -818,7 +741,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
         })
       : [new Map() as Drops, null, null, new Map<string, Item>()];
   const scrapeStatus: ScrapeStatus | null = queue && { queue, history, level: viewer.guild.settings.features.itemScraping };
-  const itemMap = tab === "raids" ? new Map(items.map((i) => [i.name, i])) : pageItems;
+  const itemMap = tab === "raids" ? raids![2] : pageItems;
   return (
     <>
       <h1>Taxonomy</h1>
@@ -835,9 +758,8 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
           <Fold title="Raid mobs" count={mobs.filter((m) => m.active).length}>
             <MobsSection mobs={mobs} itemMap={itemMap} />
           </Fold>
-          <Fold title="Items" count={items.length} open={!!sp.items || !!sp.ip}>
-            <ItemsSection items={items} importRun={raids![1]} linkCounts={raids![2]} sp={sp} />
-          </Fold>
+          <h2>Items</h2>
+          <ItemImportPanel run={raids![0]} linkCounts={raids![1]} />
           {events ? (
             <>
               <Fold title="Event types" count={types.filter((t) => t.active).length}>
