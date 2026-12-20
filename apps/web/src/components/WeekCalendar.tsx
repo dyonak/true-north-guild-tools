@@ -25,6 +25,8 @@ export interface CalendarItem {
   status?: string;
   test?: boolean;
   repeats?: boolean;
+  /** A coming week of a repeating event: shown on the calendar, not made yet. */
+  upcoming?: boolean;
   typeName?: string | null;
   mobName?: string | null;
   description?: string | null;
@@ -201,7 +203,7 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
                       key={it.key}
                       role="button"
                       tabIndex={0}
-                      className={`cal-item ${it.kind}${it.test ? " test" : ""}${it.editHref ? " has-edit" : ""}`}
+                      className={`cal-item ${it.kind}${it.upcoming ? " upcoming" : ""}${it.test ? " test" : ""}${it.editHref ? " has-edit" : ""}`}
                       style={{ top, height: height - 2, left: `calc(${(col / cols) * 100}% + 2px)`, width: `calc(${100 / cols}% - 4px)` }}
                       onClick={() => setOpen(it)}
                       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(it)}
@@ -250,6 +252,7 @@ function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () =>
           {it.status ? <span className="badge">{it.status}</span> : null}
           {it.test ? <span className="badge">test</span> : null}
           {it.repeats ? <span className="badge">weekly</span> : null}
+          {it.upcoming ? <span className="badge">coming week</span> : null}
         </p>
         <dl className="modal-facts">
           <dt>When</dt>
@@ -332,6 +335,8 @@ function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () =>
             <a className="button" href={it.href} target="_blank" rel="noreferrer">
               View in Discord
             </a>
+          ) : it.upcoming ? (
+            <span className="muted small">This week&apos;s event, its signups and Discord channel are made when the week before starts.</span>
           ) : (
             <span className="muted small">The Discord channel isn&apos;t made yet.</span>
           )}

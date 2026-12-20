@@ -237,6 +237,7 @@ input.hours { width: 7rem; }
 .cal-col.today { background-color: rgba(91, 155, 213, 0.06); }
 .cal-item { position: absolute; box-sizing: border-box; overflow: hidden; cursor: pointer; background: var(--panel-2); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 5px; padding: 0.15rem 0.35rem; font-size: 0.78rem; line-height: 1.2; display: flex; flex-direction: column; }
 .cal-item.discord { border-left-color: #5865f2; }
+.cal-item.upcoming { border-style: dashed; opacity: 0.75; }
 .cal-item.test { border-style: dashed; }
 .cal-time { color: var(--muted); font-size: 0.72rem; }
 .cal-title { font-weight: 600; overflow-wrap: anywhere; }

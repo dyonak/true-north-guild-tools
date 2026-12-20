@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ne, sql } from "drizzle-orm";
-import { canCreateEvents, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
+import { canCreateEvents, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, projectedOccurrences, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
 import { eventSignups } from "@tn/db";
 import { WeekCalendar, type CalendarItem } from "@/components/WeekCalendar";
 import { discordChannelUrl, discordScheduledEvents } from "@/lib/discord-server";
@@ -24,7 +24,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const to = new Date(new Date(`${week}T00:00:00Z`).getTime() + 9 * DAY);
   const canCreate = canCreateEvents(viewer.access);
 
-  const [rows, counts, types, mobs, groups, discord] = await Promise.all([
+  const [rows, counts, types, mobs, groups, discord, upcoming] = await Promise.all([
     scoped((db) => listEventsBetween(db, from, to)),
     scoped((db) =>
       db
@@ -37,6 +37,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     scoped((db) => listMobs(db, { includeInactive: true })),
     scoped((db) => listClassGroups(db, { includeInactive: true, allEvents: true })),
     discordScheduledEvents(guild, from, to),
+    scoped((db) => projectedOccurrences(db, from, to, guild.timezone)),
   ]);
   const sum = (eventId: number, pick: (c: (typeof counts)[number]) => boolean) => counts.filter((c) => c.eventId === eventId && pick(c)).reduce((a, c) => a + c.n, 0);
   // Test events (made before the switch reached Everyone) are only for officers and Guild Admins.
@@ -69,6 +70,26 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       })),
       editHref: canEditEvent(viewer.access, viewer.discordId, e) && e.status !== "archived" ? `/schedule/${e.id}` : undefined,
     })),
+    // Coming weeks of repeating events: shown here only; each is made for real when the week before starts.
+    ...upcoming
+      .filter((u) => !u.testMode || viewer.access.isOfficer || viewer.access.isGuildAdmin || viewer.access.isSuperAdmin)
+      .map((u) => ({
+        key: `p${u.seriesId}-${u.startAt.getTime()}`,
+        title: u.title,
+        start: u.startAt.toISOString(),
+        href: null,
+        kind: "event" as const,
+        upcoming: true,
+        test: u.testMode,
+        repeats: true,
+        typeName: types.find((t) => t.id === u.typeId)?.name ?? null,
+        mobName: mobs.find((m) => m.id === u.mobId)?.name ?? null,
+        description: u.description || null,
+        imageUrl: u.imageId ? `/api/event-image/${u.imageId}` : null,
+        cap: u.signupCap,
+        minLevel: u.minLevel,
+        editHref: canEditEvent(viewer.access, viewer.discordId, { createdBy: u.createdBy }) ? `/schedule/${u.fromEventId}` : undefined,
+      })),
     // A Discord event the bot made for one of our events is the same event: show it once.
     ...discord.events.filter((d) => !ownDiscordIds.has(d.discordId)).map((d) => ({
       key: `d${d.id}`,
