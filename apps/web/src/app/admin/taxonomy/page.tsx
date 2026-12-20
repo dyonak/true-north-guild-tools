@@ -8,6 +8,7 @@ import {
   listCatalog,
   listClassGroups,
   listEventTypes,
+  itemsByName,
   listItems,
   listMobs,
   mobDrops,
@@ -25,6 +26,7 @@ import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
 import { RaidIcon } from "@/components/RaidIcon";
 import { ItemLink } from "@/components/ItemLink";
+import { rescanItemAction } from "@/app/items/actions";
 import {
   addClassGroupAction,
   addEntryAction,
@@ -402,6 +404,12 @@ function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
         {!mob.active ? <span className="badge">retired</span> : null}
         {timerText(mob) ? <span className="badge">{timerText(mob)}</span> : null}
         <ZoneName mob={mob} />
+        {mob.wikiUrl ? (
+          <ActionForm action={refreshMobLootAction}>
+            <input type="hidden" name="id" value={mob.id} />
+            <Submit className="secondary small">Rescan</Submit>
+          </ActionForm>
+        ) : null}
         <span className="muted small">
           {mob.wikiUrl ? (mob.lootFetchedAt ? `${mob.loot.length} loot item${mob.loot.length === 1 ? "" : "s"} from the wiki` : "loot not read yet") : "no wiki link"}
         </span>
@@ -423,12 +431,6 @@ function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
           </div>
         </ActionForm>
         <div className="row" style={{ marginTop: "0.5rem" }}>
-          {mob.wikiUrl ? (
-            <ActionForm action={refreshMobLootAction}>
-              <input type="hidden" name="id" value={mob.id} />
-              <Submit className="secondary small">Refresh loot</Submit>
-            </ActionForm>
-          ) : null}
           <ActionForm action={updateMobAction}>
             <input type="hidden" name="id" value={mob.id} />
             <input type="hidden" name="active" value={mob.active ? "0" : "1"} />
@@ -458,8 +460,30 @@ function ZoneName({ mob }: { mob: Mob }) {
 type Drops = Awaited<ReturnType<typeof mobDrops>>;
 type ScrapeStatus = { queue: { waiting: number; failed: number }; history: Awaited<ReturnType<typeof historyScanStatus>>; level: string };
 
-function GeneralMobsSection({ mobs, drops, itemMap, status }: { mobs: Mob[]; drops: Drops; itemMap: Map<string, Item>; status: ScrapeStatus }) {
-  const sorted = [...mobs].sort((a, b) => (a.zoneName ?? "~").localeCompare(b.zoneName ?? "~") || a.name.localeCompare(b.name));
+/** The general mobs on this page of the list (search by mob or zone name), sorted by zone then name. */
+function generalMobsPage(mobs: Mob[], sp: SP) {
+  const q = (sp.gq ?? "").trim().toLowerCase();
+  const sorted = mobs
+    .filter((m) => !q || m.name.toLowerCase().includes(q) || (m.zoneName ?? "").toLowerCase().includes(q))
+    .sort((a, b) => (a.zoneName ?? "~").localeCompare(b.zoneName ?? "~") || a.name.localeCompare(b.name));
+  const page = pageOf(sp.gp, sorted.length);
+  return { total: sorted.length, page, shown: sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) };
+}
+
+function GeneralMobsSection({
+  list,
+  drops,
+  itemMap,
+  status,
+  sp,
+}: {
+  list: ReturnType<typeof generalMobsPage>;
+  drops: Drops;
+  itemMap: Map<string, Item>;
+  status: ScrapeStatus;
+  sp: SP;
+}) {
+  const { total, page, shown } = list;
   return (
     <>
       <div className="panel">
@@ -483,7 +507,14 @@ function GeneralMobsSection({ mobs, drops, itemMap, status }: { mobs: Mob[]; dro
           )}
         </p>
       </div>
-      {sorted.length ? (
+      <form method="get" className="row" style={{ margin: "0.5rem 0" }} id="general-mobs">
+        <input type="hidden" name="tab" value="general" />
+        <input name="gq" defaultValue={sp.gq ?? ""} placeholder="Find a mob or zone" aria-label="Find a mob or zone" />
+        <button type="submit" className="secondary small">Search</button>
+        <span className="muted small">{`${total} mob${total === 1 ? "" : "s"}`}</span>
+      </form>
+      <Pager sp={sp} param="gp" page={page} total={total} anchor="general-mobs" />
+      {shown.length ? (
         <div className="panel">
           <table className="items">
             <thead>
@@ -495,7 +526,7 @@ function GeneralMobsSection({ mobs, drops, itemMap, status }: { mobs: Mob[]; dro
               </tr>
             </thead>
             <tbody>
-              {sorted.map((m) => (
+              {shown.map((m) => (
                 <tr key={m.id}>
                   <td className="nowrap">
                     {m.wikiUrl ? (
@@ -520,6 +551,12 @@ function GeneralMobsSection({ mobs, drops, itemMap, status }: { mobs: Mob[]; dro
                   </td>
                   <td className="nowrap">
                     <div className="row">
+                      {m.wikiUrl ? (
+                        <ActionForm action={refreshMobLootAction}>
+                          <input type="hidden" name="id" value={m.id} />
+                          <Submit className="secondary small">Rescan</Submit>
+                        </ActionForm>
+                      ) : null}
                       <ActionForm action={upgradeMobAction}>
                         <input type="hidden" name="id" value={m.id} />
                         <Submit className="secondary small">Upgrade to raid mob</Submit>
@@ -535,9 +572,10 @@ function GeneralMobsSection({ mobs, drops, itemMap, status }: { mobs: Mob[]; dro
               ))}
             </tbody>
           </table>
+          <Pager sp={sp} param="gp" page={page} total={total} anchor="general-mobs" />
         </div>
       ) : (
-        <p className="muted">No general mobs yet.</p>
+        <p className="muted">{sp.gq ? "No general mobs match." : "No general mobs yet."}</p>
       )}
     </>
   );
@@ -563,7 +601,7 @@ function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item
         </ActionForm>
         <p className="muted small">
           Link a mob&apos;s page on monstersandmemories.wiki or monstersandmemories.miraheze.org and its loot is read from the
-          page when you save, along with the zone it spawns in. Use Refresh loot after the wiki changes. Respawn and variance are optional; mobs with a respawn time will
+          page when you save, along with the zone it spawns in. Use Rescan after a game update changes the wiki. Respawn and variance are optional; mobs with a respawn time will
           appear on the timers page. Events can be tied to a mob.
         </p>
       </div>
@@ -621,11 +659,42 @@ function ItemImportPanel({ run, linkCounts }: { run: ImportRow; linkCounts: Link
   );
 }
 
-const ITEMS_SHOWN = 100;
+const PAGE_SIZE = 100;
+
+type SP = Record<string, string | undefined>;
+
+/** Page number from the address (1-based), kept within range. */
+function pageOf(raw: string | undefined, total: number) {
+  const n = Math.floor(Number(raw));
+  const last = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, last) : 1;
+}
+
+/** Previous / next page links that keep the rest of the address (tab, searches, the other list's page). */
+function Pager({ sp, param, page, total, anchor }: { sp: SP; param: string; page: number; total: number; anchor: string }) {
+  const last = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (last <= 1) return null;
+  const href = (p: number) => {
+    const q = new URLSearchParams(Object.entries(sp).filter((e): e is [string, string] => !!e[1]));
+    if (p > 1) q.set(param, String(p));
+    else q.delete(param);
+    return `?${q.toString()}#${anchor}`;
+  };
+  return (
+    <div className="row pager" style={{ alignItems: "center", margin: "0.5rem 0" }}>
+      {page > 1 ? <Link href={href(page - 1)} className="button secondary small">← Previous</Link> : <span className="button secondary small disabled">← Previous</span>}
+      <span className="muted small">
+        Page {page} of {last} · {(page - 1) * PAGE_SIZE + 1}–{Math.min(total, page * PAGE_SIZE)} of {total}
+      </span>
+      {page < last ? <Link href={href(page + 1)} className="button secondary small">Next →</Link> : <span className="button secondary small disabled">Next →</span>}
+    </div>
+  );
+}
 
 type LinkCounts = { total: number; linked: number };
 
-function ItemsSection({ items, importRun, linkCounts, query }: { items: Item[]; importRun: ImportRow; linkCounts: LinkCounts; query: string }) {
+function ItemsSection({ items, importRun, linkCounts, sp }: { items: Item[]; importRun: ImportRow; linkCounts: LinkCounts; sp: SP }) {
+  const query = sp.items ?? "";
   if (!items.length)
     return (
       <>
@@ -635,18 +704,18 @@ function ItemsSection({ items, importRun, linkCounts, query }: { items: Item[]; 
     );
   const q = query.trim().toLowerCase();
   const matching = q ? items.filter((i) => i.name.toLowerCase().includes(q)) : items;
-  const shown = matching.slice(0, ITEMS_SHOWN);
+  const page = pageOf(sp.ip, matching.length);
+  const shown = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   return (
     <>
     <ItemImportPanel run={importRun} linkCounts={linkCounts} />
-    <form method="get" className="row" style={{ margin: "0.5rem 0" }}>
+    <form method="get" className="row" style={{ margin: "0.5rem 0" }} id="items-list">
       <input type="hidden" name="tab" value="raids" />
       <input name="items" defaultValue={query} placeholder="Find an item" aria-label="Find an item" />
       <button type="submit" className="secondary small">Search</button>
-      <span className="muted small">
-        {matching.length > shown.length ? `Showing ${shown.length} of ${matching.length}` : `${matching.length} item${matching.length === 1 ? "" : "s"}`}
-      </span>
+      <span className="muted small">{`${matching.length} item${matching.length === 1 ? "" : "s"}`}</span>
     </form>
+    <Pager sp={sp} param="ip" page={page} total={matching.length} anchor="items-list" />
     <div className="panel">
       <table className="items">
         <thead>
@@ -656,6 +725,7 @@ function ItemsSection({ items, importRun, linkCounts, query }: { items: Item[]; 
             <th>Stats</th>
             <th>Classes</th>
             <th>Dropped by</th>
+            <th></th>
           </tr>
         </thead>
         <tbody>
@@ -680,13 +750,20 @@ function ItemsSection({ items, importRun, linkCounts, query }: { items: Item[]; 
               </td>
               <td className="small">{i.usableClasses?.join(", ") ?? ""}</td>
               <td className="small">{i.dropSources?.join(", ") ?? ""}</td>
+              <td className="nowrap">
+                <ActionForm action={rescanItemAction}>
+                  <input type="hidden" name="itemId" value={i.id} />
+                  <Submit className="secondary small">Rescan</Submit>
+                </ActionForm>
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+      <Pager sp={sp} param="ip" page={page} total={matching.length} anchor="items-list" />
       <p className="muted small">
-        Items come from raid mobs&apos; loot, item links posted in Discord, and the Miraheze import. Stats are read from each item&apos;s wiki page;
-        use Refresh loot on a mob to read them again.
+        Items come from raid mobs&apos; loot, item links posted in Discord, and the Miraheze import. Rescan reads an item&apos;s wiki page again
+        (stats, game link and who drops it) after a game update.
       </p>
     </div>
     </>
@@ -710,29 +787,38 @@ function Fold({ title, count, open, children }: { title: string; count?: number;
 
 type Tab = "raids" | "general";
 
-export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ tab?: string; items?: string }> }) {
+export default async function CatalogPage({ searchParams }: { searchParams: Promise<SP> }) {
   const viewer = await requireOfficer();
   const sp = await searchParams;
   const tab: Tab = sp.tab === "general" ? "general" : "raids";
   const events = featureEnabled(viewer.guild.settings, "events", viewer.access);
-  const [catalog, groups, types, allMobs, items, drops, queue, history, importRun, linkCounts] = await scoped((db) =>
+  const [catalog, groups, types, allMobs] = await scoped((db) =>
     Promise.all([
       listCatalog(db, { includeInactive: true }),
       listClassGroups(db, { includeInactive: true }),
       listEventTypes(db, { includeInactive: true }),
       listMobs(db, { includeInactive: true }),
-      listItems(db),
-      mobDrops(db),
-      scrapeQueueStatus(db),
-      historyScanStatus(db),
-      currentItemImport(db),
-      gameLinkCounts(db),
     ]),
   );
   const mobs = allMobs.filter((m) => m.kind === "raid");
   const generalMobs = allMobs.filter((m) => m.kind === "general");
-  const scrapeStatus: ScrapeStatus = { queue, history, level: viewer.guild.settings.features.itemScraping };
-  const itemMap = new Map(items.map((i) => [i.name, i]));
+  // Each tab reads only what it shows: the whole item list is only needed on Raids & Events.
+  const raids =
+    tab === "raids"
+      ? await scoped((db) => Promise.all([listItems(db), currentItemImport(db), gameLinkCounts(db)]))
+      : null;
+  const items = raids?.[0] ?? [];
+  const general = tab === "general" ? generalMobsPage(generalMobs, sp) : null;
+  const [drops, queue, history, pageItems] =
+    tab === "general" && general
+      ? await scoped(async (db) => {
+          const d = await mobDrops(db);
+          const names = [...new Set(general.shown.flatMap((m) => (d.get(m.id) ?? []).map((i) => i.name)))];
+          return Promise.all([d, scrapeQueueStatus(db), historyScanStatus(db), itemsByName(db, names)]);
+        })
+      : [new Map() as Drops, null, null, new Map<string, Item>()];
+  const scrapeStatus: ScrapeStatus | null = queue && { queue, history, level: viewer.guild.settings.features.itemScraping };
+  const itemMap = tab === "raids" ? new Map(items.map((i) => [i.name, i])) : pageItems;
   return (
     <>
       <h1>Taxonomy</h1>
@@ -749,8 +835,8 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
           <Fold title="Raid mobs" count={mobs.filter((m) => m.active).length}>
             <MobsSection mobs={mobs} itemMap={itemMap} />
           </Fold>
-          <Fold title="Items" count={items.length} open={!!sp.items}>
-            <ItemsSection items={items} importRun={importRun} linkCounts={linkCounts} query={sp.items ?? ""} />
+          <Fold title="Items" count={items.length} open={!!sp.items || !!sp.ip}>
+            <ItemsSection items={items} importRun={raids![1]} linkCounts={raids![2]} sp={sp} />
           </Fold>
           {events ? (
             <>
@@ -767,8 +853,8 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
         </>
       ) : (
         <>
-          <Fold title="General mobs" count={generalMobs.filter((m) => m.active).length}>
-            <GeneralMobsSection mobs={generalMobs} drops={drops} itemMap={itemMap} status={scrapeStatus} />
+          <Fold title="General mobs" count={generalMobs.filter((m) => m.active).length} open={!!sp.gq || !!sp.gp}>
+            <GeneralMobsSection list={general!} drops={drops} itemMap={itemMap} status={scrapeStatus!} sp={sp} />
           </Fold>
           <Fold title="Classes & races">
             <div className="grid-2">

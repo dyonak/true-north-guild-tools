@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { auditLog, items, mobItems, type Db } from "@tn/db";
 import {
   addMob,
+  applyItemRescan,
+  itemRescanUrl,
   formatDrop,
   gameLink,
   getItem,
@@ -120,5 +122,28 @@ describe("the Items tab and item pages", () => {
     ]);
     // Another guild's mobs stay out; it sees only the item's drop names.
     expect((await itemDrops(await guildDb(2), fresh)).map((d) => [d.name, d.mobId])).toEqual([["Old Name", null], ["A goblin", null], ["Thrallmaster Zladen", null]]);
+  });
+});
+
+describe("rescanning an item", () => {
+  it("officers replace stats, update the game link and link new droppers", async () => {
+    const [item] = await db.insert(items).values({ name: "Mirage", wikiUrl: "https://monstersandmemories.wiki/items/mirage", gameLinkId: "aaaaaaaaaaaaaaaaaaaaaaaa" }).returning();
+    await saveItemInfo(db, item!.id, { info: { slot: "PRIMARY", flags: [], stats: [{ label: "STR", value: "+10" }], usableClasses: [] } });
+    const page = {
+      name: "Mirage",
+      isItem: true,
+      info: { slot: "PRIMARY", flags: ["MAGIC"], stats: [{ label: "STR", value: "+18" }], usableClasses: ["Fighter"], gameLinkId: "30a7fe570b46f6ee855ebcd8" },
+      drops: [{ name: "Thrallmaster Zladen", url: "https://monstersandmemories.wiki/npcs/thrallmaster-zladen", zone: { name: "Fallen Pass", url: "https://x.test/z" } }],
+    };
+    await expect(applyItemRescan(db, member, item!.id, page)).rejects.toThrow(/Only officers/);
+    await expect(applyItemRescan(db, officer, item!.id, { ...page, isItem: false })).rejects.toThrow(/didn't have item details/);
+    const r = await applyItemRescan(db, officer, item!.id, page);
+    expect(r).toMatchObject({ stats: 1, droppers: 1, mobsAdded: 1 });
+    const fresh = (await getItem(db, item!.id))!;
+    expect(fresh).toMatchObject({ flags: ["MAGIC"], stats: [{ label: "STR", value: "+18" }], gameLinkId: "30a7fe570b46f6ee855ebcd8" });
+    expect((await itemDrops(db, fresh)).map(formatDrop)).toEqual(["Thrallmaster Zladen (Fallen Pass)"]);
+    const [audit] = await db.select().from(auditLog).where(eq(auditLog.action, "item.rescanned"));
+    expect(audit!.summary).toBe("Olive rescanned Mirage from the wiki (1 stat, 1 dropper, 1 new general mob)");
+    expect(itemRescanUrl({ name: "No Link", wikiUrl: null })).toBe("https://monstersandmemories.miraheze.org/wiki/No_Link");
   });
 });

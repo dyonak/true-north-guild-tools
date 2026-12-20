@@ -1,14 +1,16 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { gameLink, getItem, itemDrops, itemSiteLinks } from "@tn/core";
+import { ActionForm, Submit } from "@/components/ActionForm";
 import { CopyGameLink } from "@/components/CopyGameLink";
 import { ItemCard } from "@/components/ItemLink";
 import { RaidIcon } from "@/components/RaidIcon";
 import { scoped } from "@/lib/site";
 import { requireItems } from "@/lib/viewer";
+import { rescanItemAction } from "../actions";
 
 export default async function ItemPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireItems();
+  const viewer = await requireItems();
   const { id } = await params;
   const item = await scoped((db) => getItem(db, Number(id)));
   if (!item) notFound();
@@ -22,7 +24,15 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
       </p>
       <div className="item-top">
         <h1>{item.name}</h1>
-        <CopyGameLink link={link} />
+        <div className="row" style={{ alignItems: "center" }}>
+          {viewer.access.isOfficer ? (
+            <ActionForm action={rescanItemAction} className="rescan">
+              <input type="hidden" name="itemId" value={item.id} />
+              <Submit className="secondary">Rescan</Submit>
+            </ActionForm>
+          ) : null}
+          <CopyGameLink link={link} />
+        </div>
       </div>
 
       <div className="item-grid">
