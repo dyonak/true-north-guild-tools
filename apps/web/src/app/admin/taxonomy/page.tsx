@@ -386,7 +386,7 @@ function timerText(mob: Mob) {
   return `Respawn ${t.respawn}h${t.variance ? ` ± ${t.variance}h` : ""}`;
 }
 
-function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
+function MobCard({ mob, itemMap, canRescan }: { mob: Mob; itemMap: Map<string, Item>; canRescan: boolean }) {
   return (
     <div className="panel mob">
       <div className="row" style={{ alignItems: "center" }}>
@@ -402,7 +402,7 @@ function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
         {!mob.active ? <span className="badge">retired</span> : null}
         {timerText(mob) ? <span className="badge">{timerText(mob)}</span> : null}
         <ZoneName mob={mob} />
-        {mob.wikiUrl ? (
+        {mob.wikiUrl && canRescan ? (
           <ActionForm action={refreshMobLootAction}>
             <input type="hidden" name="id" value={mob.id} />
             <Submit className="secondary small">Rescan</Submit>
@@ -474,7 +474,9 @@ function GeneralMobsSection({
   itemMap,
   status,
   sp,
+  canRescan,
 }: {
+  canRescan: boolean;
   list: ReturnType<typeof generalMobsPage>;
   drops: Drops;
   itemMap: Map<string, Item>;
@@ -549,7 +551,7 @@ function GeneralMobsSection({
                   </td>
                   <td className="nowrap">
                     <div className="row">
-                      {m.wikiUrl ? (
+                      {m.wikiUrl && canRescan ? (
                         <ActionForm action={refreshMobLootAction}>
                           <input type="hidden" name="id" value={m.id} />
                           <Submit className="secondary small">Rescan</Submit>
@@ -579,7 +581,7 @@ function GeneralMobsSection({
   );
 }
 
-function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item> }) {
+function MobsSection({ mobs, itemMap, canRescan }: { mobs: Mob[]; itemMap: Map<string, Item>; canRescan: boolean }) {
   return (
     <>
       <div className="panel">
@@ -599,11 +601,11 @@ function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item
         </ActionForm>
         <p className="muted small">
           Link a mob&apos;s page on monstersandmemories.wiki or monstersandmemories.miraheze.org and its loot is read from the
-          page when you save, along with the zone it spawns in. Use Rescan after a game update changes the wiki. Respawn and variance are optional; mobs with a respawn time will
+          page when you save, along with the zone it spawns in. Guild Leaders and Guild Admins can use Rescan after a game update changes the wiki. Respawn and variance are optional; mobs with a respawn time will
           appear on the timers page. Events can be tied to a mob.
         </p>
       </div>
-      {mobs.length ? mobs.map((m) => <MobCard key={m.id} mob={m} itemMap={itemMap} />) : <p className="muted">No mobs yet.</p>}
+      {mobs.length ? mobs.map((m) => <MobCard key={m.id} mob={m} itemMap={itemMap} canRescan={canRescan} />) : <p className="muted">No mobs yet.</p>}
     </>
   );
 }
@@ -756,7 +758,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
       {tab === "raids" ? (
         <>
           <Fold title="Raid mobs" count={mobs.filter((m) => m.active).length}>
-            <MobsSection mobs={mobs} itemMap={itemMap} />
+            <MobsSection mobs={mobs} itemMap={itemMap} canRescan={viewer.access.canManageSystem} />
           </Fold>
           <h2>Items</h2>
           <ItemImportPanel run={raids![0]} linkCounts={raids![1]} />
@@ -776,7 +778,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
       ) : (
         <>
           <Fold title="General mobs" count={generalMobs.filter((m) => m.active).length} open={!!sp.gq || !!sp.gp}>
-            <GeneralMobsSection list={general!} drops={drops} itemMap={itemMap} status={scrapeStatus!} sp={sp} />
+            <GeneralMobsSection list={general!} drops={drops} itemMap={itemMap} status={scrapeStatus!} sp={sp} canRescan={viewer.access.canManageSystem} />
           </Fold>
           <Fold title="Classes & races">
             <div className="grid-2">

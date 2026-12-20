@@ -84,6 +84,7 @@ describe("item list helpers", () => {
 
 const officer = actorFor("300000000000000001", ["officer"], "Olive");
 const member = actorFor("300000000000000002", ["member"], "Ann");
+const leader = actorFor("900000000000000001", ["member"], "Lee"); // a Guild Leader in the test settings
 
 let db: Db;
 beforeEach(async () => {
@@ -135,15 +136,16 @@ describe("rescanning an item", () => {
       info: { slot: "PRIMARY", flags: ["MAGIC"], stats: [{ label: "STR", value: "+18" }], usableClasses: ["Fighter"], gameLinkId: "30a7fe570b46f6ee855ebcd8" },
       drops: [{ name: "Thrallmaster Zladen", url: "https://monstersandmemories.wiki/npcs/thrallmaster-zladen", zone: { name: "Fallen Pass", url: "https://x.test/z" } }],
     };
-    await expect(applyItemRescan(db, member, item!.id, page)).rejects.toThrow(/Only officers/);
-    await expect(applyItemRescan(db, officer, item!.id, { ...page, isItem: false })).rejects.toThrow(/didn't have item details/);
-    const r = await applyItemRescan(db, officer, item!.id, page);
+    await expect(applyItemRescan(db, member, item!.id, page)).rejects.toThrow(/Only Guild Leaders and Guild Admins/);
+    await expect(applyItemRescan(db, officer, item!.id, page)).rejects.toThrow(/Only Guild Leaders and Guild Admins/);
+    await expect(applyItemRescan(db, leader, item!.id, { ...page, isItem: false })).rejects.toThrow(/didn't have item details/);
+    const r = await applyItemRescan(db, leader, item!.id, page);
     expect(r).toMatchObject({ stats: 1, droppers: 1, mobsAdded: 1 });
     const fresh = (await getItem(db, item!.id))!;
     expect(fresh).toMatchObject({ flags: ["MAGIC"], stats: [{ label: "STR", value: "+18" }], gameLinkId: "30a7fe570b46f6ee855ebcd8" });
     expect((await itemDrops(db, fresh)).map(formatDrop)).toEqual(["Thrallmaster Zladen (Fallen Pass)"]);
     const [audit] = await db.select().from(auditLog).where(eq(auditLog.action, "item.rescanned"));
-    expect(audit!.summary).toBe("Olive rescanned Mirage from the wiki (1 stat, 1 dropper, 1 new general mob)");
+    expect(audit!.summary).toBe("Lee rescanned Mirage from the wiki (1 stat, 1 dropper, 1 new general mob)");
     expect(itemRescanUrl({ name: "No Link", wikiUrl: null })).toBe("https://monstersandmemories.miraheze.org/wiki/No_Link");
   });
 });

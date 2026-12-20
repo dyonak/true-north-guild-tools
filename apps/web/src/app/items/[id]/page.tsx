@@ -25,7 +25,7 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
       <div className="item-top">
         <h1>{item.name}</h1>
         <div className="row" style={{ alignItems: "center" }}>
-          {viewer.access.isOfficer ? (
+          {viewer.access.canManageSystem ? (
             <ActionForm action={rescanItemAction} className="rescan">
               <input type="hidden" name="itemId" value={item.id} />
               <Submit className="secondary">Rescan</Submit>

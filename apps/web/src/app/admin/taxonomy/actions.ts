@@ -211,9 +211,11 @@ export async function updateMobAction(_: ActionState, fd: FormData): Promise<Act
   }, ["/"]);
 }
 
+/** Rescan a mob's loot and zone: Guild Leaders and Guild Admins only. */
 export async function refreshMobLootAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireOfficer();
+    if (!v.access.canManageSystem) throw new UserError("Only Guild Leaders and Guild Admins can rescan.");
     const mob = await scoped((db) => getMob(db, Number(str(fd, "id"))));
     if (!mob) throw new UserError("That mob no longer exists.");
     if (!mob.wikiUrl) throw new UserError(`${mob.name} has no wiki link.`);
