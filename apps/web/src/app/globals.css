@@ -282,3 +282,4 @@ input.hours { width: 7rem; }
 .copy-game { display: inline-flex; gap: 0.4rem; align-items: center; }
 .item-side > .panel:last-child { margin-bottom: 0; }
 .links-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+.button.disabled { opacity: 0.4; pointer-events: none; }

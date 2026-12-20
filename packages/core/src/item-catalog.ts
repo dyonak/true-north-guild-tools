@@ -7,9 +7,10 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { items, mobItems, mobs, zones, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import type { Item } from "./items";
+import { saveItemInfo, type Item } from "./items";
+import { linkDroppers } from "./scrape";
 import { mirahezeUrl } from "./item-import";
-import { WIKI_HOSTS, wikiKind, type ItemStat } from "./wiki-loot";
+import { WIKI_HOSTS, wikiKind, type ItemStat, type WikiItemPage } from "./wiki-loot";
 
 /** The game's classes, as the wikis abbreviate them. */
 export const GAME_CLASSES: [code: string, name: string][] = [
@@ -241,4 +242,33 @@ export function itemSiteLinks(item: { name: string; wikiUrl?: string | null }): 
     { label: "MnM Wiki", url: stored === "mmwiki" ? item.wikiUrl! : `https://${WIKI_HOSTS.mmwiki}/items/${mmWikiSlug(name)}` },
     { label: "MnM DB", url: `https://mnm-db.com/#/item/${encodeURIComponent(mnmDbSlug(name))}` },
   ];
+}
+
+/** Where an item is read from on a rescan: its stored wiki link, else its Miraheze page by name. */
+export function itemRescanUrl(item: Pick<Item, "name" | "wikiUrl">) {
+  return item.wikiUrl && wikiKind(item.wikiUrl) ? item.wikiUrl : mirahezeUrl(item.name);
+}
+
+/**
+ * Stores a fresh read of an item's wiki page (an officer's Rescan): stats,
+ * flags and classes replace what was kept, the game link ID is updated when
+ * the page has one, and new droppers are linked.
+ */
+export async function applyItemRescan(db: Tx, actor: Actor, itemId: number, page: WikiItemPage) {
+  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can rescan items.");
+  const item = await getItem(db, itemId);
+  if (!item) throw new UserError("That item isn't on the item list.");
+  if (!page.isItem || (!page.info.stats.length && !page.drops.length)) throw new UserError(`The wiki page for ${item.name} didn't have item details to read.`);
+  await saveItemInfo(db, item.id, { info: page.info });
+  const { added, linked } = await linkDroppers(db, item.id, page.drops);
+  await recordAudit(db, actor, {
+    type: "event",
+    action: "item.rescanned",
+    summary: `${actor.name} rescanned ${item.name} from the wiki (${page.info.stats.length} stat${page.info.stats.length === 1 ? "" : "s"}, ${linked.length} dropper${linked.length === 1 ? "" : "s"}${added.length ? `, ${added.length} new general mob${added.length === 1 ? "" : "s"}` : ""})`,
+    entityType: "item",
+    entityId: item.id,
+    before: { stats: item.stats, gameLinkId: item.gameLinkId },
+    after: { stats: page.info.stats, gameLinkId: page.info.gameLinkId ?? item.gameLinkId },
+  });
+  return { item, stats: page.info.stats.length, droppers: linked.length, mobsAdded: added.length };
 }
