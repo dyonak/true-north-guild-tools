@@ -1,7 +1,4 @@
 import {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   EmbedBuilder,
   MessageFlags,
   SlashCommandBuilder,
@@ -52,21 +49,15 @@ export function itemEmbed(item: NonNullable<Awaited<ReturnType<typeof findItem>>
   if (item.usableClasses?.length) embed.addFields({ name: "Usable by", value: item.usableClasses.join(", ").slice(0, 1024) });
   const dropList = drops ?? (item.dropSources ?? []).map((name) => ({ name, zone: null }));
   if (dropList.length) embed.addFields({ name: "Drops From:", value: dropsText(dropList) });
+  // The chat link, ready to copy and paste in game.
+  if (item.gameLinkId) embed.addFields({ name: "Game Link", value: `\`\`\`\n${gameLink(item.name, item.gameLinkId)}\n\`\`\``.slice(0, 1024) });
   embed.addFields({ name: "Links", value: itemSiteLinks(item).map((l) => `[${l.label}](${l.url})`).join(" · ") });
   if (!item.stats.length && !item.slot) embed.setFooter({ text: item.statsError ? `Stats couldn't be read: ${item.statsError}`.slice(0, 2048) : "No stats read from the wiki yet." });
   return embed;
 }
 
-/** Buttons under an item card: Create Game Link, when the item's in-game link is known. */
+/** The old Create Game Link button's id prefix (cards now show the link in a code block); still answered on cards posted before. */
 export const ITEM_LINK_PREFIX = "item:link:";
-export function itemButtons(item: { id: number; gameLinkId: string | null }) {
-  if (!item.gameLinkId) return [];
-  return [
-    new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`${ITEM_LINK_PREFIX}${item.id}`).setLabel("Create Game Link").setEmoji("📋").setStyle(ButtonStyle.Secondary),
-    ),
-  ];
-}
 
 /** Create Game Link: replies with the item's chat link, ready to copy (Discord can't write to the clipboard). */
 export async function handleItemButton(ctx: BotContext, interaction: ButtonInteraction) {
@@ -103,7 +94,6 @@ export async function handleItem(ctx: BotContext, interaction: ChatInputCommandI
   const isPublic = interaction.options.getBoolean(PUBLIC_OPTION) ?? false;
   await interaction.reply({
     embeds: [itemEmbed(item, drops)],
-    components: itemButtons(item),
     ...(isPublic ? {} : { flags: MessageFlags.Ephemeral }),
     allowedMentions: { parse: [] },
   });
