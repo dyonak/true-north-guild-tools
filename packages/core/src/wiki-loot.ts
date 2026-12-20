@@ -433,3 +433,19 @@ export async function fetchWikiItem(wikiUrl: string): Promise<WikiItemPage> {
   }
   throw new UserError(`Item pages can only be read from ${WIKI_HOSTS.mmwiki} or ${WIKI_HOSTS.miraheze}.`);
 }
+
+/**
+ * One page of rows from the Miraheze wiki's item database (its Bucket API, the
+ * same call its ItemSearch page makes). maxlag asks the wiki to refuse when its
+ * servers are behind, so we back off instead of adding load.
+ */
+export async function fetchBucketRows(query: string): Promise<Record<string, unknown>[]> {
+  const api = `https://${WIKI_HOSTS.miraheze}/w/api.php?action=bucket&format=json&formatversion=2&maxlag=5&query=${encodeURIComponent(query)}`;
+  const body = JSON.parse(await get(api)) as { bucket?: Record<string, unknown>[]; error?: string | { code?: string; info?: string } };
+  if (body.error) {
+    const e = typeof body.error === "string" ? { info: body.error } : body.error;
+    if (e.code === "maxlag") throw new UserError("The wiki is busy right now.");
+    throw new UserError(`The wiki refused the item query: ${e.info ?? e.code ?? "unknown error"}`);
+  }
+  return Array.isArray(body.bucket) ? body.bucket : [];
+}

@@ -541,6 +541,29 @@ export const historyScans = pgTable(
   (t) => [primaryKey({ columns: [t.guildId, t.channelId] })],
 );
 
+/**
+ * The one-time import of the whole item list from the Miraheze wiki's item
+ * database (the same data its ItemSearch page pages through, 50 at a time).
+ * Phase "items" reads items and stats, then "drops" reads who drops them.
+ * offset is how far it has got, so a restart carries on.
+ */
+export const itemImports = pgTable("item_imports", {
+  id: serial("id").primaryKey(),
+  guildId: guildId(),
+  phase: text("phase").$type<"items" | "drops" | "done">().notNull().default("items"),
+  offset: integer("offset").notNull().default(0),
+  nextAt: ts("next_at").notNull().defaultNow(),
+  itemsRead: integer("items_read").notNull().default(0),
+  itemsAdded: integer("items_added").notNull().default(0),
+  mobsAdded: integer("mobs_added").notNull().default(0),
+  failures: integer("failures").notNull().default(0),
+  lastError: text("last_error"),
+  startedBy: discordId("started_by"),
+  startedByName: text("started_by_name"),
+  createdAt: createdAt(),
+  doneAt: ts("done_at"),
+});
+
 export const MOB_KINDS = ["raid", "general"] as const;
 export type MobKind = (typeof MOB_KINDS)[number];
 
@@ -932,6 +955,7 @@ export const GUILD_TABLES = [
   "mob_items",
   "wiki_scrapes",
   "history_scans",
+  "item_imports",
   "event_templates",
   "event_series",
   "events",
