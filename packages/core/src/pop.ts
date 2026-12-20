@@ -26,7 +26,7 @@ export async function suggestMobs(db: Tx, text: string, limit = 25, { timed = fa
   return db
     .select({ id: mobs.id, name: mobs.name })
     .from(mobs)
-    .where(and(eq(mobs.active, true), q ? ilike(mobs.name, `%${q}%`) : undefined, timed ? isNotNull(mobs.respawnMinutes) : undefined))
+    .where(and(eq(mobs.active, true), eq(mobs.kind, "raid"), q ? ilike(mobs.name, `%${q}%`) : undefined, timed ? isNotNull(mobs.respawnMinutes) : undefined))
     .orderBy(sql`case when lower(${mobs.name}) like ${`${q.toLowerCase()}%`} then 0 else 1 end`, mobs.name)
     .limit(limit);
 }
@@ -35,7 +35,7 @@ async function mobByName(db: Tx, name: string) {
   const [mob] = await db
     .select()
     .from(mobs)
-    .where(and(eq(mobs.active, true), sql`lower(${mobs.name}) = ${name.trim().toLowerCase()}`))
+    .where(and(eq(mobs.active, true), eq(mobs.kind, "raid"), sql`lower(${mobs.name}) = ${name.trim().toLowerCase()}`))
     .limit(1);
   if (!mob) throw new UserError(`There's no mob called ${name.trim()}. Officers add mobs in Admin > Taxonomy.`);
   return mob;

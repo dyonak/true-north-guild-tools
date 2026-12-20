@@ -291,7 +291,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
             started={ev.status !== "scheduled"}
             timezone={guild.timezone}
             types={types}
-            mobs={mobs}
+            mobs={mobs.filter((m) => m.kind === "raid" && (m.active || m.id === ev.mobId))}
             groups={groups}
             classList={catalog.classes}
             defaultReminder={guild.settings.events.reminderMinutes}

@@ -1,10 +1,11 @@
-import { asc, eq, sql } from "drizzle-orm";
-import { mobs, type Tx } from "@tn/db";
+import { and, asc, eq, sql } from "drizzle-orm";
+import { items, mobItems, mobs, zones, type MobKind, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
-import { fetchMobLoot, wikiKind, WIKI_HOSTS, type LootItem } from "./wiki-loot";
+import { saveMobZone } from "./scrape";
+import { fetchMobPage, wikiKind, WIKI_HOSTS, type LootItem, type WikiRef } from "./wiki-loot";
 
-export type Mob = typeof mobs.$inferSelect & { loot: LootItem[] };
+export type Mob = typeof mobs.$inferSelect & { loot: LootItem[]; zoneName: string | null; zoneUrl: string | null };
 
 function requireOfficer(actor: Actor) {
   if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change the mob list.");
@@ -33,22 +34,60 @@ export function cleanMobWikiUrl(raw: string | null | undefined): string | null {
   return url.toString();
 }
 
-function asMob(r: typeof mobs.$inferSelect): Mob {
-  return { ...r, loot: Array.isArray(r.loot) ? (r.loot as LootItem[]) : [] };
+function asMob(r: { mob: typeof mobs.$inferSelect; zoneName: string | null; zoneUrl: string | null }): Mob {
+  return { ...r.mob, loot: Array.isArray(r.mob.loot) ? (r.mob.loot as LootItem[]) : [], zoneName: r.zoneName, zoneUrl: r.zoneUrl };
 }
 
-export async function listMobs(db: Tx, { includeInactive = false } = {}): Promise<Mob[]> {
-  const rows = await db
-    .select()
-    .from(mobs)
-    .where(includeInactive ? undefined : eq(mobs.active, true))
+function selectMobs(db: Tx) {
+  return db.select({ mob: mobs, zoneName: zones.name, zoneUrl: zones.wikiUrl }).from(mobs).leftJoin(zones, eq(zones.id, mobs.zoneId));
+}
+
+/** Mobs by name. `kind` keeps only raid mobs (the officers' list, with timers and events) or general mobs. */
+export async function listMobs(db: Tx, { includeInactive = false, kind }: { includeInactive?: boolean; kind?: MobKind } = {}): Promise<Mob[]> {
+  const rows = await selectMobs(db)
+    .where(and(includeInactive ? undefined : eq(mobs.active, true), kind ? eq(mobs.kind, kind) : undefined))
     .orderBy(asc(sql`lower(${mobs.name})`));
   return rows.map(asMob);
 }
 
 export async function getMob(db: Tx, id: number): Promise<Mob | undefined> {
-  const [r] = await db.select().from(mobs).where(eq(mobs.id, id));
+  const [r] = await selectMobs(db).where(eq(mobs.id, id));
   return r ? asMob(r) : undefined;
+}
+
+/** Items each mob drops, from the item list (mob id → items by name). */
+export async function mobDrops(db: Tx): Promise<Map<number, { id: number; name: string; wikiUrl: string | null }[]>> {
+  const rows = await db
+    .select({ mobId: mobItems.mobId, id: items.id, name: items.name, wikiUrl: items.wikiUrl })
+    .from(mobItems)
+    .innerJoin(items, eq(items.id, mobItems.itemId))
+    .orderBy(asc(sql`lower(${items.name})`));
+  const out = new Map<number, { id: number; name: string; wikiUrl: string | null }[]>();
+  for (const r of rows) {
+    const list = out.get(r.mobId) ?? [];
+    list.push({ id: r.id, name: r.name, wikiUrl: r.wikiUrl });
+    out.set(r.mobId, list);
+  }
+  return out;
+}
+
+/** Turns a general mob (added from an item's droppers) into a raid mob, so it gets timers and can be tied to events. */
+export async function upgradeMob(db: Tx, actor: Actor, id: number) {
+  requireOfficer(actor);
+  const mob = await getMob(db, id);
+  if (!mob) throw new UserError("That mob no longer exists.");
+  if (mob.kind === "raid") throw new UserError(`${mob.name} is already a raid mob.`);
+  await db.update(mobs).set({ kind: "raid", updatedAt: new Date() }).where(eq(mobs.id, id));
+  await recordAudit(db, actor, {
+    type: "event",
+    action: "mob.upgraded",
+    summary: `${actor.name} upgraded ${mob.name} to a raid mob`,
+    entityType: "mob",
+    entityId: id,
+    before: { kind: "general" },
+    after: { kind: "raid" },
+  });
+  return { ...mob, kind: "raid" as const };
 }
 
 async function nameTaken(db: Tx, name: string, exceptId?: number) {
@@ -96,7 +135,7 @@ export async function addMob(db: Tx, actor: Actor, input: { name: string; wikiUr
   try {
     const [row] = await db.insert(mobs).values({ name, wikiUrl, ...timer }).returning();
     await recordAudit(db, actor, { type: "event", action: "mob.added", summary: `${actor.name} added the mob ${name}`, entityType: "mob", entityId: row!.id, after: { name, wikiUrl, ...timer } });
-    return asMob(row!);
+    return asMob({ mob: row!, zoneName: null, zoneUrl: null });
   } catch (err) {
     if (isUniqueViolation(err)) throw new UserError(`There is already a mob called ${name}.`);
     throw err;
@@ -120,11 +159,13 @@ export async function updateMob(db: Tx, actor: Actor, id: number, patch: { name?
     const wikiUrl = cleanMobWikiUrl(patch.wikiUrl);
     if (wikiUrl !== existing.wikiUrl) {
       set.wikiUrl = wikiUrl;
+      Object.assign(set, { zoneId: null, zoneCheckedAt: null });
       if (!wikiUrl) Object.assign(set, { loot: [], lootFetchedAt: null, lootError: null });
     }
   }
   if (patch.timer !== undefined) {
     const t = cleanMobTimer(patch.timer);
+    if (existing.kind === "general" && t.respawnMinutes !== null) throw new UserError(`Upgrade ${existing.name} to a raid mob to give it a timer.`);
     if (t.respawnMinutes !== existing.respawnMinutes) set.respawnMinutes = t.respawnMinutes;
     if (t.varianceMinutes !== existing.varianceMinutes) set.varianceMinutes = t.varianceMinutes;
   }
@@ -144,15 +185,15 @@ export async function updateMob(db: Tx, actor: Actor, id: number, patch: { name?
       before: Object.fromEntries(changed.map((k) => [k, (existing as Record<string, unknown>)[k]])),
       after: Object.fromEntries(changed.map((k) => [k, (set as Record<string, unknown>)[k]])),
     });
-    return { mob: asMob(row!), linkChanged: set.wikiUrl !== undefined && !!set.wikiUrl };
+    return { mob: (await getMob(db, id))!, linkChanged: set.wikiUrl !== undefined && !!set.wikiUrl };
   } catch (err) {
     if (isUniqueViolation(err)) throw new UserError(`There is already a mob called ${set.name}.`);
     throw err;
   }
 }
 
-/** Stores the result of a loot lookup. */
-export async function saveMobLoot(db: Tx, actor: Actor, id: number, result: { loot: LootItem[] } | { error: string }) {
+/** Stores the result of a loot lookup (and the zone the page names). */
+export async function saveMobLoot(db: Tx, actor: Actor, id: number, result: { loot: LootItem[]; zone?: WikiRef | null } | { error: string }) {
   requireOfficer(actor);
   const mob = await getMob(db, id);
   if (!mob) throw new UserError("That mob no longer exists.");
@@ -162,6 +203,7 @@ export async function saveMobLoot(db: Tx, actor: Actor, id: number, result: { lo
     return;
   }
   await db.update(mobs).set({ loot: result.loot, lootFetchedAt: new Date(), lootError: null, updatedAt: new Date() }).where(eq(mobs.id, id));
+  if (result.zone !== undefined) await saveMobZone(db, id, result.zone);
   await recordAudit(db, actor, {
     type: "event",
     action: "mob.loot_updated",
@@ -174,9 +216,9 @@ export async function saveMobLoot(db: Tx, actor: Actor, id: number, result: { lo
 }
 
 /** Reads loot from the wiki (outside any transaction) and turns failures into a message. */
-export async function lookupMobLoot(wikiUrl: string): Promise<{ loot: LootItem[] } | { error: string }> {
+export async function lookupMobLoot(wikiUrl: string): Promise<{ loot: LootItem[]; zone: WikiRef | null } | { error: string }> {
   try {
-    return { loot: await fetchMobLoot(wikiUrl) };
+    return await fetchMobPage(wikiUrl);
   } catch (err) {
     if (err instanceof UserError) return { error: err.message };
     const e = err as Error;

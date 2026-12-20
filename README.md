@@ -20,7 +20,7 @@ The data model for later phases (mobs, events, attendance, tracking, items, DKP 
 ### 1. Create the Discord application
 
 1. Go to <https://discord.com/developers/applications> and create an application.
-2. **Bot** tab: reset and copy the token. Under *Privileged Gateway Intents*, turn on **Server Members Intent** (needed to see roles and joins). Message Content is not needed.
+2. **Bot** tab: reset and copy the token. Under *Privileged Gateway Intents*, turn on **Server Members Intent** (needed to see roles and joins). Also turn on **Message Content Intent** if you want item links posted in Discord read into the item list (Settings > Features > Item links from Discord); without it the bot still runs, it just skips that.
 3. **OAuth2** tab: copy the Client ID and Client Secret. Add the redirect `https://YOUR-SITE/api/auth/callback/discord` (for local use: `http://localhost:3000/api/auth/callback/discord`).
 4. Invite the bot with this URL (replace `CLIENT_ID`). It asks for View Channels, Send Messages, Embed Links, Read Message History, and slash commands:
 

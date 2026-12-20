@@ -7,6 +7,7 @@ import { canEditEvent, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { saveItemInfo, type Item } from "./items";
 import { inferTod } from "./pop";
+import { itemLinksIn, queueItemLinks } from "./scrape";
 import { fetchWikiItem, wikiKind, type ItemInfo, type ItemStat } from "./wiki-loot";
 
 export type LootRow = typeof eventLoot.$inferSelect;
@@ -137,6 +138,11 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
     entityId: eventId,
     after: { name: item.name, itemId: item.itemId, url: item.url, character: character.name, memberId: character.memberId },
   });
+  // A wiki link: have the bot read the page for the mobs that drop it (unless we already know them).
+  if (item.url && featureEnabled(guild.settings, "itemScraping", actor.access)) {
+    const links = itemLinksIn(item.url);
+    if (links.length) await queueItemLinks(db, actor, links, { evenIfKnown: true });
+  }
   // The first item at a mob's event is when it died, unless someone entered a time of death.
   const todSet = await inferTod(db, ev, "item");
   if (item.added) {

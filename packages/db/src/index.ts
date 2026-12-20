@@ -100,7 +100,7 @@ export async function ensureAppRole(db: Tx) {
     $$;
   `));
   await db.execute(sql.raw(`GRANT ${APP_ROLE} TO CURRENT_USER`));
-  const tables = [...schema.GUILD_TABLES, "items"].map((t) => `"${t}"`).join(", ");
+  const tables = [...schema.GUILD_TABLES, "items", "zones"].map((t) => `"${t}"`).join(", ");
   await db.execute(sql.raw(`GRANT USAGE ON SCHEMA public TO ${APP_ROLE}`));
   await db.execute(sql.raw(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${tables} TO ${APP_ROLE}`));
   await db.execute(sql.raw(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}`));

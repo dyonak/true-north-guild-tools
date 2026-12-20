@@ -178,12 +178,24 @@ export default async function SettingsPage() {
           <h2 style={{ marginTop: 0 }}>Features</h2>
           <p className="small muted">
             New features start Off. Roll them out in steps: Guild Admins only, then Officers, then Everyone. Until Everyone, event
-            channels go to the test category and are marked as test events.
+            channels go to the test category and are marked as test events. Item links from Discord: wiki item links posted by
+            people in the chosen group are read into the item list, with the mobs that drop them; turning it on also reads the
+            last month of messages once.
           </p>
           <div className="row">
             <label>
               Events and signups
               <select name="feature.events" defaultValue={s.features.events}>
+                {FEATURE_LEVELS.map((l) => (
+                  <option key={l} value={l}>
+                    {FEATURE_LEVEL_LABEL[l]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Item links from Discord
+              <select name="feature.itemScraping" defaultValue={s.features.itemScraping}>
                 {FEATURE_LEVELS.map((l) => (
                   <option key={l} value={l}>
                     {FEATURE_LEVEL_LABEL[l]}

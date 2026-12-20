@@ -127,6 +127,13 @@
       "when": 1797785878272,
       "tag": "0017_skill_level_caps",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797786057472,
+      "tag": "0018_item_scraping",
+      "breakpoints": true
     }
   ]
 }

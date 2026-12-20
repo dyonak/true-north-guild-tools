@@ -502,10 +502,97 @@ export const mobs = pgTable(
     isUp: boolean("is_up").notNull().default(false),
     alertSentFor: ts("alert_sent_for"),
     active: boolean("active").notNull().default(true),
+    /**
+     * raid = added by officers, with timers and event links; general = added
+     * when an item's wiki page names it as a dropper (no settings). Officers can
+     * upgrade a general mob to a raid mob.
+     */
+    kind: text("kind").$type<MobKind>().notNull().default("raid"),
+    /** Where it spawns, read from its wiki page. */
+    zoneId: integer("zone_id").references(() => zones.id),
+    zoneCheckedAt: ts("zone_checked_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("mobs_name_uq").on(t.guildId, t.name)],
+);
+
+/**
+ * The one-time read of past Discord messages for item links (the last month,
+ * when item link reading is first turned on). One row per channel; before_id is
+ * how far back it has read, so a restart picks up there.
+ */
+export const historyScans = pgTable(
+  "history_scans",
+  {
+    guildId: guildId(),
+    channelId: discordId("channel_id").notNull(),
+    channelName: text("channel_name"),
+    /** Read messages back to this time. */
+    untilAt: ts("until_at").notNull(),
+    /** Oldest message read so far (the next page is before it). */
+    beforeId: discordId("before_id"),
+    messagesRead: integer("messages_read").notNull().default(0),
+    linksQueued: integer("links_queued").notNull().default(0),
+    doneAt: ts("done_at"),
+    note: text("note"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.guildId, t.channelId] })],
+);
+
+export const MOB_KINDS = ["raid", "general"] as const;
+export type MobKind = (typeof MOB_KINDS)[number];
+
+/** Game zones, read from the wikis. Shared by all guilds (no guild_id), like items. */
+export const zones = pgTable("zones", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  wikiUrl: text("wiki_url"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Which mobs an item drops from (an item can drop from many mobs, a mob drops many items). */
+export const mobItems = pgTable(
+  "mob_items",
+  {
+    guildId: guildId(),
+    mobId: integer("mob_id")
+      .notNull()
+      .references(() => mobs.id, { onDelete: "cascade" }),
+    itemId: integer("item_id")
+      .notNull()
+      .references(() => items.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.mobId, t.itemId] }), index("mob_items_item_idx").on(t.itemId)],
+);
+
+/**
+ * Wiki pages waiting to be read by the bot: item links people posted in
+ * Discord (kind "item") and mob pages whose zone hasn't been checked
+ * (kind "mob_zone"). Work is driven by this table so a restart picks up where
+ * it stopped.
+ */
+export const wikiScrapes = pgTable(
+  "wiki_scrapes",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    kind: text("kind").$type<"item" | "mob_zone">().notNull(),
+    url: text("url").notNull(),
+    mobId: integer("mob_id").references(() => mobs.id, { onDelete: "cascade" }),
+    requestedBy: discordId("requested_by"),
+    requestedByName: text("requested_by_name"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: ts("next_attempt_at").notNull().defaultNow(),
+    /** Set when finished (worked, or gave up); result says what happened. */
+    doneAt: ts("done_at"),
+    result: text("result"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("wiki_scrapes_uq").on(t.guildId, t.kind, t.url), index("wiki_scrapes_due_idx").on(t.doneAt, t.nextAttemptAt)],
 );
 
 export const eventTemplates = pgTable(
@@ -842,6 +929,9 @@ export const GUILD_TABLES = [
   "import_rows",
   "event_categories",
   "mobs",
+  "mob_items",
+  "wiki_scrapes",
+  "history_scans",
   "event_templates",
   "event_series",
   "events",

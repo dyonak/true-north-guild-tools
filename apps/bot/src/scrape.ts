@@ -1,0 +1,246 @@
+import { ChannelType, PermissionFlagsBits, type Client, type GuildBasedChannel, type Message } from "discord.js";
+import {
+  applyItemScrape,
+  applyZoneScrape,
+  failScrape,
+  fetchMobPage,
+  fetchWikiItem,
+  historyScanStarted,
+  itemLinksIn,
+  nextHistoryChannel,
+  nextScrape,
+  queueItemLinks,
+  queueZoneChecks,
+  recordHistoryPage,
+  scrapingEnabled,
+  startHistoryScan,
+  UserError,
+  type Actor,
+} from "@tn/core";
+import type { BotContext } from "./context";
+import { log } from "./log";
+
+/**
+ * Wiki reads are spaced out for the whole bot process (every guild shares
+ * them), so the wikis see at most one page every few seconds from us.
+ */
+const WIKI_GAP_MS = 3_000;
+/**
+ * Pages of message history are spaced out per Discord connection. discord.js
+ * also waits out Discord's own rate-limit buckets, but the gap keeps the
+ * one-time read to a trickle so commands, panels and the audit feed running
+ * at the same time never wait behind it.
+ */
+const HISTORY_GAP_MS = 2_500;
+/** Pause history reads for this long after Discord tells this connection to slow down. */
+const HISTORY_BACKOFF_MS = 60_000;
+/** Longest one pass keeps working before it hands back (passes run every SCRAPE_TICK_MS). */
+const PASS_BUDGET_MS = 20_000;
+
+let wikiChain: Promise<unknown> = Promise.resolve();
+let lastWikiAt = 0;
+
+/** Runs `fn` after the previous wiki read, at least WIKI_GAP_MS after it. */
+function wikiSlot<T>(fn: () => Promise<T>): Promise<T> {
+  const run = wikiChain.then(async () => {
+    const wait = lastWikiAt + WIKI_GAP_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+    try {
+      return await fn();
+    } finally {
+      lastWikiAt = Date.now();
+    }
+  });
+  wikiChain = run.catch(() => undefined);
+  return run;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Per-connection pacing for history reads, plus a pause after a 429 on that connection. */
+const historyLanes = new WeakMap<Client, { lastAt: number; pausedUntil: number }>();
+
+export function noteRateLimited(client: Client) {
+  const lane = historyLanes.get(client) ?? { lastAt: 0, pausedUntil: 0 };
+  lane.pausedUntil = Date.now() + HISTORY_BACKOFF_MS;
+  historyLanes.set(client, lane);
+}
+
+function historyLane(client: Client) {
+  let lane = historyLanes.get(client);
+  if (!lane) historyLanes.set(client, (lane = { lastAt: 0, pausedUntil: 0 }));
+  return lane;
+}
+
+function errorText(err: unknown) {
+  if (err instanceof UserError) return err.message;
+  const e = err as Error;
+  if (e?.name === "TimeoutError" || e?.name === "AbortError") return "The wiki took too long to answer.";
+  return e?.message ? `Couldn't read the wiki page (${e.message.slice(0, 120)})` : "Couldn't read the wiki page.";
+}
+
+/** Channels whose history the bot can read: text and announcement channels, and their active threads. */
+function readableChannels(ctx: BotContext, channels: Iterable<GuildBasedChannel>) {
+  const me = ctx.client.user?.id;
+  const out: { id: string; name: string }[] = [];
+  for (const ch of channels) {
+    const textLike =
+      ch.type === ChannelType.GuildText ||
+      ch.type === ChannelType.GuildAnnouncement ||
+      ch.type === ChannelType.PublicThread ||
+      ch.type === ChannelType.AnnouncementThread ||
+      ch.type === ChannelType.GuildVoice; // voice channels have a text chat too
+    if (!textLike || !me) continue;
+    const perms = ch.permissionsFor(me);
+    if (!perms?.has(PermissionFlagsBits.ViewChannel) || !perms.has(PermissionFlagsBits.ReadMessageHistory)) continue;
+    out.push({ id: ch.id, name: ch.name });
+  }
+  return out;
+}
+
+function actorOf(ctx: BotContext, message: Message): Actor {
+  if (message.member) return ctx.actorFor(message.member);
+  return { discordId: message.author.id, name: message.author.displayName ?? message.author.username, source: "discord", access: null };
+}
+
+/**
+ * Reads wiki item links posted in a guild's Discord into the item list, plus
+ * zone checks for mobs and, once, the last month of messages. Work comes from
+ * the wiki_scrapes and history_scans tables, so a restart carries on.
+ */
+export class ScrapeRunner {
+  private busy: Promise<void> | null = null;
+  private stopping = false;
+  private zonesQueued = false;
+  private warnedIntent = false;
+
+  constructor(
+    private readonly ctx: BotContext,
+    /** Whether this connection receives message text (the Message Content intent is on). */
+    private readonly hasContent: () => boolean,
+  ) {}
+
+  private get enabled() {
+    return this.ctx.guild.settings.features.itemScraping !== "off";
+  }
+
+  /** A new message: queue its item links when the author is in the feature's rollout. */
+  async onMessage(message: Message) {
+    if (!this.enabled || message.author.bot || !message.content) return;
+    const links = itemLinksIn(message.content);
+    if (!links.length) return;
+    const actor = actorOf(this.ctx, message);
+    if (!scrapingEnabled(this.ctx.guild.settings, actor)) return;
+    const queued = await this.ctx.run((db) => queueItemLinks(db, actor, links));
+    if (queued) void this.tick();
+  }
+
+  async tick() {
+    if (this.busy || this.stopping || !this.enabled) return;
+    const run = (async () => {
+      const started = Date.now();
+      if (!this.zonesQueued) {
+        const n = await this.ctx.run((db) => queueZoneChecks(db));
+        this.zonesQueued = true;
+        if (n) log.info(`[${this.ctx.guild.slug}] Checking zones for ${n} mob${n === 1 ? "" : "s"} on the wiki`);
+      }
+      // Wiki pages: one at a time until the queue is empty or the pass has run long enough.
+      while (!this.stopping && Date.now() - started < PASS_BUDGET_MS) {
+        const job = await this.ctx.run((db) => nextScrape(db));
+        if (!job) break;
+        await this.readPage(job);
+      }
+      // Then past messages, a page at a time, for the rest of the pass.
+      const historyUntil = Date.now() + PASS_BUDGET_MS;
+      while (!this.stopping && Date.now() < historyUntil && (await this.historyStep())) await sleep(HISTORY_GAP_MS);
+    })();
+    this.busy = run.catch((err) => log.error(`[${this.ctx.guild.slug}] item link pass failed`, err)).finally(() => {
+      this.busy = null;
+    });
+    await this.busy;
+  }
+
+  private async readPage(job: Awaited<ReturnType<typeof nextScrape>> & object) {
+    try {
+      if (job.kind === "item") {
+        const page = await wikiSlot(() => fetchWikiItem(job.url));
+        await this.ctx.run((db) => applyItemScrape(db, job, page));
+      } else {
+        const page = await wikiSlot(() => fetchMobPage(job.url));
+        await this.ctx.run((db) => applyZoneScrape(db, job, page.zone));
+      }
+    } catch (err) {
+      if (!(err instanceof UserError)) log.warn(`[${this.ctx.guild.slug}] wiki read of ${job.url} failed: ${(err as Error).message}`);
+      await this.ctx.run((db) => failScrape(db, job, errorText(err)));
+    }
+  }
+
+  /** One page (up to 100 messages) of the one-time read of past messages. Returns false when there's nothing to do right now. */
+  private async historyStep(): Promise<boolean> {
+    if (!this.hasContent()) {
+      if (!this.warnedIntent) {
+        this.warnedIntent = true;
+        log.warn(`[${this.ctx.guild.slug}] Item links can't be read from messages: turn on "Message Content Intent" for the bot in the Discord developer portal.`);
+      }
+      return false;
+    }
+    const lane = historyLane(this.ctx.client);
+    const now = Date.now();
+    if (now < lane.pausedUntil || now - lane.lastAt < HISTORY_GAP_MS) return false;
+
+    if (!(await this.ctx.run((db) => historyScanStarted(db)))) {
+      const guild = await this.ctx.discordGuild();
+      const channels = readableChannels(this.ctx, guild.channels.cache.values());
+      const n = await this.ctx.run((db) => startHistoryScan(db, channels));
+      log.info(`[${this.ctx.guild.slug}] Reading the last month of messages in ${n} channel${n === 1 ? "" : "s"} for item links`);
+      return n > 0;
+    }
+    const scan = await this.ctx.run((db) => nextHistoryChannel(db));
+    if (!scan) return false;
+    lane.lastAt = Date.now();
+
+    const guild = await this.ctx.discordGuild();
+    const channel = guild.channels.cache.get(scan.channelId);
+    if (!channel || !channel.isTextBased()) {
+      await this.ctx.run((db) => recordHistoryPage(db, scan.channelId, { oldestId: null, read: 0, queued: 0, done: true, note: "channel gone" }));
+      return true;
+    }
+    let page;
+    try {
+      page = await channel.messages.fetch({ limit: 100, ...(scan.beforeId ? { before: scan.beforeId } : {}), cache: false });
+    } catch (err) {
+      const code = (err as { code?: number }).code;
+      // Missing access / unknown channel: nothing more to read there.
+      if (code === 50001 || code === 50013 || code === 10003) {
+        await this.ctx.run((db) => recordHistoryPage(db, scan.channelId, { oldestId: null, read: 0, queued: 0, done: true, note: `can't read (${code})` }));
+        return true;
+      }
+      if ((err as { status?: number }).status === 429) {
+        noteRateLimited(this.ctx.client);
+        return false;
+      }
+      throw err;
+    }
+    const messages = [...page.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+    const inRange = messages.filter((m) => m.createdAt >= scan.untilAt);
+    let queued = 0;
+    for (const m of inRange) {
+      if (m.author.bot || !m.content) continue;
+      const links = itemLinksIn(m.content);
+      if (!links.length) continue;
+      const actor = actorOf(this.ctx, m);
+      queued += await this.ctx.run((db) => queueItemLinks(db, actor, links));
+    }
+    const oldest = messages[0];
+    const done = messages.length < 100 || inRange.length < messages.length;
+    await this.ctx.run((db) => recordHistoryPage(db, scan.channelId, { oldestId: oldest?.id ?? null, read: inRange.length, queued, done }));
+    if (done) log.info(`[${this.ctx.guild.slug}] Finished reading #${scan.channelName ?? scan.channelId} for item links`);
+    return true;
+  }
+
+  /** Stop starting new reads and wait for the one in progress. */
+  async stop() {
+    this.stopping = true;
+    if (this.busy) await this.busy;
+  }
+}

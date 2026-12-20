@@ -1,5 +1,22 @@
 import Link from "next/link";
-import { featureEnabled, listCatalog, listClassGroups, listEventTypes, listItems, listMobs, mobTimerHours, MAX_KEY_DESCRIPTION, type Item, type ClassGroup, type EventType, type LootItem, type Mob } from "@tn/core";
+import {
+  featureEnabled,
+  historyScanStatus,
+  listCatalog,
+  listClassGroups,
+  listEventTypes,
+  listItems,
+  listMobs,
+  mobDrops,
+  mobTimerHours,
+  scrapeQueueStatus,
+  MAX_KEY_DESCRIPTION,
+  type Item,
+  type ClassGroup,
+  type EventType,
+  type LootItem,
+  type Mob,
+} from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
@@ -17,6 +34,7 @@ import {
   updateEntryAction,
   updateKeyEntryAction,
   updateMobAction,
+  upgradeMobAction,
 } from "./actions";
 
 const CATS = ["crafting", "gathering", "refining", "utility"] as const;
@@ -379,6 +397,7 @@ function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
         </strong>
         {!mob.active ? <span className="badge">retired</span> : null}
         {timerText(mob) ? <span className="badge">{timerText(mob)}</span> : null}
+        <ZoneName mob={mob} />
         <span className="muted small">
           {mob.wikiUrl ? (mob.lootFetchedAt ? `${mob.loot.length} loot item${mob.loot.length === 1 ? "" : "s"} from the wiki` : "loot not read yet") : "no wiki link"}
         </span>
@@ -417,6 +436,109 @@ function MobCard({ mob, itemMap }: { mob: Mob; itemMap: Map<string, Item> }) {
   );
 }
 
+function ZoneName({ mob }: { mob: Mob }) {
+  if (!mob.zoneName) return mob.wikiUrl && mob.zoneCheckedAt ? <span className="muted small">no zone on the wiki</span> : null;
+  return (
+    <span className="muted small">
+      {mob.zoneUrl ? (
+        <a href={mob.zoneUrl} target="_blank" rel="noopener noreferrer">
+          {mob.zoneName}
+        </a>
+      ) : (
+        mob.zoneName
+      )}
+    </span>
+  );
+}
+
+type Drops = Awaited<ReturnType<typeof mobDrops>>;
+type ScrapeStatus = { queue: { waiting: number; failed: number }; history: Awaited<ReturnType<typeof historyScanStatus>>; level: string };
+
+function GeneralMobsSection({ mobs, drops, itemMap, status }: { mobs: Mob[]; drops: Drops; itemMap: Map<string, Item>; status: ScrapeStatus }) {
+  const sorted = [...mobs].sort((a, b) => (a.zoneName ?? "~").localeCompare(b.zoneName ?? "~") || a.name.localeCompare(b.name));
+  return (
+    <>
+      <div className="panel">
+        <p className="muted small" style={{ marginTop: 0 }}>
+          General mobs are added when someone links an item in Discord and the item&apos;s wiki page names the mobs that drop
+          it. They have no settings. Upgrade one to a raid mob to give it a timer and tie events to it.
+        </p>
+        <p className="small" style={{ marginBottom: 0 }}>
+          {status.level === "off" ? (
+            <span className="muted">Item link reading is off. Turn it on in Settings &gt; Features.</span>
+          ) : (
+            <>
+              {status.queue.waiting ? `${status.queue.waiting} wiki page${status.queue.waiting === 1 ? "" : "s"} waiting to be read. ` : "No wiki pages waiting. "}
+              {status.queue.failed ? `${status.queue.failed} couldn't be read. ` : ""}
+              {status.history
+                ? status.history.done >= status.history.channels
+                  ? `Past messages read: ${status.history.messages} messages, ${status.history.links} item link${status.history.links === 1 ? "" : "s"} found.`
+                  : `Reading past messages: ${status.history.done} of ${status.history.channels} channels done (${status.history.messages} messages, ${status.history.links} item links so far).`
+                : "The last month of messages will be read once the bot starts with this on."}
+            </>
+          )}
+        </p>
+      </div>
+      {sorted.length ? (
+        <div className="panel">
+          <table className="items">
+            <thead>
+              <tr>
+                <th>Mob</th>
+                <th>Zone</th>
+                <th>Drops</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((m) => (
+                <tr key={m.id}>
+                  <td className="nowrap">
+                    {m.wikiUrl ? (
+                      <a href={m.wikiUrl} target="_blank" rel="noopener noreferrer">
+                        {m.name}
+                      </a>
+                    ) : (
+                      m.name
+                    )}
+                    {!m.active ? <span className="badge">retired</span> : null}
+                  </td>
+                  <td className="small">
+                    <ZoneName mob={m} />
+                  </td>
+                  <td className="small">
+                    {(drops.get(m.id) ?? []).map((i, n) => (
+                      <span key={i.id}>
+                        {n ? ", " : ""}
+                        <ItemLink name={i.name} url={i.wikiUrl} item={itemMap.get(i.name)} />
+                      </span>
+                    ))}
+                  </td>
+                  <td className="nowrap">
+                    <div className="row">
+                      <ActionForm action={upgradeMobAction}>
+                        <input type="hidden" name="id" value={m.id} />
+                        <Submit className="secondary small">Upgrade to raid mob</Submit>
+                      </ActionForm>
+                      <ActionForm action={updateMobAction}>
+                        <input type="hidden" name="id" value={m.id} />
+                        <input type="hidden" name="active" value={m.active ? "0" : "1"} />
+                        {m.active ? <Submit className="secondary small">Retire</Submit> : <Submit className="small">Restore</Submit>}
+                      </ActionForm>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="muted">No general mobs yet.</p>
+      )}
+    </>
+  );
+}
+
 function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item> }) {
   return (
     <>
@@ -437,7 +559,7 @@ function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item
         </ActionForm>
         <p className="muted small">
           Link a mob&apos;s page on monstersandmemories.wiki or monstersandmemories.miraheze.org and its loot is read from the
-          page when you save. Use Refresh loot after the wiki changes. Respawn and variance are optional; mobs with a respawn time will
+          page when you save, along with the zone it spawns in. Use Refresh loot after the wiki changes. Respawn and variance are optional; mobs with a respawn time will
           appear on the timers page. Events can be tied to a mob.
         </p>
       </div>
@@ -447,7 +569,7 @@ function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item
 }
 
 function ItemsSection({ items }: { items: Item[] }) {
-  if (!items.length) return <p className="muted">No items yet. Items are added when a mob&apos;s loot is read from the wiki.</p>;
+  if (!items.length) return <p className="muted">No items yet. Items are added when a mob&apos;s loot is read from the wiki or someone links an item in Discord.</p>;
   return (
     <div className="panel">
       <table className="items">
@@ -487,8 +609,8 @@ function ItemsSection({ items }: { items: Item[] }) {
         </tbody>
       </table>
       <p className="muted small">
-        Items come from mobs&apos; loot. Stats are read from each item&apos;s wiki page; use Refresh loot on a mob to read them
-        again.
+        Items come from raid mobs&apos; loot and from item links posted in Discord. Stats are read from each item&apos;s wiki page;
+        use Refresh loot on a mob to read them again.
       </p>
     </div>
   );
@@ -516,15 +638,21 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const tab: Tab = sp.tab === "general" ? "general" : "raids";
   const events = featureEnabled(viewer.guild.settings, "events", viewer.access);
-  const [catalog, groups, types, mobs, items] = await scoped((db) =>
+  const [catalog, groups, types, allMobs, items, drops, queue, history] = await scoped((db) =>
     Promise.all([
       listCatalog(db, { includeInactive: true }),
       listClassGroups(db, { includeInactive: true }),
       listEventTypes(db, { includeInactive: true }),
       listMobs(db, { includeInactive: true }),
       listItems(db),
+      mobDrops(db),
+      scrapeQueueStatus(db),
+      historyScanStatus(db),
     ]),
   );
+  const mobs = allMobs.filter((m) => m.kind === "raid");
+  const generalMobs = allMobs.filter((m) => m.kind === "general");
+  const scrapeStatus: ScrapeStatus = { queue, history, level: viewer.guild.settings.features.itemScraping };
   const itemMap = new Map(items.map((i) => [i.name, i]));
   return (
     <>
@@ -539,7 +667,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
       </nav>
       {tab === "raids" ? (
         <>
-          <Fold title="Mobs" count={mobs.filter((m) => m.active).length}>
+          <Fold title="Raid mobs" count={mobs.filter((m) => m.active).length}>
             <MobsSection mobs={mobs} itemMap={itemMap} />
           </Fold>
           <Fold title="Items" count={items.length}>
@@ -560,6 +688,9 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
         </>
       ) : (
         <>
+          <Fold title="General mobs" count={generalMobs.filter((m) => m.active).length}>
+            <GeneralMobsSection mobs={generalMobs} drops={drops} itemMap={itemMap} status={scrapeStatus} />
+          </Fold>
           <Fold title="Classes & races">
             <div className="grid-2">
               <Section title="Classes" kind="class" entries={catalog.classes} />
