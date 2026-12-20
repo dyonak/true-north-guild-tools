@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { groupRoster } from "@/lib/roster-groups";
 
 export interface RosterRow {
   id: number;
@@ -28,9 +29,13 @@ function csvCell(v: string | number | null): string {
   return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 }
 
+const EXPAND_ALL_KEY = "roster.expandAll";
+
 /**
- * Roster table: the search box filters it as you type, column headers sort it
- * (click again to reverse), and Export CSV downloads exactly what is shown.
+ * Roster table: one row per member (their highest-level character), which
+ * opens to list every character. The search box filters it as you type and
+ * opens a member when it matches an alt; column headers sort it (click again
+ * to reverse); Export CSV downloads every character in the shown groups.
  * The search box belongs to the filter form (by id), so pressing Filter keeps it.
  */
 export function RosterTable({
@@ -48,6 +53,27 @@ export function RosterTable({
 }) {
   const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 } | null>(null);
   const [query, setQuery] = useState(initialQuery);
+  const [expandAll, setExpandAll] = useState(false);
+  // Members opened or closed by hand, as exceptions to the Expand All switch.
+  const [flipped, setFlipped] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (localStorage.getItem(EXPAND_ALL_KEY) === "1") setExpandAll(true);
+  }, []);
+
+  function onExpandAll(on: boolean) {
+    setExpandAll(on);
+    setFlipped(new Set());
+    localStorage.setItem(EXPAND_ALL_KEY, on ? "1" : "0");
+  }
+
+  function toggle(memberId: string) {
+    setFlipped((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(memberId)) next.add(memberId);
+      return next;
+    });
+  }
 
   function onSearch(value: string) {
     setQuery(value);
@@ -58,16 +84,10 @@ export function RosterTable({
     window.history.replaceState(null, "", url);
   }
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) => [r.name, r.memberName, r.memberUsername].some((v) => v.toLowerCase().includes(q)));
-  }, [rows, query]);
-
   const sorted = useMemo(() => {
-    if (!sort) return filtered;
+    if (!sort) return rows;
     const { key, dir } = sort;
-    return [...filtered].sort((a, b) => {
+    return [...rows].sort((a, b) => {
       const x = a[key];
       const y = b[key];
       // Blanks always go last, whichever way the column is sorted.
@@ -77,14 +97,31 @@ export function RosterTable({
       const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { sensitivity: "base" });
       return c * dir || a.name.localeCompare(b.name);
     });
-  }, [filtered, sort]);
+  }, [rows, sort]);
+
+  const groups = useMemo(
+    () => groupRoster(sorted, query, (id) => expandAll !== flipped.has(id)),
+    [sorted, query, expandAll, flipped],
+  );
+  const q = query.trim().toLowerCase();
+  // What a search matched, for the count and the CSV: every character of a
+  // member matched by player name, else the matching characters.
+  const matched = useMemo(
+    () =>
+      groups.flatMap((g) =>
+        !q || [g.lead.memberName, g.lead.memberUsername].some((v) => v.toLowerCase().includes(q))
+          ? g.chars
+          : g.chars.filter((r) => r.name.toLowerCase().includes(q)),
+      ),
+    [groups, q],
+  );
 
   function exportCsv() {
     const header = ["Player", "Discord handle", "Character", "Original owner", "Level", "Class", "Race"];
     if (skillName) header.push(skillName);
     header.push("Departed");
     const lines = [header.map(csvCell).join(",")];
-    for (const r of sorted) {
+    for (const r of matched) {
       const cells: (string | number | null)[] = [r.memberName, r.memberUsername, r.name, r.originalOwner, r.level, r.className, r.raceName];
       if (skillName) cells.push(r.skillValue);
       cells.push(r.memberDeparted ? "yes" : "");
@@ -133,12 +170,18 @@ export function RosterTable({
           />
         </label>
         <span className="muted small" aria-live="polite">
-          {sorted.length === rows.length ? rows.length : `${sorted.length} of ${rows.length}`} character
+          {groups.length} player{groups.length === 1 ? "" : "s"} ·{" "}
+          {matched.length === rows.length ? rows.length : `${matched.length} of ${rows.length}`} character
           {rows.length === 1 ? "" : "s"}
           {truncated ? " (first 1000 loaded)" : ""}
         </span>
         <span className="spacer" />
-        <button type="button" className="secondary small" onClick={exportCsv} disabled={!sorted.length}>
+        <label className="switch">
+          <input type="checkbox" role="switch" checked={expandAll} onChange={(e) => onExpandAll(e.target.checked)} />
+          <span className="track" aria-hidden="true" />
+          Expand All Characters
+        </label>
+        <button type="button" className="secondary small" onClick={exportCsv} disabled={!matched.length}>
           Export CSV
         </button>
       </div>
@@ -155,25 +198,67 @@ export function RosterTable({
         </tr>
       </thead>
       <tbody>
-        {sorted.map((r) => (
-          <tr key={r.id}>
-            <td>
-              <Link href={`/members/${r.memberId}`}>{r.memberName}</Link>
-              {r.memberDeparted ? <span className="badge departed">departed</span> : null}
-            </td>
-            <td>
-              {r.name}
-              {r.originalOwner ? <span className="muted small"> · orig. {r.originalOwner}</span> : null}
-            </td>
-            <td>{r.level ?? "—"}</td>
-            <td>{r.className ?? "—"}</td>
-            <td>{r.raceName ?? "—"}</td>
-            {skillName ? <td>{r.skillValue ?? "—"}</td> : null}
-          </tr>
-        ))}
+        {groups.map((g) => {
+          const more = g.chars.length - 1;
+          const hidden = g.chars.length - g.shown.length;
+          const full = hidden === 0;
+          return (
+            <Fragment key={g.memberId}>
+              {g.shown.map((r, i) => {
+                const head = i === 0;
+                const canToggle = head && more > 0;
+                return (
+                  <tr
+                    key={r.id}
+                    className={`${head ? "group-head" : "group-alt"}${canToggle ? " expandable" : ""}${g.open ? " open" : ""}`}
+                    onClick={canToggle ? () => toggle(g.memberId) : undefined}
+                  >
+                    <td>
+                      {head ? (
+                        <>
+                          {canToggle ? (
+                            <button
+                              type="button"
+                              className="expander"
+                              aria-expanded={full}
+                              aria-label={`${full ? "Hide" : "Show all"} ${r.memberName}'s characters`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggle(g.memberId);
+                              }}
+                            >
+                              {full ? "▾" : "▸"}
+                            </button>
+                          ) : (
+                            <span className="expander-gap" />
+                          )}
+                          <Link href={`/members/${r.memberId}`} onClick={(e) => e.stopPropagation()}>
+                            {r.memberName}
+                          </Link>
+                          {r.memberDeparted ? <span className="badge departed">departed</span> : null}
+                          {hidden > 0 ? (
+                            <span className="badge" title={`${hidden} more character${hidden === 1 ? "" : "s"}`}>+{hidden}</span>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </td>
+                    <td>
+                      {r.name}
+                      {r.originalOwner ? <span className="muted small"> · orig. {r.originalOwner}</span> : null}
+                    </td>
+                    <td>{r.level ?? "—"}</td>
+                    <td>{r.className ?? "—"}</td>
+                    <td>{r.raceName ?? "—"}</td>
+                    {skillName ? <td>{r.skillValue ?? "—"}</td> : null}
+                  </tr>
+                );
+              })}
+            </Fragment>
+          );
+        })}
       </tbody>
     </table>
-        {!sorted.length ? <p className="muted center" style={{ padding: "2rem 1rem" }}>No characters match.</p> : null}
+        {!groups.length ? <p className="muted center" style={{ padding: "2rem 1rem" }}>No characters match.</p> : null}
       </div>
     </>
   );
