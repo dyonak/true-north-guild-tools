@@ -236,9 +236,14 @@ export async function upgradeMobAction(_: ActionState, fd: FormData): Promise<Ac
 export async function itemImportAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireOfficer();
-    if (str(fd, "op") === "stop") {
+    const op = str(fd, "op");
+    if (op === "stop") {
       await scoped((db) => stopItemImport(db, v.actor));
       return "Stopped the item import.";
+    }
+    if (op === "links") {
+      await scoped((db) => startItemImport(db, v.actor, "links"));
+      return "Started filling in game links. The bot reads the wiki's item list a page of 50 at a time; reload to see progress.";
     }
     await scoped((db) => startItemImport(db, v.actor));
     return "Started. The bot reads the wiki's item list slowly, about one page of 50 items every 10 to 15 seconds; reload to see progress.";

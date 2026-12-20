@@ -182,7 +182,7 @@ export class ScrapeRunner {
       try {
         const rows = await wikiSlot(() => fetchBucketRows(nextImportQuery(job)));
         await this.ctx.run((db) => applyImportPage(db, job, rows));
-        if (job.phase === "drops" && rows.length < 50) log.info(`[${this.ctx.guild.slug}] Item import from the Miraheze wiki finished`);
+        if ((job.phase === "drops" || job.phase === "links") && rows.length < 50) log.info(`[${this.ctx.guild.slug}] Item import from the Miraheze wiki finished (${job.phase})`);
       } catch (err) {
         log.warn(`[${this.ctx.guild.slug}] item import request failed: ${(err as Error).message}`);
         await this.ctx.run((db) => failImportPage(db, job, errorText(err)));

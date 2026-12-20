@@ -2,6 +2,7 @@ import Link from "next/link";
 import {
   featureEnabled,
   currentItemImport,
+  gameLinkCounts,
   historyScanStatus,
   IMPORT_PAGE_SIZE,
   listCatalog,
@@ -573,15 +574,21 @@ function MobsSection({ mobs, itemMap }: { mobs: Mob[]; itemMap: Map<string, Item
 
 type ImportRow = Awaited<ReturnType<typeof currentItemImport>>;
 
-function ItemImportPanel({ run }: { run: ImportRow }) {
+function ItemImportPanel({ run, linkCounts }: { run: ImportRow; linkCounts: LinkCounts }) {
   const running = !!run && !run.doneAt;
   let status: string;
   if (!run) status = "Not run yet.";
+  else if (run.phase === "links")
+    status = running
+      ? `Filling in game links: ${run.itemsRead} items read, ${run.itemsAdded} links added so far.`
+      : run.lastError
+        ? `Game link pass stopped after ${run.itemsRead} items. ${run.lastError}`
+        : `Game links filled in: ${run.itemsRead} items read, ${run.itemsAdded} links added.`;
   else if (running)
     status =
       run.phase === "items"
         ? `Reading items: ${run.itemsRead} so far (${run.itemsAdded} new).`
-        : `Items done (${run.itemsRead} read, ${run.itemsAdded} new). Reading drop sources: ${run.offset} rows so far, ${run.mobsAdded} new general mobs.`;
+        : `Items done (${run.itemsRead} read, ${run.itemsAdded} new). Reading drop sources: ${run.offset} drop rows so far (the wiki keeps more than one row for some items), ${run.mobsAdded} new general mobs.`;
   else if (run.phase === "done")
     status = `Finished: ${run.itemsRead} items read, ${run.itemsAdded} new, ${run.mobsAdded} new general mobs.`;
   else status = `Stopped after ${run.itemsRead} items. ${run.lastError ?? ""}`;
@@ -593,6 +600,12 @@ function ItemImportPanel({ run }: { run: ImportRow }) {
           <input type="hidden" name="op" value={running ? "stop" : "start"} />
           <Submit className="secondary small">{running ? "Stop" : run ? "Run again" : "Import all items"}</Submit>
         </ActionForm>
+        {!running ? (
+          <ActionForm action={itemImportAction}>
+            <input type="hidden" name="op" value="links" />
+            <Submit className="secondary small">Fill in game links</Submit>
+          </ActionForm>
+        ) : null}
       </div>
       <p className="small" style={{ marginBottom: 0 }}>
         {status}
@@ -601,7 +614,8 @@ function ItemImportPanel({ run }: { run: ImportRow }) {
       <p className="muted small" style={{ marginBottom: 0 }}>
         Reads every item, its stats and who drops it from the wiki&apos;s item database, {IMPORT_PAGE_SIZE} at a time, one page every 10
         to 15 seconds, like someone paging through its ItemSearch. Takes about an hour. Stats already read from an item&apos;s page are
-        kept; new drop sources are added as general mobs.
+        kept; new drop sources are added as general mobs. Fill in game links reads only each item&apos;s in-game link ID (about 25 minutes), so the Copy to Game buttons
+        work. {linkCounts.linked} of {linkCounts.total} items have a game link.
       </p>
     </div>
   );
@@ -609,11 +623,13 @@ function ItemImportPanel({ run }: { run: ImportRow }) {
 
 const ITEMS_SHOWN = 100;
 
-function ItemsSection({ items, importRun, query }: { items: Item[]; importRun: ImportRow; query: string }) {
+type LinkCounts = { total: number; linked: number };
+
+function ItemsSection({ items, importRun, linkCounts, query }: { items: Item[]; importRun: ImportRow; linkCounts: LinkCounts; query: string }) {
   if (!items.length)
     return (
       <>
-        <ItemImportPanel run={importRun} />
+        <ItemImportPanel run={importRun} linkCounts={linkCounts} />
         <p className="muted">No items yet. Items are added when a mob&apos;s loot is read from the wiki or someone links an item in Discord.</p>
       </>
     );
@@ -622,7 +638,7 @@ function ItemsSection({ items, importRun, query }: { items: Item[]; importRun: I
   const shown = matching.slice(0, ITEMS_SHOWN);
   return (
     <>
-    <ItemImportPanel run={importRun} />
+    <ItemImportPanel run={importRun} linkCounts={linkCounts} />
     <form method="get" className="row" style={{ margin: "0.5rem 0" }}>
       <input type="hidden" name="tab" value="raids" />
       <input name="items" defaultValue={query} placeholder="Find an item" aria-label="Find an item" />
@@ -699,7 +715,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const tab: Tab = sp.tab === "general" ? "general" : "raids";
   const events = featureEnabled(viewer.guild.settings, "events", viewer.access);
-  const [catalog, groups, types, allMobs, items, drops, queue, history, importRun] = await scoped((db) =>
+  const [catalog, groups, types, allMobs, items, drops, queue, history, importRun, linkCounts] = await scoped((db) =>
     Promise.all([
       listCatalog(db, { includeInactive: true }),
       listClassGroups(db, { includeInactive: true }),
@@ -710,6 +726,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
       scrapeQueueStatus(db),
       historyScanStatus(db),
       currentItemImport(db),
+      gameLinkCounts(db),
     ]),
   );
   const mobs = allMobs.filter((m) => m.kind === "raid");
@@ -733,7 +750,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
             <MobsSection mobs={mobs} itemMap={itemMap} />
           </Fold>
           <Fold title="Items" count={items.length} open={!!sp.items}>
-            <ItemsSection items={items} importRun={importRun} query={sp.items ?? ""} />
+            <ItemsSection items={items} importRun={importRun} linkCounts={linkCounts} query={sp.items ?? ""} />
           </Fold>
           {events ? (
             <>

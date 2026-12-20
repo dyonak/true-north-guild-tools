@@ -280,6 +280,5 @@ input.hours { width: 7rem; }
 .item-float > .item-card { display: flex; flex-direction: column; gap: 0.4rem; position: static; }
 .items-filters input[type="search"] { width: 18rem; max-width: 100%; }
 .copy-game { display: inline-flex; gap: 0.4rem; align-items: center; }
-.game-link-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--muted); word-break: break-all; }
 .item-side > .panel:last-child { margin-bottom: 0; }
 .links-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
