@@ -100,6 +100,13 @@ export async function requireItems(): Promise<Viewer> {
   return v;
 }
 
+/** Officers with the points feature on for them: the DKP Values tab. */
+export async function requireDkpValues(): Promise<Viewer> {
+  const v = await requireOfficer();
+  if (!featureEnabled(v.guild.settings, "dkp", v.access)) redirect("/");
+  return v;
+}
+
 /** Officers and Recruiters, with the events feature on for them. */
 export async function requireEventCreator(): Promise<Viewer> {
   const v = await requireEvents();

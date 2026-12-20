@@ -100,10 +100,11 @@ export async function handleItem(ctx: BotContext, interaction: ChatInputCommandI
 }
 
 /** /event item add and /event item delete, in an event's channel or discussion thread. */
-export async function handleEventItem(ctx: BotContext, interaction: ChatInputCommandInteraction, onChange?: (eventId: number) => Promise<void>) {
+export async function handleEventItem(ctx: BotContext, interaction: ChatInputCommandInteraction, onChange?: (eventId: number, runNow?: boolean) => Promise<void>) {
   const actor = ctx.actorFor(interaction.member as GuildMember);
   const sub = interaction.options.getSubcommand();
   const ev = await eventHere(ctx, interaction.channelId);
+  let killed = false;
   if (sub === "add") {
     const raw = interaction.options.getString("item", true);
     const character = interaction.options.getString("character", true);
@@ -114,11 +115,15 @@ export async function handleEventItem(ctx: BotContext, interaction: ChatInputCom
       await interaction.deferReply();
       wiki = await readWikiItem(link);
     }
-    const r = await ctx.run((db) => addEventLoot(db, actor, ctx.guild, ev.id, raw, character, wiki));
+    const cost = interaction.options.getInteger("cost");
+    const r = await ctx.run((db) => addEventLoot(db, actor, ctx.guild, ev.id, raw, character, wiki, cost));
     const name = r.loot.url ? `[${r.loot.name}](<${r.loot.url}>)` : `**${r.loot.name}**`;
     const note = r.added ? (wiki?.error ? ` Added to the item list, but its stats couldn't be read: ${wiki.error}` : " Added to the item list.") : r.known ? "" : " (Not in the item list; kept as typed.)";
     const tod = r.todSet ? ` ☠️ Time of death set to <t:${Math.floor(r.todSet.getTime() / 1000)}:t> from this first item (fix it with \`/tod\` if needed).` : "";
-    const content = `💰 ${name} went to **${r.loot.characterName}** <@${r.loot.memberId}> at ${ev.title}.${note}${tod}`;
+    const spent = r.loot.cost != null ? ` Cost: **${r.loot.cost}**.` : "";
+    const kill = r.killRecorded ? " ☠️ Recorded as the event's kill." : "";
+    killed = r.killRecorded;
+    const content = `💰 ${name} went to **${r.loot.characterName}** <@${r.loot.memberId}> at ${ev.title}.${spent}${note}${tod}${kill}`;
     if (interaction.deferred) await interaction.editReply({ content, allowedMentions: { parse: [] } });
     else await interaction.reply({ content, allowedMentions: { parse: [] } });
   } else {
@@ -129,7 +134,7 @@ export async function handleEventItem(ctx: BotContext, interaction: ChatInputCom
     const r = await ctx.run((db) => removeEventLoot(db, actor, ctx.guild, id));
     await interaction.reply({ content: `🗑️ Deleted **${r.loot.name}**${r.loot.characterName ? ` → **${r.loot.characterName}**` : ""} from ${ev.title}'s items.`, allowedMentions: { parse: [] } });
   }
-  await onChange?.(ev.id);
+  await onChange?.(ev.id, killed);
 }
 
 /** "Item → Character" choices for /event item delete; repeats of the same pair get a number. */

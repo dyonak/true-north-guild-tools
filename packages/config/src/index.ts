@@ -41,7 +41,7 @@ const rolesSchema = z
 /** Rollout levels for a feature switch, narrowest first. */
 export const FEATURE_LEVELS = ["off", "admins", "officers", "everyone"] as const;
 export type FeatureLevel = (typeof FEATURE_LEVELS)[number];
-export const FEATURES = ["events", "itemScraping", "items"] as const;
+export const FEATURES = ["events", "itemScraping", "items", "dkp"] as const;
 export type Feature = (typeof FEATURES)[number];
 
 const featuresSchema = z
@@ -51,6 +51,22 @@ const featuresSchema = z
     itemScraping: z.enum(FEATURE_LEVELS).default("off"),
     /** The Items tab and item pages on the site. */
     items: z.enum(FEATURE_LEVELS).default("off"),
+    /** Points: payout values, awards at events, item costs, and balances on the roster. */
+    dkp: z.enum(FEATURE_LEVELS).default("off"),
+  })
+  .prefault({});
+
+export const DKP_SPENDING = ["pooled", "character"] as const;
+export type DkpSpending = (typeof DKP_SPENDING)[number];
+
+const dkpOptionsSchema = z
+  .object({
+    /**
+     * Points are always earned by the character that attended. pooled = a
+     * member spends from the total across all their characters; character =
+     * each character spends only what it earned.
+     */
+    spending: z.enum(DKP_SPENDING).default("pooled"),
   })
   .prefault({});
 
@@ -78,6 +94,7 @@ export const guildSettingsSchema = z.object({
   channels: channelsSchema,
   features: featuresSchema,
   events: eventOptionsSchema,
+  dkp: dkpOptionsSchema,
   /**
    * Set once someone saves the Settings tab. From then on config.yml's legacy
    * discord section no longer overwrites these settings at start-up.

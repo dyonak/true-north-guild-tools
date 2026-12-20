@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
-import { attendance, characters, classes, classGroups, dkpLedger, eventImages, eventLoot, eventSeries, eventInterestNudges, eventSignups, events, eventTicks, itemAwards, members, tickAttendance, type Tx } from "@tn/db";
+import { attendance, characters, classes, classGroups, dkpLedger, eventImages, mobs, eventLoot, eventSeries, eventInterestNudges, eventSignups, events, eventTicks, itemAwards, members, tickAttendance, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, type ClassGroup, type RoleSlot } from "./event-taxonomy";
@@ -8,6 +8,7 @@ import { isUniqueViolation, PermissionError, UserError } from "./errors";
 import { featureEnabled, featureInTesting } from "./guild-settings";
 import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
 import { getMob } from "./mobs";
+import { reverseEventLedger } from "./ledger";
 
 /** Hourly attendance checkpoints stop after this many hours. */
 export const MAX_TICKS = 12;
@@ -25,8 +26,18 @@ export const MAX_CUSTOM_ROLES = 6;
 export type EventRow = typeof events.$inferSelect;
 export type SignupStatus = "going" | "tentative" | "declined";
 
+/** Kill checkpoints are numbered from here (100 = Kill 1), after the 13 timed ones. */
+export const KILL_IDX_BASE = 100;
+
 export function tickLabel(idx: number) {
+  if (idx >= KILL_IDX_BASE) return `Kill ${idx - KILL_IDX_BASE + 1}`;
   return idx === 0 ? "On time" : `Hour ${idx}`;
+}
+
+/** "Kill 2: Zladen" for a kill with a known mob, else the plain label. */
+export function checkpointLabel(t: { idx: number; missed?: boolean }, mobName?: string | null) {
+  const base = t.idx >= KILL_IDX_BASE && mobName ? `${tickLabel(t.idx)}: ${mobName}` : tickLabel(t.idx);
+  return t.missed ? `${base} (missed)` : base;
 }
 
 export const STATUS_LABEL: Record<EventRow["status"], string> = {
@@ -379,6 +390,8 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
         // The Discord event is brought up to date on the bot's next pass.
         discordEventSyncedAt: null,
         panelDirtyAt: new Date(),
+        // A running event that changes type or mob takes that type's and mob's current payout values.
+        ...(before.status !== "scheduled" && (config.typeId !== before.templateId || (config.mobId ?? null) !== before.mobId) ? { payoutRule: {}, payoutDirtyAt: new Date() } : {}),
         updatedAt: new Date(),
       })
       .where(eq(events.id, id))
@@ -412,14 +425,17 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
 }
 
 /** Removes an event's signups, attendance and items, and marks it for the bot to clear from Discord and then purge. */
-async function wipeEvent(tx: Tx, id: number) {
+async function wipeEvent(tx: Tx, id: number, actor: Actor) {
+  // Points the event awarded or charged are taken back (the ledger only grows, so this adds reversing rows).
+  const [ev] = await tx.select({ title: events.title }).from(events).where(eq(events.id, id));
+  const reversed = await reverseEventLedger(tx, id, ev?.title ?? `Event ${id}`, actor.discordId);
   const signups = await tx.delete(eventSignups).where(eq(eventSignups.eventId, id)).returning({ id: eventSignups.id });
   const ticks = await tx.delete(eventTicks).where(eq(eventTicks.eventId, id)).returning({ id: eventTicks.id });
   await tx.delete(attendance).where(eq(attendance.eventId, id));
   await tx.delete(eventInterestNudges).where(eq(eventInterestNudges.eventId, id));
   const loot = await tx.delete(eventLoot).where(eq(eventLoot.eventId, id)).returning({ name: eventLoot.name });
   await tx.update(events).set({ status: "cancelled", cancelledAt: new Date(), panelDirtyAt: null, updatedAt: new Date() }).where(eq(events.id, id));
-  return { signups: signups.length, checkpoints: ticks.length, items: loot.map((l) => l.name) };
+  return { signups: signups.length, checkpoints: ticks.length, items: loot.map((l) => l.name), ...(reversed ? { pointsReversed: reversed } : {}) };
 }
 
 /**
@@ -434,7 +450,7 @@ async function wipeEvent(tx: Tx, id: number) {
 export async function deleteEvent(db: Tx, actor: Actor, guild: GuildLike, id: number) {
   const ev = await requireOpenEvent(db, id);
   requireEditor(guild, actor, ev);
-  const { removed, next } = await db.transaction(async (tx) => ({ removed: await wipeEvent(tx, id), next: await createNextOccurrence(tx, ev, guild.timezone) }));
+  const { removed, next } = await db.transaction(async (tx) => ({ removed: await wipeEvent(tx, id, actor), next: await createNextOccurrence(tx, ev, guild.timezone) }));
   await recordAudit(db, actor, {
     type: "event",
     action: ev.seriesId ? "event.occurrence_cancelled" : "event.deleted",
@@ -465,7 +481,7 @@ export async function deleteSeries(db: Tx, actor: Actor, guild: GuildLike, id: n
     const ids = [id, ...later.map((r) => r.id)];
     const counts = { events: ids.length, signups: 0, checkpoints: 0, items: [] as string[] };
     for (const eventId of ids) {
-      const r = await wipeEvent(tx, eventId);
+      const r = await wipeEvent(tx, eventId, actor);
       counts.signups += r.signups;
       counts.checkpoints += r.checkpoints;
       counts.items.push(...r.items);
@@ -504,7 +520,7 @@ export async function stopRepeat(db: Tx, actor: Actor, guild: GuildLike, id: num
 export async function autoCloseEvent(db: Tx, id: number) {
   const [ev] = await db
     .update(events)
-    .set({ status: "closed", closedAt: new Date(), closedBy: null, panelDirtyAt: new Date(), updatedAt: new Date() })
+    .set({ status: "closed", closedAt: new Date(), closedBy: null, panelDirtyAt: new Date(), payoutDirtyAt: new Date(), updatedAt: new Date() })
     .where(and(eq(events.id, id), eq(events.status, "live")))
     .returning();
   if (ev) await recordAudit(db, SYSTEM_ACTOR, { type: "event", action: "event.closed", summary: `${ev.title} closed on its own ${AUTO_CLOSE_HOURS} hours after it started`, entityType: "event", entityId: id });
@@ -744,7 +760,7 @@ export async function recordTick(db: Tx, eventId: number, idx: number, voiceMemb
       ? (await tx.select({ id: members.discordId }).from(members).where(inArray(members.discordId, voiceMemberIds))).map((m) => m.id)
       : [];
     if (known.length) await tx.insert(tickAttendance).values(known.map((memberId) => ({ tickId: tick.id, memberId, source: "voice" as const })));
-    await tx.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, eventId));
+    await tx.update(events).set({ panelDirtyAt: new Date(), payoutDirtyAt: new Date() }).where(eq(events.id, eventId));
     const [ev] = await tx.select({ title: events.title }).from(events).where(eq(events.id, eventId));
     await recordAudit(tx, SYSTEM_ACTOR, {
       type: "event",
@@ -759,8 +775,14 @@ export async function recordTick(db: Tx, eventId: number, idx: number, voiceMemb
   });
 }
 
+/** All of an event's checkpoints (On time, hours and kills), in the order they were taken. */
 export async function listTicks(db: Tx, eventId: number) {
-  return db.select().from(eventTicks).where(eq(eventTicks.eventId, eventId)).orderBy(asc(eventTicks.idx));
+  return db.select().from(eventTicks).where(eq(eventTicks.eventId, eventId)).orderBy(asc(eventTicks.takenAt), asc(eventTicks.idx));
+}
+
+/** How many On time and hourly checkpoints exist (kills don't count toward the hourly schedule). */
+export function timedTickCount(ticks: { kind: string }[]) {
+  return ticks.filter((t) => t.kind !== "kill").length;
 }
 
 /**
@@ -789,7 +811,7 @@ export async function setTickAttendance(db: Tx, actor: Actor, guild: GuildLike, 
       await tx.insert(tickAttendance).values(add.map((tickId) => ({ tickId, memberId, source: self ? ("self" as const) : ("officer" as const), addedBy: actor.discordId })));
     }
     if (remove.length) await tx.delete(tickAttendance).where(and(eq(tickAttendance.memberId, memberId), inArray(tickAttendance.tickId, remove)));
-    await tx.update(events).set({ panelDirtyAt: new Date(), lastActivityAt: new Date() }).where(eq(events.id, eventId));
+    await tx.update(events).set({ panelDirtyAt: new Date(), payoutDirtyAt: new Date(), lastActivityAt: new Date() }).where(eq(events.id, eventId));
     const label = (ids: number[]) => ids.map((id) => tickLabel(ticks.find((t) => t.id === id)!.idx)).join(", ");
     const [m] = await tx.select({ name: members.displayName }).from(members).where(eq(members.discordId, memberId));
     const who = self ? "themselves" : (m?.name ?? memberId);
@@ -822,7 +844,7 @@ export interface EventView {
   groups: ClassGroup[];
   slots: RoleSlot[];
   signups: SignupView[];
-  ticks: { id: number; idx: number; label: string; takenAt: Date; voiceCount: number; attendees: { memberId: string; name: string; source: string }[] }[];
+  ticks: { id: number; idx: number; kind: string; label: string; takenAt: Date; voiceCount: number; voicePending: boolean; attendees: { memberId: string; name: string; source: string }[] }[];
   seriesActive: boolean;
   typeName: string | null;
   mobName: string | null;
@@ -834,7 +856,7 @@ export interface EventView {
 export async function eventView(db: Tx, eventId: number): Promise<EventView | null> {
   const ev = await getEvent(db, eventId);
   if (!ev) return null;
-  const [groups, signupRows, ticks, attendance, series, type, loot, mob] = await Promise.all([
+  const [groups, signupRows, ticks, attendance, series, type, loot, mob, killMobs] = await Promise.all([
     listClassGroups(db, { includeInactive: true, eventId }),
     db
       .select({
@@ -868,13 +890,19 @@ export async function eventView(db: Tx, eventId: number): Promise<EventView | nu
     ev.templateId ? getEventType(db, ev.templateId) : Promise.resolve(undefined),
     db.select().from(eventLoot).where(eq(eventLoot.eventId, eventId)).orderBy(asc(eventLoot.createdAt), asc(eventLoot.id)),
     ev.mobId ? getMob(db, ev.mobId) : Promise.resolve(undefined),
+    db
+      .select({ tickId: eventTicks.id, name: mobs.name })
+      .from(eventTicks)
+      .innerJoin(mobs, eq(mobs.id, eventTicks.mobId))
+      .where(and(eq(eventTicks.eventId, eventId), eq(eventTicks.kind, "kill"))),
   ]);
+  const killMob = new Map(killMobs.map((k) => [k.tickId, k.name]));
   return {
     event: ev,
     groups,
     slots: (ev.roleSlots as RoleSlot[]) ?? [],
     signups: signupRows as SignupView[],
-    ticks: ticks.map((t) => ({ ...t, label: t.missed ? `${tickLabel(t.idx)} (missed)` : tickLabel(t.idx), attendees: attendance.filter((a) => a.tickId === t.id) })),
+    ticks: ticks.map((t) => ({ ...t, label: checkpointLabel(t, killMob.get(t.id)), attendees: attendance.filter((a) => a.tickId === t.id) })),
     seriesActive: !!series[0]?.active,
     typeName: type?.name ?? null,
     mobName: mob?.name ?? null,
@@ -1066,7 +1094,7 @@ export async function startEvent(db: Tx, eventId: number, timezone: string): Pro
   return db.transaction(async (tx) => {
     const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
     if (!ev || ev.status !== "scheduled") return null;
-    await tx.update(events).set({ status: "live", panelDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, eventId));
+    await tx.update(events).set({ status: "live", panelDirtyAt: new Date(), payoutDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, eventId));
     await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.started", summary: `${ev.title} started`, entityType: "event", entityId: eventId });
     return createNextOccurrence(tx, ev, timezone);
   });

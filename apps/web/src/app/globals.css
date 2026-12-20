@@ -305,3 +305,13 @@ label.switch .track::after { content: ""; position: absolute; top: 0.1rem; left:
 label.switch input:checked + .track { background: var(--accent); border-color: var(--accent); }
 label.switch input:checked + .track::after { transform: translateX(1rem); background: #fff; }
 label.switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* DKP Values */
+input.num-input { width: 6.5rem; }
+.payout-pick { display: flex; flex-direction: column; gap: 0.25rem; }
+details.mob-values > summary { cursor: pointer; }
+details.mob-values[open] > summary { margin-bottom: 0.75rem; }
+table.values-grid th { text-align: left; white-space: nowrap; padding-right: 1rem; vertical-align: middle; }
+.dkp-amount { font-variant-numeric: tabular-nums; text-align: right; }
+.dkp-neg { color: var(--danger, #e06c6c); }
+.big-number { font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }

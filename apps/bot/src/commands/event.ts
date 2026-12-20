@@ -1,5 +1,5 @@
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ChatInputCommandInteraction, type GuildMember } from "discord.js";
-import { changeEventType, EVENT_LIST_HOURS, eventForChannel, suggestEventTypes, upcomingList, UserError } from "@tn/core";
+import { changeEventType, checkpointLabel, EVENT_LIST_HOURS, eventForChannel, recordKill, suggestEventTypes, suggestMobs, upcomingList, UserError } from "@tn/core";
 import type { BotContext } from "../context";
 import { autocompleteEventItem, handleEventItem } from "./item";
 
@@ -21,7 +21,8 @@ export const eventCommand = new SlashCommandBuilder()
           .setName("add")
           .setDescription("Record an item that dropped at this event")
           .addStringOption((o) => o.setName("item").setDescription("Item name or wiki link").setRequired(true).setAutocomplete(true).setMaxLength(300))
-          .addStringOption((o) => o.setName("character").setDescription("The character who won it").setRequired(true).setAutocomplete(true)),
+          .addStringOption((o) => o.setName("character").setDescription("The character who won it").setRequired(true).setAutocomplete(true))
+          .addIntegerOption((o) => o.setName("cost").setDescription("What the winner spent on it (the winning bid), if your guild records it").setMinValue(0).setMaxValue(100000)),
       )
       .addSubcommand((s) =>
         s
@@ -29,6 +30,12 @@ export const eventCommand = new SlashCommandBuilder()
           .setDescription("Delete an item recorded at this event by mistake")
           .addStringOption((o) => o.setName("item").setDescription("The item and who won it").setRequired(true).setAutocomplete(true)),
       ),
+  )
+  .addSubcommand((s) =>
+    s
+      .setName("kill")
+      .setDescription("Record a kill at this event (people in voice now are credited); an event can have several")
+      .addStringOption((o) => o.setName("mob").setDescription("The mob that died (default: the event's mob)").setAutocomplete(true)),
   )
   .addSubcommand((s) => s.setName("list").setDescription(`Events and mob spawn windows in the next ${EVENT_LIST_HOURS} hours`));
 
@@ -71,7 +78,7 @@ export function eventListEmbed(r: Awaited<ReturnType<typeof upcomingList>>, now 
     );
 }
 
-export async function handleEvent(ctx: BotContext, interaction: ChatInputCommandInteraction, onChange?: (eventId: number) => Promise<void>) {
+export async function handleEvent(ctx: BotContext, interaction: ChatInputCommandInteraction, onChange?: (eventId: number, runNow?: boolean) => Promise<void>) {
   if (interaction.options.getSubcommandGroup() === "item") return handleEventItem(ctx, interaction, onChange);
   const actor = ctx.actorFor(interaction.member as GuildMember);
   const sub = interaction.options.getSubcommand();
@@ -82,7 +89,13 @@ export async function handleEvent(ctx: BotContext, interaction: ChatInputCommand
     return;
   }
   const ev = await ctx.run((db) => eventForChannel(db, interaction.channelId));
-  if (!ev) throw new UserError("Use /event type in the event's channel or its discussion thread.");
+  if (!ev) throw new UserError(`Use /event ${sub} in the event's channel or its discussion thread.`);
+  if (sub === "kill") {
+    const r = await ctx.run((db) => recordKill(db, actor, ctx.guild, ev, interaction.options.getString("mob")));
+    await interaction.reply({ content: `☠️ ${checkpointLabel(r.tick, r.mobName)} recorded at **${ev.title}** by ${actor.name}. Reading who is in voice…`, allowedMentions: { parse: [] } });
+    await onChange?.(ev.id, true);
+    return;
+  }
   const r = await ctx.run((db) => changeEventType(db, actor, ctx.guild, ev, interaction.options.getString("type", true)));
   await interaction.reply({ content: `🔁 **${ev.title}** is now a **${r.type.name}**${r.from ? ` (was ${r.from})` : ""}, changed by ${actor.name}.`, allowedMentions: { parse: [] } });
   await onChange?.(ev.id);
@@ -90,6 +103,10 @@ export async function handleEvent(ctx: BotContext, interaction: ChatInputCommand
 
 export async function autocompleteEventType(ctx: BotContext, interaction: AutocompleteInteraction) {
   if (interaction.options.getSubcommandGroup() === "item") return autocompleteEventItem(ctx, interaction);
+  if (interaction.options.getSubcommand() === "kill") {
+    const mobs = await ctx.run((db) => suggestMobs(db, String(interaction.options.getFocused())));
+    return interaction.respond(mobs.map((m) => ({ name: m.name.slice(0, 100), value: m.name.slice(0, 100) })));
+  }
   const rows = await ctx.run((db) => suggestEventTypes(db, String(interaction.options.getFocused())));
   return interaction.respond(rows.map((r) => ({ name: r.name.slice(0, 100), value: r.name.slice(0, 100) })));
 }

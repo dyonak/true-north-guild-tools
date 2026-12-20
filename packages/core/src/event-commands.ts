@@ -44,7 +44,8 @@ export async function changeEventType(db: Tx, actor: Actor, guild: GuildLike, ev
   const [before] = ev.templateId ? await db.select({ name: eventTemplates.name }).from(eventTemplates).where(eq(eventTemplates.id, ev.templateId)) : [];
   await db
     .update(events)
-    .set({ templateId: type.id, panelDirtyAt: new Date(), discordEventSyncedAt: null, updatedAt: new Date() })
+    // A running event takes the new type's current payout values.
+    .set({ templateId: type.id, panelDirtyAt: new Date(), discordEventSyncedAt: null, updatedAt: new Date(), ...(ev.status === "live" ? { payoutRule: {}, payoutDirtyAt: new Date() } : {}) })
     .where(eq(events.id, ev.id));
   await recordAudit(db, actor, {
     type: "event",

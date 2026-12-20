@@ -4,6 +4,7 @@ import { characters, eventLoot, events, items, members, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { canEditEvent, type EventRow } from "./events";
+import { chargeItem, insertKill, killCount, MAX_AMOUNT, refundItem } from "./dkp";
 import { featureEnabled } from "./guild-settings";
 import { saveItemInfo, type Item } from "./items";
 import { inferTod } from "./pop";
@@ -117,23 +118,28 @@ export async function suggestRosterCharacters(db: Tx, text: string, limit = 25) 
 }
 
 /** Records an item that dropped at a running event and the character who won it. */
-export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, eventId: number, raw: string, characterName: string, wiki?: WikiLookup) {
+export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, eventId: number, raw: string, characterName: string, wiki?: WikiLookup, cost?: number | null) {
   const [ev] = await db.select().from(events).where(eq(events.id, eventId));
   if (!ev) throw new UserError("Event not found.");
   requireLootEditor(guild, actor, ev);
+  if (cost != null) {
+    if (!featureEnabled(guild.settings, "dkp", actor.access)) throw new UserError("Item costs can't be recorded yet. Leave cost empty.");
+    if (!Number.isInteger(cost) || cost < 0 || cost > MAX_AMOUNT) throw new UserError(`The cost must be a whole number from 0 to ${MAX_AMOUNT}.`);
+  }
   const who = characterName.trim();
   const [character] = who ? await db.select().from(characters).where(sql`lower(${characters.name}) = ${who.toLowerCase()}`).limit(1) : [];
   if (!character) throw new UserError(who ? `There's no character called ${who} on the roster.` : "Pick the character who won the item.");
   const item = await resolveLootItem(db, raw, wiki);
   const [row] = await db
     .insert(eventLoot)
-    .values({ eventId, itemId: item.itemId, name: item.name, url: item.url, characterId: character.id, characterName: character.name, memberId: character.memberId, addedBy: actor.discordId })
+    .values({ eventId, itemId: item.itemId, name: item.name, url: item.url, characterId: character.id, characterName: character.name, memberId: character.memberId, cost: cost ?? null, addedBy: actor.discordId })
     .returning();
+  await chargeItem(db, actor, row!, ev.title);
   await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, eventId));
   await recordAudit(db, actor, {
     type: "event",
     action: "event.loot_added",
-    summary: `${actor.name} recorded ${item.name} for ${character.name} at ${ev.title}`,
+    summary: `${actor.name} recorded ${item.name} for ${character.name} at ${ev.title}${cost != null ? ` (cost ${cost})` : ""}`,
     entityType: "event",
     entityId: eventId,
     after: { name: item.name, itemId: item.itemId, url: item.url, character: character.name, memberId: character.memberId },
@@ -145,10 +151,12 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
   }
   // The first item at a mob's event is when it died, unless someone entered a time of death.
   const todSet = await inferTod(db, ev, "item");
+  // An item from the event's mob means it died: record the kill if nobody has yet.
+  const killed = ev.mobId && !(await killCount(db, ev.id)) ? await insertKill(db, ev, ev.mobId) : null;
   if (item.added) {
     await recordAudit(db, actor, { type: "event", action: "item.added", summary: `${actor.name} added ${item.name} to the item list from its wiki link`, entityType: "item", entityId: item.itemId!, after: { name: item.name, url: item.url } });
   }
-  return { loot: row!, event: ev, known: item.itemId !== null, added: !!item.added, todSet };
+  return { loot: row!, event: ev, known: item.itemId !== null, added: !!item.added, todSet, killRecorded: !!killed };
 }
 
 /** Takes back an item recorded by mistake, while the event is still running. */
@@ -157,6 +165,7 @@ export async function removeEventLoot(db: Tx, actor: Actor, guild: GuildLike, lo
   if (!loot) throw new UserError("That loot entry no longer exists.");
   const [ev] = await db.select().from(events).where(eq(events.id, loot.eventId));
   requireLootEditor(guild, actor, ev!);
+  await refundItem(db, actor, loot, ev!.title);
   await db.delete(eventLoot).where(eq(eventLoot.id, lootId));
   await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, loot.eventId));
   await recordAudit(db, actor, {

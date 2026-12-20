@@ -1,0 +1,260 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { auditLog, dkpLedger, eventTemplates, members, mobs, type Db } from "@tn/db";
+import { guildSettingsSchema } from "@tn/config";
+import {
+  addEventLoot,
+  allBalances,
+  autoCloseEvent,
+  awardManual,
+  createCharacter,
+  createEvent,
+  deleteEvent,
+  ensureStarterPayoutTypes,
+  eventDkp,
+  getEvent,
+  listPayoutTypes,
+  memberDkp,
+  pendingKills,
+  purgeDeletedEvent,
+  recordKill,
+  recordKillVoice,
+  recordTick,
+  recordTod,
+  removeEventLoot,
+  removeKill,
+  reverseManual,
+  saveEventTypePayouts,
+  saveMobPayoutValues,
+  savePayoutType,
+  setEventBonus,
+  setSignup,
+  setTickAttendance,
+  settleEvent,
+  spendable,
+  startEvent,
+  type EventInput,
+} from "../src/index";
+import { actorFor, setupDb, teardownDb, testSettings } from "./helpers";
+
+const OFFICER = "300000000000000001";
+const A = "300000000000000003";
+const B = "300000000000000004";
+const TZ = "America/Chicago";
+
+const on = { settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }), timezone: TZ };
+const off = { settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "off" } }), timezone: TZ };
+const perChar = { settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" }, dkp: { spending: "character" } }), timezone: TZ };
+
+let db: Db;
+const officer = actorFor(OFFICER, ["officer"], "Olive");
+const a = actorFor(A, ["member"], "Ann");
+const b = actorFor(B, ["member"], "Bo");
+const ids: Record<string, number> = {};
+
+function input(over: Partial<EventInput> = {}): EventInput {
+  return { typeId: null, title: "Zladen Raid", description: null, voiceChannelId: null, roleSlots: [], signupCap: null, groupOverrides: {}, startAt: new Date(Date.now() + 3600_000), ...over };
+}
+
+async function ledger() {
+  return db.select().from(dkpLedger).orderBy(dkpLedger.id);
+}
+
+/** Sets up Kill 10 / Hourly 2 / On time 1 on a "World Mob Raid" type, with Zladen's kill worth 25. */
+async function values() {
+  await ensureStarterPayoutTypes(db);
+  const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
+  const [type] = await db.insert(eventTemplates).values({ name: "World Mob Raid" }).returning();
+  ids.type = type!.id;
+  await saveEventTypePayouts(db, officer, on, type!.id, [
+    { payoutTypeId: p.Kill!, amount: 10 },
+    { payoutTypeId: p.Hourly!, amount: 2 },
+    { payoutTypeId: p["On time"]!, amount: 1 },
+    { payoutTypeId: p["No kill"]!, amount: 3 },
+  ]);
+  await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: type!.id, payoutTypeId: p.Kill!, amount: 25 }]);
+  return p;
+}
+
+async function liveEvent(over: Partial<EventInput> = {}) {
+  const ev = await createEvent(db, officer, on, input({ typeId: ids.type ?? null, mobId: ids.zladen, ...over }));
+  await db.update((await import("@tn/db")).events).set({ startAt: new Date(Date.now() - 60_000) }).where(eq((await import("@tn/db")).events.id, ev.id));
+  await startEvent(db, ev.id, TZ);
+  return (await getEvent(db, ev.id))!;
+}
+
+beforeEach(async () => {
+  db = await setupDb();
+  for (const [id, name] of [
+    [OFFICER, "Olive"],
+    [A, "Ann"],
+    [B, "Bo"],
+  ] as const) {
+    await db.insert(members).values({ discordId: id, displayName: name, username: name.toLowerCase(), roles: ["member"] });
+  }
+  ids.annLow = (await createCharacter(db, a, { name: "Annalt", className: "Cleric", level: 20 })).id;
+  ids.annMain = (await createCharacter(db, a, { name: "Annmain", className: "Fighter", level: 50 })).id;
+  ids.bo = (await createCharacter(db, b, { name: "Bodru", className: "Druid", level: 45 })).id;
+  const [z] = await db.insert(mobs).values({ name: "Zladen", respawnMinutes: 600 }).returning();
+  ids.zladen = z!.id;
+  const [g] = await db.insert(mobs).values({ name: "Goblin", kind: "general" }).returning();
+  ids.goblin = g!.id;
+});
+afterAll(teardownDb);
+
+describe("values", () => {
+  it("starts with Kill, No kill, On time and Hourly once, and only officers edit", async () => {
+    await ensureStarterPayoutTypes(db);
+    await ensureStarterPayoutTypes(db);
+    expect((await listPayoutTypes(db)).map((p) => p.name)).toEqual(["Kill", "No kill", "On time", "Hourly"]);
+    await expect(savePayoutType(db, a, on, null, { name: "Camp", trigger: "hourly", recipients: "voice", defaultAmount: 1 })).rejects.toThrow(/officers/);
+    await expect(savePayoutType(db, officer, off, null, { name: "Camp", trigger: "hourly", recipients: "voice", defaultAmount: 1 })).rejects.toThrow(/turned on/);
+    await expect(savePayoutType(db, officer, on, null, { name: "kill", trigger: "kill", recipients: "voice", defaultAmount: 1 })).rejects.toThrow(/already/);
+    const camp = await savePayoutType(db, officer, on, null, { name: "Camp hour", trigger: "hourly", recipients: "attendees", defaultAmount: 1 });
+    expect(camp.sortOrder).toBe(5);
+    const audits = await db.select().from(auditLog).where(eq(auditLog.type, "dkp"));
+    expect(audits.some((x) => x.action === "payout_type.added")).toBe(true);
+  });
+
+  it("keeps mob values to raid mobs and to payouts that apply to the event type", async () => {
+    const p = await values();
+    await expect(saveMobPayoutValues(db, officer, on, ids.goblin!, [])).rejects.toThrow(/raid mobs/);
+    // Removing Kill from the event type drops Zladen's kill value too.
+    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p.Hourly!, amount: 2 }]);
+    await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: ids.type!, payoutTypeId: p.Kill!, amount: 99 }]);
+    const left = await db.execute(sql`select count(*)::int as n from mob_payout_values`);
+    expect((left as unknown as { n: number }[])[0]!.n).toBe(0);
+  });
+});
+
+describe("event awards", () => {
+  it("pays On time, hourly and kills to the character attending, and only the difference when attendance changes", async () => {
+    await values();
+    const ev = await liveEvent();
+    await setSignup(db, b, on, ev.id, "going", ids.bo!);
+    await recordTick(db, ev.id, 0, [A, B], 2);
+    await settleEvent(db, on, ev.id);
+    // Ann has no signup: her highest-level character gets it.
+    let rows = await ledger();
+    expect(rows.map((r) => [r.characterId, r.amount, r.label])).toEqual([
+      [ids.annMain, 1, "On time"],
+      [ids.bo, 1, "On time"],
+    ]);
+    // Values change after the start: this event keeps its snapshot.
+    const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
+    await saveEventTypePayouts(db, officer, on, ids.type!, [
+      { payoutTypeId: p.Kill!, amount: 1000 },
+      { payoutTypeId: p.Hourly!, amount: 2 },
+      { payoutTypeId: p["On time"]!, amount: 1 },
+    ]);
+    const kill = await recordKill(db, officer, on, ev);
+    expect(kill.mobName).toBe("Zladen");
+    await settleEvent(db, on, ev.id);
+    expect((await ledger()).length).toBe(2); // voice not read yet
+    await recordKillVoice(db, kill.tick.id, [A], false);
+    await settleEvent(db, on, ev.id);
+    rows = await ledger();
+    expect(rows.at(-1)).toMatchObject({ characterId: ids.annMain, amount: 25, label: "Kill: Zladen" });
+    // Running it again writes nothing.
+    expect((await settleEvent(db, on, ev.id))!.written).toBe(0);
+    // Bo adds himself to the kill; Ann removes herself from On time.
+    const ticks = (await db.query.eventTicks.findMany({ where: (t, { eq }) => eq(t.eventId, ev.id) })).sort((x, y) => x.idx - y.idx);
+    await setTickAttendance(db, b, on, ev.id, B, ticks.map((t) => t.id));
+    await setTickAttendance(db, a, on, ev.id, A, [kill.tick.id]);
+    await settleEvent(db, on, ev.id);
+    const bal = await allBalances(db);
+    expect(bal.byCharacter.get(ids.annMain!)!.balance).toBe(25);
+    expect(bal.byCharacter.get(ids.bo!)!.balance).toBe(26);
+    expect((await ledger()).filter((r) => r.amount < 0)).toHaveLength(1);
+  });
+
+  it("pays No kill at close only when nothing died, and applies the event bonus", async () => {
+    await values();
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A], 1);
+    await setEventBonus(db, officer, on, ev.id, "multiplier", 2);
+    await autoCloseEvent(db, ev.id);
+    await settleEvent(db, on, ev.id);
+    // On time 1×2, No kill 3×2.
+    expect((await allBalances(db)).byMember.get(A)!.balance).toBe(8);
+    await setEventBonus(db, officer, on, ev.id, "flat", 5);
+    await settleEvent(db, on, ev.id);
+    expect((await allBalances(db)).byMember.get(A)!.balance).toBe(1 + 3 + 5);
+    await expect(setEventBonus(db, a, on, ev.id, "flat", 5)).rejects.toThrow(/officers or the event's creator/);
+  });
+
+  it("records the kill from /tod or the first item, and takes a removed kill back", async () => {
+    await values();
+    const ev = await liveEvent();
+    const r = await recordTod(db, a, on, "Zladen");
+    expect(r.killRecorded).toBe(true);
+    expect((await recordTod(db, a, on, "Zladen")).killRecorded).toBe(false);
+    const [k] = await pendingKills(db, ev.id);
+    await recordKillVoice(db, k!.id, [A, B], false);
+    await settleEvent(db, on, ev.id);
+    expect((await allBalances(db)).byMember.get(B)!.balance).toBe(25);
+    await expect(removeKill(db, a, on, k!.id)).rejects.toThrow(/officers/);
+    await removeKill(db, officer, on, k!.id);
+    await settleEvent(db, on, ev.id);
+    expect((await allBalances(db)).byMember.get(B)?.balance ?? 0).toBe(0);
+    // First item at a mob event with no kill records one.
+    const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru");
+    expect(loot.killRecorded).toBe(true);
+    // A second kill of another raid mob on the same event.
+    const [other] = await db.insert(mobs).values({ name: "Vex" }).returning();
+    const k2 = await recordKill(db, officer, on, ev, "Vex");
+    expect(k2.tick.idx).toBe(101);
+    expect(k2.tick.mobId).toBe(other!.id);
+    await expect(recordKill(db, officer, on, ev, "Goblin")).rejects.toThrow(/no mob called/);
+  });
+
+  it("does nothing while the feature is off", async () => {
+    await values();
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A], 1);
+    await settleEvent(db, off, ev.id);
+    expect(await ledger()).toHaveLength(0);
+    expect((await getEvent(db, ev.id))!.payoutDirtyAt).toBeNull();
+    await expect(addEventLoot(db, officer, off, ev.id, "Robe", "Bodru", undefined, 10)).rejects.toThrow(/costs can't be recorded/);
+  });
+});
+
+describe("items, hand awards and balances", () => {
+  it("charges item costs to the winner, refunds deleted items, and pools or splits balances", async () => {
+    await values();
+    const ev = await liveEvent();
+    await awardManual(db, officer, on, ev.id, { payoutTypeId: null, amount: 40, memberIds: [A] });
+    const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Annalt", undefined, 15);
+    const bal = await allBalances(db);
+    expect(bal.byMember.get(A)).toEqual({ earned: 40, spent: 15, balance: 25 });
+    expect(spendable(on.settings, bal, A, ids.annLow!)).toBe(25);
+    expect(spendable(perChar.settings, bal, A, ids.annLow!)).toBe(-15);
+    expect(spendable(perChar.settings, bal, A, ids.annMain!)).toBe(40);
+    const page = await memberDkp(db, A);
+    expect(page.purchases[0]).toMatchObject({ label: "Robe", amount: -15, characterName: "Annalt" });
+    expect(page.awards[0]).toMatchObject({ amount: 40, label: "Award" });
+    await removeEventLoot(db, officer, on, loot.loot.id);
+    expect((await allBalances(db)).byMember.get(A)).toEqual({ earned: 40, spent: 0, balance: 40 });
+    const manual = (await eventDkp(db, (await getEvent(db, ev.id))!)).manual[0]!;
+    await reverseManual(db, officer, on, manual.id);
+    await expect(reverseManual(db, officer, on, manual.id)).rejects.toThrow(/already/);
+    expect((await allBalances(db)).byMember.get(A)!.balance).toBe(0);
+    await expect(awardManual(db, a, on, ev.id, { payoutTypeId: null, amount: 5, memberIds: [A] })).rejects.toThrow(/officers/);
+  });
+
+  it("takes an event's points back when it's deleted, and the ledger stays append-only", async () => {
+    await values();
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A, B], 2);
+    await settleEvent(db, on, ev.id);
+    await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru", undefined, 7);
+    await deleteEvent(db, officer, on, ev.id);
+    await purgeDeletedEvent(db, ev.id);
+    const bal = await allBalances(db);
+    expect(bal.byMember.get(A)!.balance).toBe(0);
+    expect(bal.byMember.get(B)!.balance).toBe(0);
+    const [row] = await ledger();
+    await expect(db.update(dkpLedger).set({ amount: 999 }).where(eq(dkpLedger.id, row!.id))).rejects.toThrow();
+    await expect(db.delete(dkpLedger).where(eq(dkpLedger.id, row!.id))).rejects.toThrow();
+  });
+});

@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
-import { computeAccess, durationSince, formatDate, levelLabel, listCatalog, listMembers, memberSummary, timeAgo } from "@tn/core";
+import { computeAccess, dkpVisible, formatDateTime, memberDkp, durationSince, formatDate, levelLabel, listCatalog, listMembers, memberSummary, timeAgo } from "@tn/core";
 import { roleHistory } from "@tn/db";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
@@ -12,18 +12,21 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
   const viewer = await requireMember();
   const { id } = await params;
   const isOfficer = viewer.access.isOfficer;
+  const showDkp = dkpVisible(viewer.guild, viewer.access);
   const data = await scoped(async (db) => {
     const summary = await memberSummary(db, id);
     if (!summary) return null;
-    const [catalog, memberOptions, history] = await Promise.all([
+    const [catalog, memberOptions, history, dkp] = await Promise.all([
       listCatalog(db),
       isOfficer ? listMembers(db, { includeDeparted: true }) : Promise.resolve([]),
       isOfficer ? db.select().from(roleHistory).where(eq(roleHistory.memberId, id)).orderBy(desc(roleHistory.id)).limit(50) : Promise.resolve([]),
+      showDkp ? memberDkp(db, id) : Promise.resolve(null),
     ]);
-    return { summary, catalog, memberOptions, history };
+    return { summary, catalog, memberOptions, history, dkp };
   });
   if (!data) notFound();
-  const { summary, catalog, memberOptions, history } = data;
+  const { summary, catalog, memberOptions, history, dkp } = data;
+  const pooled = viewer.guild.settings.dkp.spending === "pooled";
   const { member, characters, guildStart } = summary;
   const tz = viewer.guild.timezone;
   const canEdit = isOfficer || viewer.discordId === id;
@@ -84,6 +87,100 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
         isOfficer={isOfficer}
         memberOptions={memberOptions.map((m) => ({ discordId: m.discordId, displayName: m.displayName }))}
       />
+
+      {dkp ? (
+        <>
+          <h2>DKP</h2>
+          <div className="grid">
+            <div className="panel">
+              <p style={{ marginTop: 0 }}>
+                <span className="big-number">{dkp.total.balance}</span>{" "}
+                <span className="muted">{pooled ? "to spend, pooled across all characters" : "in total across all characters"}</span>
+              </p>
+              <p className="muted small">
+                Earned {dkp.total.earned} · Spent {dkp.total.spent}
+              </p>
+              {dkp.characters.length ? (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Character</th>
+                      <th className="dkp-amount">Earned</th>
+                      <th className="dkp-amount">Spent</th>
+                      <th className="dkp-amount">{pooled ? "Net" : "Balance"}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dkp.characters.map((c) => (
+                      <tr key={c.id}>
+                        <td>{c.name}</td>
+                        <td className="dkp-amount">{c.earned}</td>
+                        <td className="dkp-amount">{c.spent}</td>
+                        <td className={`dkp-amount${c.balance < 0 ? " dkp-neg" : ""}`}>{c.balance}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : null}
+              <p className="muted small">
+                {pooled ? "Each character earns its own; spending comes from the member's total." : "Each character spends only what it earned."}
+              </p>
+            </div>
+            <div className="panel">
+              <h3 style={{ marginTop: 0 }}>Recent item purchases</h3>
+              {dkp.purchases.length ? (
+                <table>
+                  <tbody>
+                    {dkp.purchases.map((p) => (
+                      <tr key={p.id}>
+                        <td>
+                          {p.url ? (
+                            <a href={p.url} target="_blank" rel="noopener noreferrer">
+                              {p.label}
+                            </a>
+                          ) : (
+                            p.label
+                          )}
+                          {p.reason === "reversal" ? <span className="muted small"> (refund)</span> : null}
+                        </td>
+                        <td>{p.characterName ?? "—"}</td>
+                        <td className="dkp-amount">{-p.amount}</td>
+                        <td className="muted small">{p.eventTitle ?? ""}</td>
+                        <td className="muted small">{formatDate(p.createdAt, tz)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="muted">No purchases yet.</p>
+              )}
+            </div>
+          </div>
+          <div className="panel">
+            <h3 style={{ marginTop: 0 }}>Recent awards</h3>
+            {dkp.awards.length ? (
+              <table>
+                <tbody>
+                  {dkp.awards.map((a) => (
+                    <tr key={a.id}>
+                      <td className={`dkp-amount${a.amount < 0 ? " dkp-neg" : ""}`}>{a.amount > 0 ? `+${a.amount}` : a.amount}</td>
+                      <td>
+                        {a.label ?? a.reason}
+                        {a.note ? <span className="muted small"> · {a.note}</span> : null}
+                      </td>
+                      <td>{a.characterName ?? "—"}</td>
+                      <td className="muted small">{a.eventTitle ?? ""}</td>
+                      <td className="muted small">{formatDateTime(a.createdAt, tz)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="muted">No awards yet.</p>
+            )}
+          </div>
+        </>
+      ) : null}
 
       {isOfficer && history.length ? (
         <>

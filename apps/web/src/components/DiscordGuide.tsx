@@ -1,8 +1,8 @@
 import { commandGuideFor } from "@tn/core";
 
 /** The same guide /polarishelp shows in Discord, grouped General, Character, Event. */
-export function DiscordGuide({ showEvents = false }: { showEvents?: boolean }) {
-  const sections = commandGuideFor(showEvents);
+export function DiscordGuide({ showEvents = false, showDkp = false }: { showEvents?: boolean; showDkp?: boolean }) {
+  const sections = commandGuideFor(showEvents, showDkp);
   return (
     <div className="panel">
       <h2 style={{ marginTop: 0 }}>Discord guide</h2>

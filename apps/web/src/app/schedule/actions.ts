@@ -2,6 +2,13 @@
 
 import { redirect } from "next/navigation";
 import {
+  awardManual,
+  checkpointLabel,
+  getEvent,
+  recordKill,
+  removeKill,
+  reverseManual,
+  setEventBonus,
   deleteEvent,
   deleteSeries,
   createEvent,
@@ -118,5 +125,58 @@ export async function attendanceAction(_: ActionState, fd: FormData): Promise<Ac
     const ticks = fd.getAll("tick").map((t) => Number(t));
     const r = await scoped((db) => setTickAttendance(db, v.actor, v.guild, eventId, memberId, ticks));
     return r.added.length || r.removed.length ? "Attendance saved." : "No changes.";
+  }, ["/schedule"]);
+}
+
+/** Record a kill (op add, with an optional mob name) or take one back (op remove, with the kill's id). */
+export async function killAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireEvents();
+    if (str(fd, "op") === "remove") {
+      await scoped((db) => removeKill(db, v.actor, v.guild, Number(str(fd, "tickId"))));
+      return "Kill removed.";
+    }
+    const id = Number(str(fd, "eventId"));
+    const r = await scoped(async (db) => {
+      const ev = await getEvent(db, id);
+      if (!ev) throw new UserError("Event not found.");
+      return recordKill(db, v.actor, v.guild, ev, str(fd, "mob") || null);
+    });
+    return `${checkpointLabel(r.tick, r.mobName)} recorded. The bot reads who is in voice within a minute.`;
+  }, ["/schedule"]);
+}
+
+export async function bonusAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireEvents();
+    const kind = str(fd, "kind");
+    const raw = str(fd, "value");
+    const value = raw ? Number(raw) : null;
+    if (raw && !Number.isFinite(value)) throw new UserError("The bonus must be a number.");
+    await scoped((db) => setEventBonus(db, v.actor, v.guild, Number(str(fd, "eventId")), kind === "flat" || kind === "multiplier" ? kind : null, value));
+    return "Bonus saved. Awards update within a minute.";
+  }, ["/schedule"]);
+}
+
+export async function manualAwardAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireEvents();
+    const payout = str(fd, "payoutTypeId");
+    const raw = str(fd, "amount");
+    const amount = raw ? Number(raw) : null;
+    if (raw && !Number.isInteger(amount)) throw new UserError("The amount must be a whole number.");
+    const who = str(fd, "who") === "attendees" ? ("attendees" as const) : fd.getAll("memberId").map(String).filter(Boolean);
+    const r = await scoped((db) =>
+      awardManual(db, v.actor, v.guild, Number(str(fd, "eventId")), { payoutTypeId: payout ? Number(payout) : null, amount, memberIds: who, note: str(fd, "note") }),
+    );
+    return `Gave ${r.amount} (${r.label}) to ${r.count} ${r.count === 1 ? "person" : "people"}.`;
+  }, ["/schedule"]);
+}
+
+export async function reverseManualAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireEvents();
+    await scoped((db) => reverseManual(db, v.actor, v.guild, Number(str(fd, "ledgerId"))));
+    return "Taken back.";
   }, ["/schedule"]);
 }

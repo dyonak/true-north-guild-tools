@@ -14,6 +14,8 @@ export interface GuideCommand {
   notCommand?: boolean;
   /** Only shown to people who have the events feature. */
   events?: boolean;
+  /** Extra sentence for people who have the points feature (kept out of view until it's announced). */
+  dkpNote?: string;
 }
 
 export interface GuideCategory {
@@ -140,6 +142,14 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         what: "Record an item that dropped and the character who won it. Use it in the event's discussion thread (or channel) while the event is active; it doesn't work anywhere else. Officers and the event's creator only.",
         example: "/event item add item:Robe of Shifting Sand character:Thorin",
         note: "Paste a wiki link instead of a name to add a new item to the item list. Items lock when the event closes.",
+        dkpNote: "Add cost: with the winning bid to charge it to the character (spent from their own points or their member's pool, as Settings says).",
+        events: true,
+      },
+      {
+        command: "/event kill",
+        what: "Record a kill at the event; the bot notes who is in voice at that moment. An event can have several kills, of its own mob or any raid mob. Officers and the event's creator, in the event's thread or channel while it's active.",
+        example: "/event kill mob:Thrallmaster Zladen",
+        note: "/tod for the event's mob, or the first item added, records the first kill for you. Missed the voice check? Use My attendance.",
         events: true,
       },
       {
@@ -159,7 +169,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "My attendance",
-        what: "Fix your own attendance if you missed a voice checkpoint (On time, then every hour).",
+        what: "Fix your own attendance if you missed a voice checkpoint (On time, every hour, and each kill).",
         example: "Click My attendance, tick On time and Hour 1",
         notCommand: true,
         events: true,
@@ -177,6 +187,11 @@ export const COMMAND_GUIDE: GuideCategory[] = [
 ];
 
 /** The guide as one viewer sees it: event-only entries drop out when events are off for them, and empty categories go. */
-export function commandGuideFor(showEvents: boolean): GuideCategory[] {
-  return COMMAND_GUIDE.map((c) => ({ ...c, commands: c.commands.filter((cmd) => showEvents || !cmd.events) })).filter((c) => c.commands.length > 0);
+export function commandGuideFor(showEvents: boolean, showDkp = false): GuideCategory[] {
+  return COMMAND_GUIDE.map((c) => ({
+    ...c,
+    commands: c.commands
+      .filter((cmd) => showEvents || !cmd.events)
+      .map(({ dkpNote, ...cmd }) => (showDkp && dkpNote ? { ...cmd, note: [cmd.note, dkpNote].filter(Boolean).join(" ") } : cmd)),
+  })).filter((c) => c.commands.length > 0);
 }

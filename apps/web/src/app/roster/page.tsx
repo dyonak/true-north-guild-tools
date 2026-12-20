@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { cleanOriginalOwner, listCatalog, searchRoster } from "@tn/core";
+import { allBalances, cleanOriginalOwner, dkpVisible, listCatalog, searchRoster } from "@tn/core";
 import { RosterTable } from "@/components/RosterTable";
 import { scoped } from "@/lib/site";
 import { requireMember } from "@/lib/viewer";
@@ -12,7 +12,8 @@ const num = (v: string | string[] | undefined) => {
 const s = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 export default async function Roster({ searchParams }: { searchParams: Promise<SP> }) {
-  await requireMember();
+  const viewer = await requireMember();
+  const dkpMode = dkpVisible(viewer.guild, viewer.access) ? viewer.guild.settings.dkp.spending : null;
   const sp = await searchParams;
   const filters = {
     classId: num(sp.classId),
@@ -23,7 +24,7 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
     minSkill: num(sp.minSkill),
     includeDeparted: s(sp.departed) === "1",
   };
-  const [catalog, rows] = await scoped((db) => Promise.all([listCatalog(db), searchRoster(db, filters)]));
+  const [catalog, rows, balances] = await scoped((db) => Promise.all([listCatalog(db), searchRoster(db, filters), dkpMode ? allBalances(db) : null]));
   const skillName = filters.skillId ? catalog.skills.find((x) => x.id === filters.skillId)?.name : undefined;
 
   return (
@@ -80,6 +81,7 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
           formId="roster-filters"
           initialQuery={s(sp.q)}
           truncated={rows.length === 1000}
+          dkpMode={dkpMode}
           rows={rows.map((r) => {
             const owner = cleanOriginalOwner(r.originalOwner);
             const isCurrentPlayer =
@@ -96,6 +98,13 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
               memberUsername: r.memberUsername,
               memberDeparted: r.memberStatus === "departed",
               originalOwner: isCurrentPlayer ? null : owner,
+              ...(balances
+                ? (() => {
+                    const dkp = balances.byCharacter.get(r.id)?.balance ?? 0;
+                    const memberDkp = balances.byMember.get(r.memberId)?.balance ?? 0;
+                    return { dkp, memberDkp, dkpShown: dkpMode === "pooled" ? memberDkp : dkp };
+                  })()
+                : {}),
             };
           })}
         />

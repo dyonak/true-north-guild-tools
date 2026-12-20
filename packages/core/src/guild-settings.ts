@@ -40,6 +40,8 @@ export interface GuildSettingsInput {
   channels: GuildSettings["channels"];
   features: GuildSettings["features"];
   events: GuildSettings["events"];
+  /** Left out = unchanged. */
+  dkp?: GuildSettings["dkp"];
   guildLeaders: string[];
   guildAdmins: string[];
 }
@@ -94,6 +96,7 @@ export async function saveGuildSettings(db: Tx, actor: Actor, guild: GuildContex
     channels: { ...before.channels, ...input.channels },
     features: input.features,
     events: input.events,
+    dkp: input.dkp ?? before.dkp,
     guildLeaders: input.guildLeaders,
     guildAdmins: input.guildAdmins,
     editedInWeb: true,
@@ -114,6 +117,7 @@ export async function saveGuildSettings(db: Tx, actor: Actor, guild: GuildContex
     ...Object.fromEntries(channelKeys.map((k) => [`channels.${k}`, s.channels[k] ?? null])),
     ...Object.fromEntries(Object.entries(s.features).map(([k, v]) => [`features.${k}`, v])),
     ...Object.fromEntries(Object.entries(s.events).map(([k, v]) => [`events.${k}`, v])),
+    ...Object.fromEntries(Object.entries(s.dkp).map(([k, v]) => [`dkp.${k}`, v])),
     guildLeaders: s.guildLeaders.join(", "),
     guildAdmins: s.guildAdmins.join(", "),
   });

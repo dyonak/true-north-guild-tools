@@ -1,6 +1,7 @@
 import { and, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
 import { events, eventTemplates, mobs, type Tx } from "@tn/db";
+import { insertKill, killCount } from "./dkp";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import type { EventRow } from "./events";
@@ -68,6 +69,8 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
   // A death from well before the event began belongs to an earlier spawn.
   const forEvent = ev && ev.startAt.getTime() <= at.getTime() + 60 * 60_000 ? ev : undefined;
   if (forEvent) await db.update(events).set({ todAt: at, todBy: actor.discordId, todSource: "tod", panelDirtyAt: new Date() }).where(eq(events.id, forEvent.id));
+  // A running event for the mob with no kill of it yet: this is its kill (people in voice now get Kill payouts).
+  const killed = forEvent && forEvent.status === "live" && !(await killCount(db, forEvent.id, mob.id)) ? await insertKill(db, forEvent, mob.id) : null;
   await recordAudit(db, actor, {
     type: "event",
     action: "mob.tod",
@@ -77,7 +80,7 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
     before: { lastDeathAt: mob.lastDeathAt?.toISOString() ?? null },
     after: { lastDeathAt: at.toISOString(), eventId: forEvent?.id ?? null },
   });
-  return { mob, at, event: forEvent ?? null };
+  return { mob, at, event: forEvent ?? null, killRecorded: !!killed };
 }
 
 /**

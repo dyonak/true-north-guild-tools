@@ -148,6 +148,13 @@
       "when": 1797789954606,
       "tag": "0020_item_game_link",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797804655073,
+      "tag": "0021_dkp_values",
+      "breakpoints": true
     }
   ]
 }

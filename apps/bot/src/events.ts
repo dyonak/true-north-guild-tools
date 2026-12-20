@@ -37,6 +37,13 @@ import {
   featureEnabled,
   getEvent,
   listTicks,
+  timedTickCount,
+  tickLabel,
+  checkpointLabel,
+  pendingKills,
+  recordKillVoice,
+  settleEvent,
+  KILL_VOICE_GRACE_MINUTES,
   markArchived,
   purgeDeletedEvent,
   markPanelDirty,
@@ -241,14 +248,64 @@ export class EventRunner {
     await this.busy;
   }
 
-  /** Does every step that is due for one event, in order. */
+  /** Does every step that is due for one event, in order, then works out its awards if anything changed. */
   private async work(initial: EventRow) {
+    await this.steps(initial);
+    await this.settle(initial.id);
+  }
+
+  /** Works out an event's awards when its attendance, kills or bonus changed (and the points feature is on). */
+  private async settle(eventId: number) {
+    const ev = await this.ctx.run((db) => getEvent(db, eventId));
+    if (!ev?.payoutDirtyAt) return;
+    const r = await this.ctx.run((db) => settleEvent(db, this.ctx.guild, eventId, new Date()));
+    if (r?.written) log.info(`[${this.ctx.guild.slug}] event ${eventId}: ${r.written} award rows written`);
+  }
+
+  /** Reads voice for kills recorded since the last pass (by /event kill, /tod, the first item, or the web). */
+  private async killVoice(ev: EventRow) {
+    const pending = await this.ctx.run((db) => pendingKills(db, ev.id));
+    for (const k of pending) {
+      const missed = Date.now() - k.takenAt.getTime() > KILL_VOICE_GRACE_MINUTES * 60_000;
+      const ids = missed ? [] : await this.voiceMembers(ev);
+      const r = await this.ctx.run((db) => recordKillVoice(db, k.id, ids, missed));
+      if (!r) continue;
+      const view = await this.ctx.run((db) => eventView(db, ev.id));
+      const label = view?.ticks.find((t) => t.id === k.id)?.label ?? checkpointLabel(k);
+      const channel = await this.channelOf(ev);
+      await post(
+        channel,
+        missed
+          ? `☠️ **${label}** was recorded while the bot was offline, so voice wasn't read. If you were there, add yourself with **My attendance** in the panel above.`
+          : `☠️ **${label}** recorded: ${r.recorded} in voice. Missed it? Use **My attendance** in the panel above.`,
+        [],
+        messageNonce("x", ev.id, k.id),
+      );
+    }
+  }
+
+  /** Discord user ids in the event's voice channel (the event's own, else the raid voice channel). */
+  private async voiceMembers(ev: EventRow): Promise<string[]> {
+    const voiceId = ev.voiceChannelId ?? this.ctx.guild.settings.channels.raidVoice;
+    if (!voiceId) {
+      this.warnOnce("voice", "No raid voice channel set in Settings and the event has none; attendance checkpoints will be empty.");
+      return [];
+    }
+    const guild = await this.ctx.discordGuild();
+    const voice = guild.channels.cache.get(voiceId) ?? (await guild.channels.fetch(voiceId).catch(() => null));
+    return voice && voice.isVoiceBased() ? [...voice.members.filter((m) => !m.user.bot).keys()] : [];
+  }
+
+  private async steps(initial: EventRow) {
     let ev = initial;
     const done = new Set<string>();
+    if (ev.status === "live" && ev.channelId) await this.killVoice(ev);
     for (let i = 0; i < 8; i++) {
       const ticks = await this.ctx.run((db) => listTicks(db, ev.id));
-      const step = nextEventStep(ev, this.ctx.guild.settings, ticks.length);
+      const step = nextEventStep(ev, this.ctx.guild.settings, timedTickCount(ticks));
       if (!step) return;
+      // Awards are final once archived: work them out first.
+      if (step.kind === "archive" && ev.payoutDirtyAt) await this.settle(ev.id);
       // A step that comes back again made no progress (Discord error, missing channel): retry next pass.
       const key = step.kind === "tick" ? `tick:${step.idx}` : step.kind === "discord_event" ? `discord:${step.action}` : step.kind;
       if (this.stopping) return;
@@ -483,17 +540,8 @@ export class EventRunner {
   }
 
   private async takeTick(ev: EventRow, idx: number, missed = false) {
-    const guild = await this.ctx.discordGuild();
-    const voiceId = ev.voiceChannelId ?? this.ctx.guild.settings.channels.raidVoice;
-    let ids: string[] = [];
-    if (missed) {
-      // The bot was offline when this checkpoint was due; don't credit whoever is in voice now.
-    } else if (voiceId) {
-      const voice = guild.channels.cache.get(voiceId) ?? (await guild.channels.fetch(voiceId).catch(() => null));
-      if (voice && voice.isVoiceBased()) ids = [...voice.members.filter((m) => !m.user.bot).keys()];
-    } else {
-      this.warnOnce("voice", "No raid voice channel set in Settings and the event has none; attendance checkpoints will be empty.");
-    }
+    // A missed checkpoint: the bot was offline when it was due; don't credit whoever is in voice now.
+    const ids = missed ? [] : await this.voiceMembers(ev);
     const result = await this.ctx.run((db) => recordTick(db, ev.id, idx, ids, ids.length, missed));
     if (!result) return;
     const channel = await this.channelOf(ev);
@@ -732,12 +780,12 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
       .setCustomId(ID.ticks(eventId))
       .setPlaceholder("Checkpoints you were at")
       .setMinValues(0)
-      .setMaxValues(ticks.length)
+      .setMaxValues(Math.min(ticks.length, 25))
       .addOptions(
         ticks.map((t) => {
           const p = toZonedInputs(t.takenAt, ctx.guild.timezone);
-          return { label: t.idx === 0 ? "On time" : `Hour ${t.idx}`, description: `Taken at ${p.time}`, value: String(t.id), default: mine.includes(t.id) };
-        }),
+          return { label: tickLabel(t.idx), description: `Taken at ${p.time}`, value: String(t.id), default: mine.includes(t.id) };
+        }).slice(-25),
       );
     await interaction.reply({
       ...ephemeral,
@@ -752,7 +800,7 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     const ticks = interaction.values.map(Number);
     const r = await ctx.run((db) => setTickAttendance(db, actor, ctx.guild, eventId, interaction.user.id, ticks));
     const all = await ctx.run((db) => listTicks(db, eventId));
-    const names = all.filter((t) => ticks.includes(t.id)).map((t) => (t.idx === 0 ? "On time" : `Hour ${t.idx}`));
+    const names = all.filter((t) => ticks.includes(t.id)).map((t) => tickLabel(t.idx));
     await interaction.editReply({
       content: r.added.length || r.removed.length ? `Saved. You're at: ${names.join(", ") || "none"}.` : `No changes. You're at: ${names.join(", ") || "none"}.`,
       components: [],

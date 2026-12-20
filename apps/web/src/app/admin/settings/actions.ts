@@ -56,6 +56,7 @@ export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<
         discordEvents: fd.get("events.discordEvents") === "on",
         discordEventsForTests: fd.get("events.discordEventsForTests") === "on",
       },
+      dkp: { spending: str(fd, "dkp.spending") === "character" ? "character" : "pooled" },
       guildLeaders: leaders === undefined ? current.guildLeaders : parseIdList(leaders),
       guildAdmins: admins === undefined ? current.guildAdmins : parseIdList(admins),
     });

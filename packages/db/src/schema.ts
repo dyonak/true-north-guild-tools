@@ -21,6 +21,7 @@ import {
   bigserial,
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -139,6 +140,10 @@ export const ledgerReasonEnum = pgEnum("ledger_reason", [
   "item_purchase",
   "fine",
   "reversal",
+  /** Automatic award from an event's payout types (On time, Hourly, Kill, No kill, event bonus). */
+  "payout",
+  /** Awarded by hand from an event, or a hand-made adjustment. */
+  "manual",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -742,6 +747,11 @@ export const events = pgTable("events", {
   synopsisPostedAt: ts("synopsis_posted_at"),
   /** Set when the panel needs redrawing by the bot. */
   panelDirtyAt: ts("panel_dirty_at"),
+  /** Set when attendance, kills or the bonus changed, so the bot works out the event's awards again. */
+  payoutDirtyAt: ts("payout_dirty_at"),
+  /** Event bonus on top of the payouts: flat (an extra award to everyone who attended) or multiplier (each award times this). */
+  bonusKind: text("bonus_kind").$type<"flat" | "multiplier">(),
+  bonusValue: doublePrecision("bonus_value"),
   createdBy: discordId("created_by"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -762,6 +772,8 @@ export const eventLoot = pgTable("event_loot", {
   characterId: integer("character_id").references(() => characters.id, { onDelete: "set null" }),
   characterName: text("character_name"),
   memberId: discordId("member_id"),
+  /** What the winner spent on it (the in-game bid), when recorded. */
+  cost: integer("cost"),
   addedBy: discordId("added_by"),
   createdAt: createdAt(),
 });
@@ -799,8 +811,14 @@ export const eventTicks = pgTable(
     eventId: integer("event_id")
       .notNull()
       .references(() => events.id, { onDelete: "cascade" }),
-    /** 0 = On time, 1 = Hour 1, ... */
+    /** 0 = On time, 1 = Hour 1, ...; kills are numbered from KILL_IDX_BASE (100 = Kill 1). */
     idx: integer("idx").notNull(),
+    /** tick = an On time or hourly checkpoint; kill = a mob died (people in voice when it was recorded). */
+    kind: text("kind").$type<"tick" | "kill">().notNull().default("tick"),
+    /** For a kill: the mob that died. */
+    mobId: integer("mob_id").references(() => mobs.id, { onDelete: "set null" }),
+    /** For a kill: waiting for the bot to read who is in voice. */
+    voicePending: boolean("voice_pending").notNull().default(false),
     takenAt: ts("taken_at").notNull().defaultNow(),
     /** People in voice at the snapshot (including those not on the roster). */
     voiceCount: integer("voice_count").notNull().default(0),
@@ -931,12 +949,87 @@ export const dkpLedger = pgTable(
     trackingSessionId: integer("tracking_session_id").references(() => trackingSessions.id),
     itemAwardId: integer("item_award_id").references(() => itemAwards.id),
     reversesId: bigint("reverses_id", { mode: "number" }).references((): AnyPgColumn => dkpLedger.id),
+    /** The character that earned or spent it (DKP always goes to the attending character). Null on rows for members with no characters. */
+    characterId: integer("character_id").references(() => characters.id, { onDelete: "set null" }),
+    /** The payout type this came from, and the checkpoint or kill it was for. */
+    payoutTypeId: integer("payout_type_id").references(() => payoutTypes.id, { onDelete: "set null" }),
+    tickId: integer("tick_id").references(() => eventTicks.id, { onDelete: "set null" }),
+    /** For an item purchase: the item recorded at the event. */
+    lootId: integer("loot_id").references(() => eventLoot.id, { onDelete: "set null" }),
+    /** What it was for, kept as text so the history reads the same after renames and deletions ("Kill: Zladen"). */
+    label: text("label"),
     note: text("note"),
     createdBy: discordId("created_by"),
     approvedBy: discordId("approved_by"),
     createdAt: createdAt(),
   },
-  (t) => [index("dkp_ledger_member_idx").on(t.guildId, t.memberId, t.createdAt), memberFk("dkp_ledger_member_fk", t, t.memberId)],
+  (t) => [
+    index("dkp_ledger_member_idx").on(t.guildId, t.memberId, t.createdAt),
+    index("dkp_ledger_event_idx").on(t.eventId),
+    index("dkp_ledger_character_idx").on(t.characterId),
+    memberFk("dkp_ledger_member_fk", t, t.memberId),
+  ],
+);
+
+export const PAYOUT_TRIGGERS = ["kill", "no_kill", "on_time", "hourly", "manual"] as const;
+export type PayoutTrigger = (typeof PAYOUT_TRIGGERS)[number];
+export const PAYOUT_RECIPIENTS = ["voice", "attendees"] as const;
+export type PayoutRecipients = (typeof PAYOUT_RECIPIENTS)[number];
+
+/** What can pay out at an event (Kill, Camp hour, Early show...): when it fires, who gets it, and its default amount. */
+export const payoutTypes = pgTable(
+  "payout_types",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    name: text("name").notNull(),
+    trigger: text("trigger").$type<PayoutTrigger>().notNull(),
+    /** voice = whoever is on that checkpoint or kill; attendees = everyone on any of the event's checkpoints. */
+    recipients: text("recipients").$type<PayoutRecipients>().notNull().default("voice"),
+    defaultAmount: integer("default_amount").notNull().default(0),
+    sortOrder: integer("sort_order").notNull().default(0),
+    active: boolean("active").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("payout_types_name_lower_uq").on(t.guildId, sql`lower(${t.name})`)],
+);
+
+/** The payout types that apply to an event type, with that event type's default amount (null = the payout type's default). */
+export const eventTypePayouts = pgTable(
+  "event_type_payouts",
+  {
+    guildId: guildId(),
+    eventTypeId: integer("event_type_id")
+      .notNull()
+      .references(() => eventTemplates.id, { onDelete: "cascade" }),
+    payoutTypeId: integer("payout_type_id")
+      .notNull()
+      .references(() => payoutTypes.id, { onDelete: "cascade" }),
+    amount: integer("amount"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.eventTypeId, t.payoutTypeId] })],
+);
+
+/** A raid mob's own amount for a payout under an event type, overriding the event type's default. */
+export const mobPayoutValues = pgTable(
+  "mob_payout_values",
+  {
+    guildId: guildId(),
+    mobId: integer("mob_id")
+      .notNull()
+      .references(() => mobs.id, { onDelete: "cascade" }),
+    eventTypeId: integer("event_type_id")
+      .notNull()
+      .references(() => eventTemplates.id, { onDelete: "cascade" }),
+    payoutTypeId: integer("payout_type_id")
+      .notNull()
+      .references(() => payoutTypes.id, { onDelete: "cascade" }),
+    amount: integer("amount").notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.mobId, t.eventTypeId, t.payoutTypeId] }), index("mob_payout_values_type_idx").on(t.eventTypeId)],
 );
 
 /** Tables with a guild_id column and row-level security. */
@@ -973,4 +1066,7 @@ export const GUILD_TABLES = [
   "tracking_sessions",
   "item_awards",
   "dkp_ledger",
+  "payout_types",
+  "event_type_payouts",
+  "mob_payout_values",
 ] as const;

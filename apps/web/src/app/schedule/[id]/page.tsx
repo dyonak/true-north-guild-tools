@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { canEditEvent, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
+import { canEditEvent, dkpVisible, eventDkp, listPayoutTypes, RECIPIENTS_LABEL, TRIGGER_LABEL, amountFor, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
 import { discordChannelUrl, discordServerInfo } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
 import { requireEventCreator } from "@/lib/viewer";
-import { attendanceAction, eventOpAction, signupOfficerAction, updateEventAction } from "../actions";
+import { attendanceAction, bonusAction, eventOpAction, killAction, manualAwardAction, reverseManualAction, signupOfficerAction, updateEventAction } from "../actions";
 
 function Op({ id, op, label, confirm, className = "secondary" }: { id: number; op: string; label: string; confirm?: string; className?: string }) {
   return (
@@ -38,6 +38,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
     discordServerInfo(guild),
   ]);
   const mob = ev.mobId ? mobs.find((m) => m.id === ev.mobId) : undefined;
+  const showDkp = dkpVisible(guild, access);
+  const [dkp, payoutTypes] = showDkp ? await scoped((db) => Promise.all([eventDkp(db, ev), listPayoutTypes(db)])) : [null, []];
+  const kills = view.ticks.filter((t) => t.kind === "kill");
   const by = signupsByRole(view);
   const local = toZonedInputs(ev.startAt, guild.timezone);
   const open = ev.status === "scheduled" || ev.status === "live" || ev.status === "closed";
@@ -280,6 +283,218 @@ export default async function EventPage({ params, searchParams }: { params: Prom
           </>
         )}
       </div>
+
+      <h2>Kills</h2>
+      <div className="panel">
+        {kills.length ? (
+          <table>
+            <tbody>
+              {kills.map((k) => (
+                <tr key={k.id}>
+                  <td>{k.label}</td>
+                  <td className="muted small">{formatDateTime(k.takenAt, guild.timezone)}</td>
+                  <td className="small">{k.voicePending ? "Reading voice…" : `${k.attendees.length} credited`}</td>
+                  <td>
+                    {open ? (
+                      <ActionForm action={killAction} confirm={`Remove ${k.label}? Anything it paid is taken back.`}>
+                        <input type="hidden" name="op" value="remove" />
+                        <input type="hidden" name="tickId" value={k.id} />
+                        <Submit className="secondary small">Remove</Submit>
+                      </ActionForm>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="muted">No kills recorded.</p>
+        )}
+        {ev.status === "live" ? (
+          <ActionForm action={killAction}>
+            <input type="hidden" name="op" value="add" />
+            <input type="hidden" name="eventId" value={ev.id} />
+            <div className="row" style={{ marginTop: "0.75rem" }}>
+              <label>
+                Mob
+                <select name="mob" defaultValue={mob?.name ?? ""}>
+                  <option value="">{mob ? mob.name : "No mob"}</option>
+                  {mobs
+                    .filter((m) => m.kind === "raid" && m.active && m.id !== mob?.id)
+                    .map((m) => (
+                      <option key={m.id} value={m.name}>
+                        {m.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <Submit className="secondary">Record a kill</Submit>
+            </div>
+          </ActionForm>
+        ) : null}
+        <p className="muted small">
+          A kill notes who is in voice when it&apos;s recorded; people fix their own with My attendance. In Discord: /event kill in the event&apos;s
+          thread. /tod for the event&apos;s mob, or the first item, records the first kill on its own.
+        </p>
+      </div>
+
+      {showDkp && dkp ? (
+        <>
+          <h2>DKP</h2>
+          <div className="panel">
+            <h3 style={{ marginTop: 0 }}>What this event pays</h3>
+            {dkp.snapshot?.payouts.length ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Payout</th>
+                    <th>Pays</th>
+                    <th>Who</th>
+                    <th className="dkp-amount">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dkp.snapshot.payouts.map((p) => (
+                    <tr key={p.id}>
+                      <td>{p.name}</td>
+                      <td>{TRIGGER_LABEL[p.trigger]}</td>
+                      <td>{RECIPIENTS_LABEL[p.recipients]}</td>
+                      <td className="dkp-amount">{amountFor(dkp.snapshot!, p, ev.mobId)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="muted">{ev.templateId ? "This event's type has no payouts." : "This event has no type, so nothing pays automatically."} Set them in Admin &gt; DKP Values.</p>
+            )}
+            <p className="muted small">
+              {dkp.locked
+                ? "Locked when the event started; later changes to the values don't affect it. Kills pay the value of the mob that died."
+                : "Taken from the current values when the event starts."}
+            </p>
+            {ev.status !== "archived" ? (
+              <ActionForm action={bonusAction} keepValues>
+                <input type="hidden" name="eventId" value={ev.id} />
+                <div className="row">
+                  <label>
+                    Event bonus
+                    <select name="kind" defaultValue={ev.bonusKind ?? ""}>
+                      <option value="">None</option>
+                      <option value="flat">Flat (extra award to everyone who attended)</option>
+                      <option value="multiplier">Multiplier (every award times this)</option>
+                    </select>
+                  </label>
+                  <label>
+                    Amount
+                    <input name="value" type="number" step="any" min={0} defaultValue={ev.bonusValue ?? ""} className="num-input" />
+                  </label>
+                  <Submit className="secondary">Save bonus</Submit>
+                </div>
+              </ActionForm>
+            ) : null}
+          </div>
+
+          <div className="panel">
+            <h3 style={{ marginTop: 0 }}>Awarded</h3>
+            {dkp.totals.length ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Character</th>
+                    <th>Member</th>
+                    <th className="dkp-amount">Earned</th>
+                    <th className="dkp-amount">Spent</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dkp.totals.map((t) => (
+                    <tr key={`${t.memberId}-${t.characterName}`}>
+                      <td>{t.characterName ?? "—"}</td>
+                      <td>{t.memberName}</td>
+                      <td className="dkp-amount">{t.total}</td>
+                      <td className="dkp-amount">{t.spent || ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="muted">Nothing awarded yet. Awards are worked out from attendance and kills within a minute of each change.</p>
+            )}
+            {ev.status !== "scheduled" ? (
+              <ActionForm action={manualAwardAction} resetOnSuccess>
+                <input type="hidden" name="eventId" value={ev.id} />
+                <h4>Give an award</h4>
+                <div className="row">
+                  <label>
+                    Payout
+                    <select name="payoutTypeId" defaultValue="">
+                      <option value="">Award (any amount)</option>
+                      {payoutTypes.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Amount
+                    <input name="amount" type="number" step={1} min={-100000} max={100000} placeholder="Payout's value" className="num-input" />
+                  </label>
+                  <label>
+                    To
+                    <select name="who" defaultValue="attendees">
+                      <option value="attendees">Everyone who attended</option>
+                      <option value="chosen">The people picked below</option>
+                    </select>
+                  </label>
+                  <label className="grow">
+                    Note
+                    <input name="note" maxLength={200} placeholder="Optional" />
+                  </label>
+                </div>
+                <label>
+                  People (hold Ctrl or Cmd to pick several)
+                  <select name="memberId" multiple size={6}>
+                    {[...peopleList, ...roster.filter((r) => !people.has(r.id)).map((r) => [r.id, r.name] as [string, string])].map(([mid, name]) => (
+                      <option key={mid} value={mid}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Submit className="secondary">Give award</Submit>
+              </ActionForm>
+            ) : null}
+            {dkp.manual.length ? (
+              <>
+                <h4>Given by hand</h4>
+                <table>
+                  <tbody>
+                    {dkp.manual.map((m) => (
+                      <tr key={m.id} className={m.reversed ? "muted" : undefined}>
+                        <td>{m.characterName ?? m.memberName}</td>
+                        <td className="dkp-amount">{m.amount}</td>
+                        <td>{m.label}{m.note ? <span className="muted small"> · {m.note}</span> : null}</td>
+                        <td className="muted small">{formatDateTime(m.createdAt, guild.timezone)}</td>
+                        <td>
+                          {m.reversed ? (
+                            <span className="small">Taken back</span>
+                          ) : (
+                            <ActionForm action={reverseManualAction} confirm="Take this award back?">
+                              <input type="hidden" name="ledgerId" value={m.id} />
+                              <Submit className="secondary small">Take back</Submit>
+                            </ActionForm>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            ) : null}
+          </div>
+        </>
+      ) : null}
 
       {open ? (
         <>
