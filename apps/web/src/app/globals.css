@@ -340,5 +340,5 @@ dialog.modal { background: var(--panel); color: var(--text); border: 1px solid v
 dialog.modal::backdrop { background: rgba(0, 0, 0, 0.55); }
 dialog.modal .modal-actions { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
 dialog.modal .modal-actions .spacer { flex: 1; }
-.timers-section { margin-top: 1.5rem; }
-.timers-section h2 { margin-bottom: 0.25rem; }
+.schedule-section { margin-top: 1rem; }
+.schedule-section > h2 { margin: 0 0 0.25rem; }

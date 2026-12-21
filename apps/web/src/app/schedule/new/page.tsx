@@ -21,7 +21,7 @@ export default async function NewEventPage() {
   return (
     <>
       <p className="small">
-        <Link href="/schedule">← Events</Link>
+        <Link href="/schedule">← Schedule</Link>
       </p>
       <h1>New event</h1>
       <p className="muted small">Event types are managed in Admin &gt; Taxonomy.</p>

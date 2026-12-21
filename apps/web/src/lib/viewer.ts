@@ -100,7 +100,7 @@ export async function requireItems(): Promise<Viewer> {
   return v;
 }
 
-/** Members with the mob timers feature on for them: the Timers section of the Events tab. */
+/** Members with the mob timers feature on for them: the Timers section of the Schedule tab. */
 export async function requireTimers(): Promise<Viewer> {
   const v = await requireMember();
   if (!featureEnabled(v.guild.settings, "timers", v.access)) redirect("/");

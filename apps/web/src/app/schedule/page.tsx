@@ -8,6 +8,8 @@ import { discordChannelUrl, discordScheduledEvents } from "@/lib/discord-server"
 import { scoped } from "@/lib/site";
 import { requireEvents } from "@/lib/viewer";
 
+export const metadata = { title: "Schedule" };
+
 const DAY = 86_400_000;
 
 function shift(date: string, days: number) {
@@ -115,20 +117,23 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
           removes the Discord channel and Discord event within a minute.
         </p>
       ) : null}
-      <div className="week-nav">
-        <h1 style={{ margin: 0 }}>Events</h1>
-        <span className="spacer" />
-        <Link href={`/schedule?week=${shift(week, -7)}`} className="button secondary">← Previous week</Link>
-        <Link href="/schedule" className="button secondary">This week</Link>
-        <Link href={`/schedule?week=${shift(week, 7)}`} className="button secondary">Next week →</Link>
-        {canCreate ? <Link href="/schedule/new" className="button">New event</Link> : null}
-      </div>
-      <WeekCalendar weekOf={week} items={items} />
-      {discord.error && (viewer.access.isGuildAdmin || viewer.access.isSuperAdmin) ? (
-        <p className="msg error">Couldn&apos;t read this server&apos;s Discord Events: {discord.error}</p>
-      ) : null}
-      <p className="muted small">Signups happen in each event&apos;s Discord channel: open an event and use View in Discord.</p>
+      <h1 style={{ margin: 0 }}>Schedule</h1>
       {featureEnabled(guild.settings, "timers", viewer.access) ? <TimersSection viewer={viewer} /> : null}
+      <section id="calendar" className="schedule-section">
+        <div className="week-nav">
+          <h2 style={{ margin: 0 }}>Calendar</h2>
+          <span className="spacer" />
+          <Link href={`/schedule?week=${shift(week, -7)}#calendar`} className="button secondary">← Previous week</Link>
+          <Link href="/schedule#calendar" className="button secondary">This week</Link>
+          <Link href={`/schedule?week=${shift(week, 7)}#calendar`} className="button secondary">Next week →</Link>
+          {canCreate ? <Link href="/schedule/new" className="button">New event</Link> : null}
+        </div>
+        <WeekCalendar weekOf={week} items={items} />
+        {discord.error && (viewer.access.isGuildAdmin || viewer.access.isSuperAdmin) ? (
+          <p className="msg error">Couldn&apos;t read this server&apos;s Discord Events: {discord.error}</p>
+        ) : null}
+        <p className="muted small">Signups happen in each event&apos;s Discord channel: open an event and use View in Discord.</p>
+      </section>
     </>
   );
 }

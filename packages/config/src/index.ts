@@ -53,7 +53,7 @@ const featuresSchema = z
     items: z.enum(FEATURE_LEVELS).default("off"),
     /** Points: payout values, awards at events, item costs, and balances on the roster. */
     dkp: z.enum(FEATURE_LEVELS).default("off"),
-    /** Mob timers: Timers on the Events tab, the timers channel board, and /track. */
+    /** Mob timers: Timers on the Schedule tab, the timers channel board, and /track. */
     timers: z.enum(FEATURE_LEVELS).default("off"),
   })
   .prefault({});

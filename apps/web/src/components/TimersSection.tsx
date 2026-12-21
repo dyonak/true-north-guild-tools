@@ -4,7 +4,7 @@ import { setTodAction } from "@/app/timers/actions";
 import { scoped } from "@/lib/site";
 import type { Viewer } from "@/lib/viewer";
 
-/** Mob timers and the next 7 days of events, shown on the Events tab under the calendar. */
+/** Mob timers and the next 7 days of events, shown at the top of the Schedule tab. */
 export async function TimersSection({ viewer }: { viewer: Viewer }) {
   const board = await scoped((db) => loadTimerBoard(db, { includeTests: boardIncludesTests(viewer.access) }));
   const iso = (d: Date | null) => d?.toISOString() ?? null;
@@ -21,7 +21,7 @@ export async function TimersSection({ viewer }: { viewer: Viewer }) {
   }));
   const events: BoardEventView[] = board.events.map((e) => ({ id: e.id, title: e.title, startAt: e.startAt.toISOString(), live: e.status === "live", typeName: e.typeName, testMode: e.testMode }));
   return (
-    <section id="timers" className="timers-section">
+    <section id="timers" className="schedule-section">
       <h2>Timers</h2>
       <p className="muted">
         World mob timers and the next {TIMER_EVENT_DAYS} days of events, in your own time zone. The same board is kept in the Discord timers channel and

@@ -68,7 +68,7 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
 }
 
 /**
- * Edit timer (Events tab, Timers section): sets a mob's last time of death to a date and
+ * Edit timer (Schedule tab, Timers section): sets a mob's last time of death to a date and
  * time (not in the future, at most 14 days back). Same effect as /tod. Anyone
  * the mob timers feature is on for, like /tod.
  */
