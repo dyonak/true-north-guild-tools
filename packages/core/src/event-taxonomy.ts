@@ -114,6 +114,26 @@ export async function setClassGroup(db: Tx, actor: Actor, classId: number, group
 
 export type EventType = typeof eventTemplates.$inferSelect & { roleSlots: RoleSlot[] };
 
+/**
+ * "Link to Mob" on an event type (Dustin, 2026-12-21), stored in the two flags:
+ * none = events can't have a mob; optional = a mob may be set, and if it is,
+ * the event pays that mob's DKP values (else the type's); required = a mob
+ * must be set and the event pays that mob's values.
+ */
+export const MOB_LINKS = ["none", "optional", "required"] as const;
+export type MobLink = (typeof MOB_LINKS)[number];
+export const MOB_LINK_LABEL: Record<MobLink, string> = {
+  none: "None (no mob)",
+  optional: "Optional (a mob may be set; if so, its DKP values apply)",
+  required: "Required (a mob must be set; its DKP values apply)",
+};
+export function mobLinkOf(t: { requiresMob: boolean; mobSpecific: boolean }): MobLink {
+  return t.requiresMob ? "required" : t.mobSpecific ? "optional" : "none";
+}
+export function mobLinkFlags(link: MobLink) {
+  return { requiresMob: link === "required", mobSpecific: link !== "none" };
+}
+
 export async function listEventTypes(db: Tx, { includeInactive = false } = {}): Promise<EventType[]> {
   const rows = await db
     .select()
@@ -161,6 +181,8 @@ export function cleanCap(cap: number | null | undefined): number | null {
 export interface EventTypeInput {
   name: string;
   description?: string | null;
+  /** Link to Mob; sets requiresMob and mobSpecific (wins over them). */
+  mobLink?: MobLink;
   /** Events of this type must name a mob. */
   requiresMob?: boolean;
   /** Can be associated with a specific mob (gets its own values under each raid mob). */
@@ -175,6 +197,9 @@ export async function saveEventType(db: Tx, actor: Actor, id: number | null, inp
     description: input.description?.trim().slice(0, 1000) || null,
     ...(input.requiresMob !== undefined ? { requiresMob: input.requiresMob } : {}),
     ...(input.mobSpecific !== undefined ? { mobSpecific: input.mobSpecific } : {}),
+    // A required mob always uses that mob's values.
+    ...(input.requiresMob ? { mobSpecific: true } : {}),
+    ...(input.mobLink !== undefined ? mobLinkFlags((MOB_LINKS as readonly string[]).includes(input.mobLink) ? input.mobLink : "none") : {}),
     // Older types carried these; they now live on each event.
     mobId: null,
     roleSlots: [] as RoleSlot[],

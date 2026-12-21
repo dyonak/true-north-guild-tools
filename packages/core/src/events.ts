@@ -3,7 +3,7 @@ import type { GuildSettings } from "@tn/config";
 import { attendance, characters, classes, classGroups, dkpLedger, eventImages, mobs, eventLoot, eventSeries, eventInterestNudges, eventSignups, events, eventTicks, itemAwards, members, tickAttendance, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
-import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, type ClassGroup, type RoleSlot } from "./event-taxonomy";
+import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, mobLinkOf, type ClassGroup, type RoleSlot } from "./event-taxonomy";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
 import { featureEnabled, featureInTesting } from "./guild-settings";
 import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
@@ -184,6 +184,7 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
     if (mob.kind !== "raid") throw new UserError(`${mob.name} is a general mob. Upgrade it to a raid mob in Admin > Taxonomy to tie events to it.`);
   }
   if (type?.requiresMob && mobId === null) throw new UserError(`${type.name} events need a mob. Pick one.`);
+  if (type && mobLinkOf(type) === "none" && mobId !== null) throw new UserError(`${type.name} events don't have a mob. Set the mob to (none), or change the event type's Link to Mob in Admin > Taxonomy.`);
   if (typeof input.imageId === "number" && !(await db.select({ id: eventImages.id }).from(eventImages).where(eq(eventImages.id, input.imageId))).length) throw new UserError("Image not found.");
   if (input.voiceChannelId && !/^\d{17,20}$/.test(input.voiceChannelId)) throw new UserError("Pick a voice channel from the list.");
   // Advanced overrides pick from the Taxonomy roles; custom roles carry their own classes.

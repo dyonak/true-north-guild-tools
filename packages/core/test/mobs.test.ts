@@ -17,6 +17,7 @@ import {
   saveMobLoot,
   updateMob,
   wikiKind,
+  mobLinkOf,
 } from "../src/index";
 import { actorFor, guildDb, setupDb, teardownDb, testSettings } from "./helpers";
 
@@ -119,7 +120,7 @@ describe("mobs", () => {
 
   it("events are tied to a mob; event types are not", async () => {
     const mob = await addMob(db, officer, { name: "Lord Ga'Duuz" });
-    const type = await saveEventType(db, officer, null, { name: "World Mob Raid", description: "Open-world raid targets" });
+    const type = await saveEventType(db, officer, null, { name: "World Mob Raid", description: "Open-world raid targets", mobLink: "optional" });
     expect(type.mobId).toBeNull();
     expect(type.roleSlots).toEqual([]);
     const base = { typeId: type.id, title: "", description: null, voiceChannelId: null, roleSlots: [], signupCap: null, groupOverrides: {}, startAt: new Date(Date.now() + 3600_000) };
@@ -136,5 +137,16 @@ describe("mobs", () => {
     expect(boss.requiresMob).toBe(true);
     await expect(createEvent(db, officer, guild, { ...base, typeId: boss.id })).rejects.toThrow(/need a mob/);
     expect((await createEvent(db, officer, guild, { ...base, typeId: boss.id, mobId: mob.id })).mobId).toBe(mob.id);
+    // Link to Mob: required makes the type mob specific too; none refuses a mob.
+    expect(mobLinkOf(boss)).toBe("required");
+    expect(boss.mobSpecific).toBe(true);
+    const meeting = await saveEventType(db, officer, null, { name: "Guild Meeting", mobLink: "none" });
+    expect(mobLinkOf(meeting)).toBe("none");
+    await expect(createEvent(db, officer, guild, { ...base, typeId: meeting.id, mobId: mob.id })).rejects.toThrow(/don't have a mob/);
+    expect((await createEvent(db, officer, guild, { ...base, typeId: meeting.id })).mobId).toBeNull();
+    const farm = await saveEventType(db, officer, null, { name: "Item Farming", mobLink: "optional" });
+    expect(farm).toMatchObject({ requiresMob: false, mobSpecific: true });
+    expect((await createEvent(db, officer, guild, { ...base, typeId: farm.id })).mobId).toBeNull();
+    expect((await createEvent(db, officer, guild, { ...base, typeId: farm.id, mobId: mob.id })).mobId).toBe(mob.id);
   });
 });

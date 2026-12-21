@@ -1,4 +1,5 @@
-import type { ClassGroup, EventType, Mob, RoleSlot } from "@tn/core";
+import { mobLinkOf, type ClassGroup, type EventType, type Mob, type RoleSlot } from "@tn/core";
+import { TypeMobFields } from "./TypeMobFields";
 import { ActionForm, Submit, type ActionState } from "./ActionForm";
 import { LocalDateTimeFields } from "./LocalTime";
 import { EventRoles, type CustomRoleValue } from "./RoleBoard";
@@ -54,46 +55,22 @@ export function EventForm({
       {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
       <div className="panel">
         <div className="row">
-          <label>
-            Event type
-            <select name="typeId" defaultValue={values.typeId ?? ""}>
-              <option value="">(none)</option>
-              {types
-                .filter((t) => t.active || t.id === values.typeId)
-                .map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label className="grow">
-            Title
-            <input
-              name="title"
-              defaultValue={values.title}
-              maxLength={80}
-              placeholder="Blank = the event type's name"
-            />
-          </label>
-          <label>
-            {types.some((t) => t.requiresMob && t.active)
-              ? `Mob (needed for ${types
-                  .filter((t) => t.requiresMob && t.active)
-                  .map((t) => t.name)
-                  .join(", ")})`
-              : "Mob (optional)"}
-            <select name="mobId" defaultValue={values.mobId ?? ""}>
-              <option value="">(none)</option>
-              {mobs
-                .filter((m) => m.active || m.id === values.mobId)
-                .map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-            </select>
-          </label>
+          <TypeMobFields
+            types={types.map((t) => ({ id: t.id, name: t.name, active: t.active, link: mobLinkOf(t) }))}
+            mobs={mobs.map((m) => ({ id: m.id, name: m.name, active: m.active }))}
+            typeId={values.typeId}
+            mobId={values.mobId ?? null}
+          >
+            <label className="grow">
+              Title
+              <input
+                name="title"
+                defaultValue={values.title}
+                maxLength={80}
+                placeholder="Blank = the event type's name"
+              />
+            </label>
+          </TypeMobFields>
         </div>
         <div className="row">
           <LocalDateTimeFields startAt={values.startAt} readOnly={started} />

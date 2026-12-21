@@ -41,6 +41,7 @@ export async function changeEventType(db: Tx, actor: Actor, guild: GuildLike, ev
   if (!type) throw new UserError(`There's no event type called ${typeName.trim()}. Officers add event types in Admin > Taxonomy.`);
   if (type.id === ev.templateId) throw new UserError(`It's already a ${type.name}.`);
   if (type.requiresMob && !ev.mobId) throw new UserError(`${type.name} events need a mob, and this one has none. Set the mob on the web first.`);
+  if (!type.requiresMob && !type.mobSpecific && ev.mobId) throw new UserError(`${type.name} events don't have a mob, and this one does. Clear the mob on the web first.`);
   const [before] = ev.templateId ? await db.select({ name: eventTemplates.name }).from(eventTemplates).where(eq(eventTemplates.id, ev.templateId)) : [];
   await db
     .update(events)
