@@ -139,6 +139,7 @@ export async function saveEventTypeAction(_: ActionState, fd: FormData): Promise
         name: str(fd, "name") ?? "",
         description: str(fd, "description"),
         requiresMob: fd.get("requiresMob") === "on",
+        mobSpecific: fd.get("mobSpecific") === "on",
       }),
     );
     return id ? `Saved ${row.name}.` : `Added ${row.name}.`;

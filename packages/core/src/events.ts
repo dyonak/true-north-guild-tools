@@ -428,7 +428,7 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
 async function wipeEvent(tx: Tx, id: number, actor: Actor) {
   // Points the event awarded or charged are taken back (the ledger only grows, so this adds reversing rows).
   const [ev] = await tx.select({ title: events.title }).from(events).where(eq(events.id, id));
-  const reversed = await reverseEventLedger(tx, id, ev?.title ?? `Event ${id}`, actor.discordId);
+  const reversed = await reverseEventLedger(tx, id, ev?.title ?? `Event ${id}`, actor);
   const signups = await tx.delete(eventSignups).where(eq(eventSignups.eventId, id)).returning({ id: eventSignups.id });
   const ticks = await tx.delete(eventTicks).where(eq(eventTicks.eventId, id)).returning({ id: eventTicks.id });
   await tx.delete(attendance).where(eq(attendance.eventId, id));

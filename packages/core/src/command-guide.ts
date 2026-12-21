@@ -14,6 +14,8 @@ export interface GuideCommand {
   notCommand?: boolean;
   /** Only shown to people who have the events feature. */
   events?: boolean;
+  /** Only shown to people who have the points feature. */
+  dkp?: boolean;
   /** Extra sentence for people who have the points feature (kept out of view until it's announced). */
   dkpNote?: string;
 }
@@ -33,6 +35,14 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         command: "/who",
         what: "Look up a guild member by Discord name or by any of their character names. Only you see the answer unless you add public:True. Works in a DM with the bot too.",
         example: "/who name:Thorin",
+        dkpNote: "With DKP on for everyone, it also shows their DKP total, 30-day attendance, and their 5 most recent events and items.",
+      },
+      {
+        command: "/dkp adjust",
+        what: "Add or take away DKP from a character, with a reason. Officers and up. The change shows in the member's history and the audit log.",
+        example: "/dkp adjust name:Thorin amount:-10 justification:Left raid early",
+        note: "A member's name works too: it goes to their highest-level character.",
+        dkp: true,
       },
       {
         command: "/item search",
@@ -191,7 +201,7 @@ export function commandGuideFor(showEvents: boolean, showDkp = false): GuideCate
   return COMMAND_GUIDE.map((c) => ({
     ...c,
     commands: c.commands
-      .filter((cmd) => showEvents || !cmd.events)
-      .map(({ dkpNote, ...cmd }) => (showDkp && dkpNote ? { ...cmd, note: [cmd.note, dkpNote].filter(Boolean).join(" ") } : cmd)),
+      .filter((cmd) => (showEvents || !cmd.events) && (showDkp || !cmd.dkp))
+      .map(({ dkpNote, dkp: _dkp, ...cmd }) => (showDkp && dkpNote ? { ...cmd, note: [cmd.note, dkpNote].filter(Boolean).join(" ") } : cmd)),
   })).filter((c) => c.commands.length > 0);
 }

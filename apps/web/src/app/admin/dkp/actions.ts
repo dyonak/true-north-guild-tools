@@ -1,6 +1,6 @@
 "use server";
 
-import { savePayoutType, saveEventTypePayouts, saveMobPayoutValues, setPayoutTypeActive, UserError } from "@tn/core";
+import { savePayoutType, saveEventTypePayouts, saveMobPayoutValues, saveMobTracking, setPayoutTypeActive, UserError } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireDkpValues } from "@/lib/viewer";
 import { scoped } from "@/lib/site";
@@ -22,11 +22,10 @@ export async function savePayoutTypeAction(_: ActionState, fd: FormData): Promis
         name: str(fd, "name") ?? "",
         trigger: str(fd, "trigger") ?? "",
         recipients: str(fd, "recipients") ?? "",
-        defaultAmount: amount(str(fd, "defaultAmount"), "The default amount") ?? 0,
       }),
     );
     return id ? "Saved." : `Added ${row.name}.`;
-  }, ["/admin/dkp"]);
+  }, ["/admin"]);
 }
 
 export async function setPayoutTypeActiveAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -35,7 +34,7 @@ export async function setPayoutTypeActiveAction(_: ActionState, fd: FormData): P
     const active = str(fd, "active") === "1";
     await scoped((db) => setPayoutTypeActive(db, v.actor, v.guild, Number(str(fd, "id")), active));
     return active ? "Restored." : "Retired.";
-  }, ["/admin/dkp"]);
+  }, ["/admin"]);
 }
 
 /** One event type's row in General: a checkbox per payout (applies) and an amount (blank = the payout's default). */
@@ -50,10 +49,10 @@ export async function saveEventTypePayoutsAction(_: ActionState, fd: FormData): 
       .map((payoutTypeId) => ({ payoutTypeId, amount: amount(str(fd, `amount.${payoutTypeId}`), "Each amount") }));
     const r = await scoped((db) => saveEventTypePayouts(db, v.actor, v.guild, typeId, entries));
     return r.changed ? "Saved." : "No changes.";
-  }, ["/admin/dkp"]);
+  }, ["/admin"]);
 }
 
-/** One raid mob's grid: inputs named v.<eventTypeId>.<payoutTypeId>; blank = the event type's default. */
+/** One raid mob's grid: inputs named v.<eventTypeId>.<payoutTypeId> (blank = the event type's default), plus tracking (per hour, blank = 0). */
 export async function saveMobValuesAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireDkpValues();
@@ -64,7 +63,12 @@ export async function saveMobValuesAction(_: ActionState, fd: FormData): Promise
       if (!m || typeof raw !== "string") continue;
       entries.push({ eventTypeId: Number(m[1]), payoutTypeId: Number(m[2]), amount: amount(raw.trim(), "Each value") });
     }
-    const r = await scoped((db) => saveMobPayoutValues(db, v.actor, v.guild, mobId, entries));
-    return r.changed ? "Saved." : "No changes.";
-  }, ["/admin/dkp"]);
+    const tracking = fd.has("tracking") ? amount((str(fd, "tracking") ?? "").trim(), "The tracking value") : undefined;
+    const changed = await scoped(async (db) => {
+      const r = entries.length ? await saveMobPayoutValues(db, v.actor, v.guild, mobId, entries) : { changed: 0 };
+      const t = tracking !== undefined ? await saveMobTracking(db, v.actor, v.guild, mobId, tracking) : { changed: 0 };
+      return r.changed + t.changed;
+    });
+    return changed ? "Saved." : "No changes.";
+  }, ["/admin"]);
 }
