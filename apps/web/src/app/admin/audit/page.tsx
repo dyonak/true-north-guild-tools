@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { and, desc, eq, gte, ilike, lt, type SQL } from "drizzle-orm";
-import { AUDIT_TYPES, formatDateTime, parseZonedDateTime, type AuditType } from "@tn/core";
+import { AUDIT_TYPES, parseZonedDateTime, viewerTimeZone, type AuditType } from "@tn/core";
 import { auditLog } from "@tn/db";
 import { AuditLive } from "@/components/AuditLive";
+import { LocalTime, LocalZoneName, TimeZoneField } from "@/components/LocalTime";
 import { scoped } from "@/lib/site";
 import { requireOfficer } from "@/lib/viewer";
 
@@ -11,15 +12,10 @@ const PAGE = 100;
 const TYPE_LABEL: Record<AuditType, string> = { roster: "Roster", event: "Event", dkp: "DKP", admin: "Admin" };
 const isType = (v: string): v is AuditType => (AUDIT_TYPES as readonly string[]).includes(v);
 
-/** Reads a datetime-local value ("2026-12-17T19:30") as wall-clock time in the guild's time zone. */
+/** Reads a datetime-local value ("2026-12-17T19:30") as wall-clock time in timeZone. */
 function parseLocal(value: string, timeZone: string): Date | null {
   const [date, time] = value.split("T");
   return date && time ? parseZonedDateTime(date, time.slice(0, 5), timeZone) : null;
-}
-
-/** Short zone name such as "EST" for labels. */
-function zoneName(timeZone: string): string {
-  return new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? timeZone;
 }
 
 export default async function AuditPage({ searchParams }: { searchParams: Promise<SP> }) {
@@ -32,8 +28,10 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
   const to = typeof sp.to === "string" ? sp.to : "";
   const before = typeof sp.before === "string" ? Number(sp.before) : undefined;
   const tz = viewer.guild.timezone;
-  const fromDate = from ? parseLocal(from, tz) : null;
-  const toDate = to ? parseLocal(to, tz) : null;
+  // From/To are typed in the person's local time; their browser sends its zone as "tz".
+  const inputTz = viewerTimeZone(typeof sp.tz === "string" ? sp.tz : null, tz);
+  const fromDate = from ? parseLocal(from, inputTz) : null;
+  const toDate = to ? parseLocal(to, inputTz) : null;
   const conds: SQL[] = [];
   if (q) conds.push(ilike(auditLog.summary, `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`));
   if (source === "discord" || source === "web" || source === "system") conds.push(eq(auditLog.source, source));
@@ -54,7 +52,6 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
       .limit(PAGE),
   );
   const last = rows.at(-1);
-  const zone = zoneName(tz);
   return (
     <>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
@@ -93,13 +90,14 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
           </select>
         </label>
         <label>
-          From ({zone})
+          From <LocalZoneName />
           <input type="datetime-local" name="from" defaultValue={from} />
         </label>
         <label>
-          To ({zone})
+          To <LocalZoneName />
           <input type="datetime-local" name="to" defaultValue={to} />
         </label>
+        <TimeZoneField />
         <button>Filter</button>
         {filtered ? <Link href="/admin/audit">Clear</Link> : null}
       </form>
@@ -117,7 +115,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
           <tbody>
             {rows.map((r) => (
               <tr key={r.id}>
-                <td className="small" style={{ whiteSpace: "nowrap" }}>{formatDateTime(r.createdAt, tz)}</td>
+                <td className="small" style={{ whiteSpace: "nowrap" }}><LocalTime iso={r.createdAt.toISOString()} /></td>
                 <td>
                   <span className="badge">{TYPE_LABEL[r.type]}</span>
                 </td>

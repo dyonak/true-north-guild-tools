@@ -14,6 +14,7 @@ import {
   createEvent,
   officerUpdateSignup,
   parseZonedDateTime,
+  viewerTimeZone,
   saveEventImage,
   setTickAttendance,
   stopRepeat,
@@ -26,7 +27,9 @@ import { readCap, readCustomRoles, readMinLevel, readReminder, readGroupOverride
 import { scoped } from "@/lib/site";
 import { requireEventCreator, requireEvents } from "@/lib/viewer";
 
-function readEvent(fd: FormData, timezone: string): EventInput {
+/** Reads the form. Date and time are the person's local time, in the zone their browser sends as "tz". */
+function readEvent(fd: FormData, guildTimezone: string): EventInput {
+  const timezone = viewerTimeZone(str(fd, "tz"), guildTimezone);
   const startAt = parseZonedDateTime(str(fd, "date") ?? "", str(fd, "time") ?? "", timezone);
   if (!startAt) throw new UserError("Pick a start date and time.");
   const typeId = str(fd, "typeId");

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { listCatalog, listClassGroups, listEventTypes, listMobs, toZonedInputs } from "@tn/core";
+import { listCatalog, listClassGroups, listEventTypes, listMobs } from "@tn/core";
 import { EventForm } from "@/components/EventForm";
 import { discordServerInfo } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
@@ -16,8 +16,6 @@ export default async function NewEventPage() {
     scoped((db) => listCatalog(db)),
     discordServerInfo(guild),
   ]);
-  const tomorrow = toZonedInputs(new Date(Date.now() + 86_400_000), guild.timezone);
-
   return (
     <>
       <p className="small">
@@ -28,7 +26,6 @@ export default async function NewEventPage() {
       <EventForm
         action={createEventAction}
         mode="create"
-        timezone={guild.timezone}
         types={types}
         mobs={mobs}
         groups={groups}
@@ -40,8 +37,7 @@ export default async function NewEventPage() {
           mobId: null,
           title: "",
           description: "",
-          date: tomorrow.date,
-          time: "20:00",
+          startAt: null,
           voiceChannelId: null,
           roleSlots: [],
           signupCap: null,
