@@ -342,3 +342,11 @@ dialog.modal .modal-actions { display: flex; align-items: center; gap: 0.5rem; m
 dialog.modal .modal-actions .spacer { flex: 1; }
 .schedule-section { margin-top: 1rem; }
 .schedule-section > h2 { margin: 0 0 0.25rem; }
+button.gold { background: var(--accent-2); color: #1a1300; font-weight: 600; }
+button.gold:hover { filter: brightness(1.08); }
+.timer-actions { display: flex; gap: 0.4rem; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.track-form { display: inline-flex; gap: 0.4rem; align-items: center; margin: 0; }
+.track-form .msg { margin: 0; }
+.track-steps { margin: 0 0 0.75rem; padding-left: 1.25rem; }
+.track-steps li { margin-bottom: 0.35rem; }
+dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
