@@ -10,8 +10,9 @@ const MAX_ATTEMPTS = 5;
 const MESSAGE_LIMIT = 2000;
 /** How long to wait before looking up a missing or broken audit channel again. */
 const CHANNEL_RETRY_MS = 10 * 60_000;
-const SOURCE_ICON: Record<string, string> = { discord: "💬", web: "🌐", system: "⚙️" };
+const SOURCE_ICON: Record<string, string> = { discord: "🤖", web: "🌐", system: "⚙️" };
 const TYPE_LABEL: Record<string, string> = { roster: "Roster", event: "Event", dkp: "DKP", admin: "Admin" };
+const TYPE_ICON: Record<string, string> = { roster: "👤", event: "📅", dkp: "💲", admin: "🔑" };
 
 /**
  * Posts every new audit log row to its guild's private audit channel. Web
@@ -141,6 +142,7 @@ export function packAudit<T extends Parameters<typeof formatAudit>[0]>(rows: T[]
 export function formatAudit(row: typeof auditLog.$inferSelect): string {
   const when = Math.floor(row.createdAt.getTime() / 1000);
   const icon = SOURCE_ICON[row.source] ?? "•";
-  const text = `${icon} <t:${when}:f> **${TYPE_LABEL[row.type] ?? row.type}** · ${row.summary}`;
+  const typeIcon = TYPE_ICON[row.type] ? `${TYPE_ICON[row.type]} ` : "";
+  const text = `${icon} <t:${when}:f> ${typeIcon}**${TYPE_LABEL[row.type] ?? row.type}** · ${row.summary}`;
   return text.length > 1900 ? `${text.slice(0, 1897)}...` : text;
 }

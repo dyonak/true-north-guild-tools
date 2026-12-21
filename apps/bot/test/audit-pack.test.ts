@@ -19,3 +19,14 @@ describe("packAudit", () => {
     expect(batches.flat().map((r) => r.id)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 });
+
+describe("formatAudit", () => {
+  it("shows a robot for bot actions and a type icon before the type name", () => {
+    const base = row(1, "Did a thing") as unknown as Record<string, unknown>;
+    const fmt = (source: string, type: string) => formatAudit({ ...base, source, type } as unknown as Parameters<typeof formatAudit>[0]);
+    expect(fmt("discord", "event")).toBe("🤖 <t:1700000000:f> 📅 **Event** · Did a thing");
+    expect(fmt("web", "dkp")).toBe("🌐 <t:1700000000:f> 💲 **DKP** · Did a thing");
+    expect(fmt("web", "roster")).toBe("🌐 <t:1700000000:f> 👤 **Roster** · Did a thing");
+    expect(fmt("system", "admin")).toBe("⚙️ <t:1700000000:f> 🔑 **Admin** · Did a thing");
+  });
+});
