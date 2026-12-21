@@ -129,6 +129,7 @@ describe("values", () => {
     await expect(savePayoutType(db, officer, on, null, { name: "kill", trigger: "kill", recipients: "voice", defaultAmount: 1 })).rejects.toThrow(/already/);
     const camp = await savePayoutType(db, officer, on, null, { name: "Camp hour", trigger: "hourly", recipients: "attendees", defaultAmount: 1 });
     expect(camp.sortOrder).toBe(5);
+    expect(camp.recipients).toBe("voice"); // the "everyone who attended" option is gone
     const audits = await db.select().from(auditLog).where(eq(auditLog.type, "dkp"));
     expect(audits.some((x) => x.action === "payout_type.added")).toBe(true);
   });

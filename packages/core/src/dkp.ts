@@ -63,7 +63,7 @@ export const TRIGGER_LABEL: Record<PayoutTrigger, string> = {
 
 export const RECIPIENTS_LABEL: Record<PayoutRecipients, string> = {
   voice: "Everyone in voice or manually added at this trigger",
-  attendees: "Everyone at any DKP award trigger for this event",
+  attendees: "Everyone in voice or manually added at this trigger", // retired option; paid like voice
 };
 
 /** Largest amount a value or a single award can be. */
@@ -130,7 +130,8 @@ export async function listPayoutTypes(db: Tx, { includeInactive = false } = {}):
 export interface PayoutTypeInput {
   name: string;
   trigger: string;
-  recipients: string;
+  /** Ignored: every payout goes to whoever is on that check or kill (Dustin, 2026-12-21). */
+  recipients?: string;
   /** Unused (amounts come from the event type and payout pair); kept so older callers still work. */
   defaultAmount?: number | null;
 }
@@ -140,11 +141,10 @@ function cleanPayoutInput(input: PayoutTypeInput) {
   if (!name) throw new UserError("Give the payout a name.");
   if (name.length > 40) throw new UserError("Keep the name to 40 characters.");
   if (!(PAYOUT_TRIGGERS as readonly string[]).includes(input.trigger)) throw new UserError("Pick when it pays.");
-  if (!(PAYOUT_RECIPIENTS as readonly string[]).includes(input.recipients)) throw new UserError("Pick who gets paid.");
   return {
     name,
     trigger: input.trigger as PayoutTrigger,
-    recipients: input.recipients as PayoutRecipients,
+    recipients: "voice" as PayoutRecipients,
   };
 }
 
@@ -156,7 +156,7 @@ export async function savePayoutType(db: Tx, actor: Actor, guild: GuildLike, id:
     if (id === null) {
       const [{ n } = { n: 0 }] = await db.select({ n: sql<number>`coalesce(max(${payoutTypes.sortOrder}), 0)::int` }).from(payoutTypes);
       const [row] = await db.insert(payoutTypes).values({ ...clean, sortOrder: n + 1 }).returning();
-      await recordAudit(db, actor, { type: "dkp", action: "payout_type.added", summary: `${actor.name} added the payout ${clean.name} (${TRIGGER_LABEL[clean.trigger]}, ${RECIPIENTS_LABEL[clean.recipients].toLowerCase()})`, entityType: "payout_type", entityId: row!.id, after: clean });
+      await recordAudit(db, actor, { type: "dkp", action: "payout_type.added", summary: `${actor.name} added the payout ${clean.name} (${TRIGGER_LABEL[clean.trigger]})`, entityType: "payout_type", entityId: row!.id, after: clean });
       return row!;
     }
     const [before] = await db.select().from(payoutTypes).where(eq(payoutTypes.id, id));
@@ -605,7 +605,8 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot):
   const over = ev.status === "closed" || ev.status === "archived";
   for (const p of snap.payouts) {
     const scaled = (mobId: number | null | undefined) => Math.round(amountFor(snap, p, mobId) * factor);
-    const who = (tickId: number | null) => (p.recipients === "attendees" || tickId === null ? everyone : (byTick.get(tickId) ?? []));
+    // Everyone in voice or manually added at that check or kill (the only option now).
+    const who = (tickId: number | null) => (tickId === null ? everyone : (byTick.get(tickId) ?? []));
     if (p.trigger === "on_time") {
       const t = timed.find((x) => x.idx === 0);
       if (t) pay(p.id, t.id, who(t.id), scaled(ev.mobId), p.name);
@@ -620,9 +621,9 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot):
       if (k?.voicePending) continue;
       pay(p.id, k?.id ?? null, k ? who(k.id) : everyone, scaled(ev.mobId), p.name);
     } else if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) {
-      // Whoever was on the last checkpoint (or everyone who attended).
+      // Whoever was on the last checkpoint (everyone, if there were no checkpoints).
       const last = timed[timed.length - 1];
-      pay(p.id, null, p.recipients === "attendees" || !last ? everyone : (byTick.get(last.id) ?? []), scaled(ev.mobId), p.name);
+      pay(p.id, null, !last ? everyone : (byTick.get(last.id) ?? []), scaled(ev.mobId), p.name);
     }
   }
   if (ev.bonusKind === "flat" && ev.bonusValue && ev.bonusValue > 0) pay(null, null, everyone, Math.round(ev.bonusValue), "Event bonus");
