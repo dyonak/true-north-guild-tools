@@ -42,6 +42,8 @@ export interface CalendarItem {
 }
 
 const HOUR_PX = 48;
+/** Hours visible at once (scroll for the rest); opens centered on now. */
+const VISIBLE_HOURS = 4;
 const DEFAULT_MINUTES = 60;
 const MIN_BLOCK_MINUTES = 30;
 
@@ -180,7 +182,7 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
             ))}
           </div>
         ) : null}
-        <div className="cal-scroll" ref={scroller}>
+        <div className="cal-scroll" ref={scroller} style={{ maxHeight: VISIBLE_HOURS * HOUR_PX }}>
           <div className="cal-row cal-body" style={{ height: 24 * HOUR_PX }}>
             <div className="cal-gutter cal-hours">
               {Array.from({ length: 24 }, (_, h) => (

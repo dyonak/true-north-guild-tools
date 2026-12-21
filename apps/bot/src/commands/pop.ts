@@ -13,7 +13,8 @@ export const todCommand = new SlashCommandBuilder()
   .setName("tod")
   .setDescription("Record a mob's time of death")
   .addStringOption((o) => o.setName("mob").setDescription("The mob that died (mobs with a respawn time)").setRequired(true).setAutocomplete(true))
-  .addIntegerOption((o) => o.setName("minutes_ago").setDescription("How many minutes ago it died (default: now)").setMinValue(0).setMaxValue(MAX_TOD_MINUTES_AGO));
+  .addIntegerOption((o) => o.setName("minutes_ago").setDescription("How many minutes ago it died (default: now; adds to hours_ago)").setMinValue(0).setMaxValue(MAX_TOD_MINUTES_AGO))
+  .addIntegerOption((o) => o.setName("hours_ago").setDescription("How many hours ago it died (adds to minutes_ago; up to 14 days)").setMinValue(0).setMaxValue(MAX_TOD_MINUTES_AGO / 60));
 
 export const batphoneCommand = new SlashCommandBuilder()
   .setName("batphone")
@@ -74,7 +75,7 @@ export async function handlePop(ctx: BotContext, interaction: ChatInputCommandIn
 
 export async function handleTod(ctx: BotContext, interaction: ChatInputCommandInteraction, runner?: EventRunner) {
   const actor = ctx.actorFor(interaction.member as GuildMember);
-  const minutes = interaction.options.getInteger("minutes_ago") ?? 0;
+  const minutes = (interaction.options.getInteger("hours_ago") ?? 0) * 60 + (interaction.options.getInteger("minutes_ago") ?? 0);
   const r = await ctx.run((db) => recordTod(db, actor, ctx.guild, interaction.options.getString("mob", true), minutes));
   await interaction.reply({
     content: `☠️ **${r.mob.name}** time of death: <t:${unix(r.at)}:f> (<t:${unix(r.at)}:R>), recorded by ${actor.name}.${r.event ? ` Saved on the raid event ${r.event.title}.` : ""}${r.killRecorded ? " Recorded as the event's kill." : ""}${trackingNote(r.trackingClosed)}`,

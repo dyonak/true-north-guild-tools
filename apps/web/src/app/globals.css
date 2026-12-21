@@ -322,7 +322,7 @@ table.values-grid th { text-align: left; white-space: nowrap; padding-right: 1re
 .timer-list { list-style: none; margin: 0; padding: 0; }
 .timer { border-top: 1px solid var(--border); padding: 0.55rem 0; }
 .timer:first-child { border-top: 0; }
-.timer-main { display: grid; grid-template-columns: 9.5rem minmax(10rem, 16rem) 1fr; gap: 0.75rem; align-items: baseline; }
+.timer-main { display: grid; grid-template-columns: 9.5rem minmax(10rem, 16rem) 1fr auto; gap: 0.75rem; align-items: baseline; }
 .timer-status { font-size: 0.8rem; font-weight: 600; padding: 0.1rem 0.55rem; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); text-align: center; white-space: nowrap; }
 .timer-status.s-popped { color: #fff; background: var(--danger); border-color: var(--danger); }
 .timer-status.s-in_window { color: #1a1300; background: var(--accent-2); border-color: var(--accent-2); }
@@ -335,3 +335,10 @@ table.values-grid th { text-align: left; white-space: nowrap; padding-right: 1re
   .timer-status { justify-self: start; }
   .timer-sub { margin-left: 0; }
 }
+.timer-edit { white-space: nowrap; }
+dialog.modal { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem 1.4rem; width: min(26rem, 92vw); }
+dialog.modal::backdrop { background: rgba(0, 0, 0, 0.55); }
+dialog.modal .modal-actions { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
+dialog.modal .modal-actions .spacer { flex: 1; }
+.timers-section { margin-top: 1.5rem; }
+.timers-section h2 { margin-bottom: 0.25rem; }

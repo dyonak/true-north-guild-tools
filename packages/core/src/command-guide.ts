@@ -60,7 +60,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/tod",
-        what: "Record a mob's time of death, now or some minutes ago. Only mobs with a respawn time (set in Taxonomy) are listed. It's saved on the mob's raid event too.",
+        what: "Record a mob's time of death, now or some time ago (hours_ago and minutes_ago add up, up to 14 days). Only mobs with a respawn time (set in Taxonomy) are listed. It's saved on the mob's raid event too.",
         example: "/tod mob:Lord Ga'Duuz minutes_ago:5",
         note: "If nobody records one, the first item added with /event item add sets it, or else the time the event closed (marked as rough).",
         events: true,

@@ -390,7 +390,9 @@ describe("events", () => {
     const [m] = await db.select().from(mobs).where(eq(mobs.id, mob!.id));
     expect(m!.lastDeathBy).toBe(B);
     expect(m!.isUp).toBe(false);
-    await expect(recordTod(db, b, guild, "Lord Ga'Duuz", 2000)).rejects.toThrow(/0 to 1440/);
+    await expect(recordTod(db, b, guild, "Lord Ga'Duuz", 14 * 1440 + 1)).rejects.toThrow(/at most 14 days/);
+    // More than a day back is fine (multi-day respawns).
+    expect((await recordTod(db, b, guild, "Lord Ga'Duuz", 3 * 1440)).at.getTime()).toBeLessThan(Date.now() - 3 * 86_400_000 + 60_000);
     // Already set: the close doesn't change it.
     expect(await inferTod(db, ev, "close")).toBeNull();
     await expect(recordBatphone(db, b, guild, "   ")).rejects.toThrow(/Write the message/);

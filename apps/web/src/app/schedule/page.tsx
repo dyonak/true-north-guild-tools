@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { ne, sql } from "drizzle-orm";
-import { canCreateEvents, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, projectedOccurrences, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
+import { canCreateEvents, featureEnabled, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, projectedOccurrences, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
 import { eventSignups } from "@tn/db";
 import { WeekCalendar, type CalendarItem } from "@/components/WeekCalendar";
+import { TimersSection } from "@/components/TimersSection";
 import { discordChannelUrl, discordScheduledEvents } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
 import { requireEvents } from "@/lib/viewer";
@@ -127,6 +128,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         <p className="msg error">Couldn&apos;t read this server&apos;s Discord Events: {discord.error}</p>
       ) : null}
       <p className="muted small">Signups happen in each event&apos;s Discord channel: open an event and use View in Discord.</p>
+      {featureEnabled(guild.settings, "timers", viewer.access) ? <TimersSection viewer={viewer} /> : null}
     </>
   );
 }
