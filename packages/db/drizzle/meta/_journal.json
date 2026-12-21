@@ -204,6 +204,13 @@
       "when": 1797841481805,
       "tag": "0028_audit_timers_system",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797890808491,
+      "tag": "0029_event_check_bonuses",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { canEditEvent, dkpVisible, eventDkp, listPayoutTypes, TRIGGER_LABEL, amountFor, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canEditEvent, dkpVisible, eventDkp, listPayoutTypes, TRIGGER_LABEL, amountFor, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
@@ -40,7 +40,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   ]);
   const mob = ev.mobId ? mobs.find((m) => m.id === ev.mobId) : undefined;
   const showDkp = dkpVisible(guild, access);
-  const [dkp, payoutTypes] = showDkp ? await scoped((db) => Promise.all([eventDkp(db, ev), listPayoutTypes(db)])) : [null, []];
+  const [dkp, payoutTypes, checks] = showDkp ? await scoped((db) => Promise.all([eventDkp(db, ev), listPayoutTypes(db), bonusChecks(db, ev)])) : [null, [], []];
+  const allBonus = ev.bonuses[ALL_CHECKS];
+  const setBonuses = [...(allBonus ? [{ key: ALL_CHECKS, label: "All checks", bonus: allBonus }] : []), ...checks.flatMap((c) => (c.bonus ? [{ key: c.key, label: c.label, bonus: c.bonus }] : []))];
   const kills = view.ticks.filter((t) => t.kind === "kill");
   const by = signupsByRole(view);
   const open = ev.status === "scheduled" || ev.status === "live" || ev.status === "closed";
@@ -370,24 +372,47 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                 ? "Locked when the event started; later changes to the values don't affect it. Kills pay the value of the mob that died."
                 : "Taken from the current values when the event starts."}
             </p>
-            {ev.status !== "archived" ? (
+            {setBonuses.length ? (
+              <p>
+                Bonuses:{" "}
+                {setBonuses.map((b, i) => (
+                  <span key={b.key}>
+                    {i ? ", " : ""}
+                    {b.label} <strong>{bonusText(b.bonus)}</strong>
+                  </span>
+                ))}
+              </p>
+            ) : null}
+            {ev.status !== "archived" && canSetBonus(guild, access) ? (
               <ActionForm action={bonusAction} keepValues>
                 <input type="hidden" name="eventId" value={ev.id} />
                 <div className="row">
                   <label>
-                    Event bonus
-                    <select name="kind" defaultValue={ev.bonusKind ?? ""}>
-                      <option value="">None</option>
-                      <option value="flat">Flat (extra award to everyone who attended)</option>
-                      <option value="multiplier">Multiplier (every award times this)</option>
+                    Bonus on
+                    <select name="check" defaultValue={ALL_CHECKS}>
+                      <option value={ALL_CHECKS}>All checks (including later ones)</option>
+                      {checks.map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.label} · {c.people === null ? "upcoming" : `${c.people} ${c.people === 1 ? "person" : "people"}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Type
+                    <select name="kind" defaultValue="flat">
+                      <option value="flat">Flat (added at each check)</option>
+                      <option value="multiplier">Multiplier</option>
+                      <option value="remove">Remove bonus</option>
                     </select>
                   </label>
                   <label>
                     Amount
-                    <input name="value" type="number" step="any" min={0} defaultValue={ev.bonusValue ?? ""} className="num-input" />
+                    <input name="value" type="number" step="any" min={0} className="num-input" />
                   </label>
                   <Submit className="secondary">Save bonus</Submit>
                 </div>
+                <p className="muted small">A check&apos;s own bonus replaces the one on all checks. In Discord: /event bonus in the event&apos;s thread.</p>
               </ActionForm>
             ) : null}
           </div>

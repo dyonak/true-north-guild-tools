@@ -694,6 +694,11 @@ export const eventImages = pgTable("event_images", {
   createdAt: createdAt(),
 });
 
+/** flat = extra points at the check; multiplier = the check's payouts times this. */
+export type CheckBonus = { kind: "flat" | "multiplier"; value: number };
+/** "all" or an attendance check's idx → its bonus. */
+export type EventBonuses = Record<string, CheckBonus>;
+
 export const events = pgTable("events", {
   id: serial("id").primaryKey(),
   guildId: guildId(),
@@ -762,7 +767,9 @@ export const events = pgTable("events", {
   panelDirtyAt: ts("panel_dirty_at"),
   /** Set when attendance, kills or the bonus changed, so the bot works out the event's awards again. */
   payoutDirtyAt: ts("payout_dirty_at"),
-  /** Event bonus on top of the payouts: flat (an extra award to everyone who attended) or multiplier (each award times this). */
+  /** Bonuses on attendance checks (/event bonus, event page): one for all checks ("all") and/or one per check, keyed by its idx, which wins there. */
+  bonuses: jsonb("bonuses").$type<EventBonuses>().notNull().default({}),
+  /** Retired: the old whole-event bonus, kept only as history on events archived before `bonuses`. */
   bonusKind: text("bonus_kind").$type<"flat" | "multiplier">(),
   bonusValue: doublePrecision("bonus_value"),
   createdBy: discordId("created_by"),

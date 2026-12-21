@@ -6,7 +6,7 @@
  * - When it starts, the event takes a snapshot of its event type's payouts and
  *   amounts (and every raid mob's own amounts for that type), so later edits
  *   to the values only affect events that start afterwards.
- * - Awards are worked out from the event's checkpoints, kills and bonus and
+ * - Awards are worked out from the event's checkpoints, kills and bonuses and
  *   written to the ledger when the event is archived (archiveWithAwards).
  *   Until then the event page shows them as pending (computeAwards).
  * - Balances count only archived events (isCounted): hand awards and item
@@ -34,6 +34,8 @@ import {
   payoutTypes,
   settings,
   tickAttendance,
+  type CheckBonus,
+  type EventBonuses,
   type PayoutRecipients,
   type PayoutTrigger,
   type Tx,
@@ -41,7 +43,7 @@ import {
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
-import { canEditEvent, checkpointLabel, KILL_IDX_BASE, markArchived, TOD_IDX, type EventRow } from "./events";
+import { canEditEvent, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, TICK_MINUTES, TOD_IDX, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
@@ -494,7 +496,8 @@ export async function removeKill(db: Tx, actor: Actor, guild: GuildLike, tickId:
     const back = await reverseNet(tx, and(eq(dkpLedger.eventId, ev!.id), eq(dkpLedger.tickId, tickId), inArray(dkpLedger.reason, ["payout", "reversal"]), isNull(dkpLedger.reversesId))!, { note: "Kill removed", createdBy: actor.discordId });
     await auditLedgerRows(tx, actor, back, { action: "dkp.reversed", context: ev!.title });
     await tx.delete(eventTicks).where(eq(eventTicks.id, tickId));
-    await tx.update(events).set({ panelDirtyAt: new Date(), payoutDirtyAt: new Date() }).where(eq(events.id, ev!.id));
+    // Its number can go to a later kill, which shouldn't inherit this one's bonus.
+    await tx.update(events).set({ bonuses: sql`${events.bonuses} - ${String(tick.idx)}::text`, panelDirtyAt: new Date(), payoutDirtyAt: new Date() }).where(eq(events.id, ev!.id));
     await recordAudit(tx, actor, { type: "event", action: "event.kill_removed", summary: `${actor.name} removed ${checkpointLabel(tick)} from ${ev!.title}`, entityType: "event", entityId: ev!.id, before: { tickId, mobId: tick.mobId } });
     return { event: ev! };
   });
@@ -572,7 +575,7 @@ export interface Award {
 }
 
 /**
- * The automatic awards an event's checkpoints, kills and bonus come to right
+ * The automatic awards an event's checkpoints, kills and bonuses come to right
  * now, one per payout, checkpoint and member. Writes nothing: the event page
  * shows these as pending until the event is archived.
  */
@@ -590,7 +593,6 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot):
   const chars = await attendingCharacters(db, ev.id, everyone);
   const killMobIds = [...new Set(ticks.filter((t) => t.kind === "kill" && t.mobId).map((t) => t.mobId!))];
   const mobNames = new Map(killMobIds.length ? (await db.select({ id: mobs.id, name: mobs.name }).from(mobs).where(inArray(mobs.id, killMobIds))).map((m) => [m.id, m.name]) : []);
-  const factor = ev.bonusKind === "multiplier" && ev.bonusValue && ev.bonusValue > 0 ? ev.bonusValue : 1;
   const want: Award[] = [];
   const pay = (payoutTypeId: number | null, tickId: number | null, who: string[], amount: number, label: string) => {
     if (!amount) return;
@@ -601,28 +603,34 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot):
   // "No kill" pays once the event is over (closed, or being archived now).
   const over = ev.status === "closed" || ev.status === "archived";
   for (const p of snap.payouts) {
-    const scaled = (mobId: number | null | undefined) => Math.round(amountFor(snap, p, mobId) * factor);
+    // The amount at a check, with that check's multiplier (or the one on all checks).
+    const at = (idx: number, mobId: number | null | undefined) => multiplied(amountFor(snap, p, mobId), bonusFor(ev, idx));
     // Everyone in voice or manually added at that check or kill (the only option now).
     const who = (tickId: number | null) => (tickId === null ? everyone : (byTick.get(tickId) ?? []));
     if (p.trigger === "on_time") {
       const t = timed.find((x) => x.idx === 0);
-      if (t) pay(p.id, t.id, who(t.id), scaled(ev.mobId), p.name);
+      if (t) pay(p.id, t.id, who(t.id), at(t.idx, ev.mobId), p.name);
     } else if (p.trigger === "hourly") {
-      for (const t of timed.filter((x) => x.idx >= 1)) pay(p.id, t.id, who(t.id), scaled(ev.mobId), `${p.name}: ${checkpointLabel({ idx: t.idx })}`);
+      for (const t of timed.filter((x) => x.idx >= 1)) pay(p.id, t.id, who(t.id), at(t.idx, ev.mobId), `${p.name}: ${checkpointLabel({ idx: t.idx })}`);
     } else if (p.trigger === "kill") {
-      for (const t of kills) pay(p.id, t.id, who(t.id), scaled(t.mobId), t.mobId && mobNames.get(t.mobId) ? `${p.name}: ${mobNames.get(t.mobId)}` : `${p.name} (${checkpointLabel({ idx: t.idx })})`);
+      for (const t of kills) pay(p.id, t.id, who(t.id), at(t.idx, t.mobId), t.mobId && mobNames.get(t.mobId) ? `${p.name}: ${mobNames.get(t.mobId)}` : `${p.name} (${checkpointLabel({ idx: t.idx })})`);
     } else if (p.trigger === "tod" && ev.todAt && (ev.todSource === "tod" || ev.todSource === "item")) {
       // Once per event, when /tod or the first item set its time of death (not the rough one from the close).
       // Whoever is on the time of death checkpoint (in voice when it was recorded, or added since).
       const k = ticks.find((t) => t.kind === "tod");
       if (k?.voicePending) continue;
-      pay(p.id, k?.id ?? null, k ? who(k.id) : everyone, scaled(ev.mobId), p.name);
+      pay(p.id, k?.id ?? null, k ? who(k.id) : everyone, at(TOD_IDX, ev.mobId), p.name);
     } else if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) {
       // Single-target raids: everyone who attended (Dustin, 2026-12-21).
-      pay(p.id, null, everyone, scaled(ev.mobId), p.name);
+      // Not an attendance check, so check bonuses don't touch it.
+      pay(p.id, null, everyone, amountFor(snap, p, ev.mobId), p.name);
     }
   }
-  if (ev.bonusKind === "flat" && ev.bonusValue && ev.bonusValue > 0) pay(null, null, everyone, Math.round(ev.bonusValue), "Event bonus");
+  // Flat bonuses: an extra award at each check they're on, to whoever is on that check.
+  for (const t of ticks) {
+    const b = bonusFor(ev, t.idx);
+    if (b?.kind === "flat" && !t.voicePending) pay(null, t.id, byTick.get(t.id) ?? [], b.value, `Bonus: ${checkpointLabel({ idx: t.idx }, t.mobId ? mobNames.get(t.mobId) : null)}`);
+  }
   const byKey = new Map<string, Award>();
   for (const a of want) {
     const k = awardKey(a);
@@ -720,25 +728,156 @@ function requireEventDkpEditor(guild: GuildLike, actor: Actor, ev: EventRow) {
   if (ev.status === "cancelled") throw new UserError("That event was deleted.");
 }
 
-/** Sets or clears the event bonus: flat (an extra award to everyone who attended) or multiplier (every automatic award times this). */
-export async function setEventBonus(db: Tx, actor: Actor, guild: GuildLike, eventId: number, kind: "flat" | "multiplier" | null, value: number | null) {
-  const [ev] = await db.select().from(events).where(eq(events.id, eventId));
-  if (!ev) throw new UserError("Event not found.");
-  requireEventDkpEditor(guild, actor, ev);
-  if (ev.status === "archived") throw new UserError("That event is archived; its awards are final.");
-  if (kind === "flat") cleanAmount(value, "The flat bonus");
-  if (kind === "multiplier" && (!value || value <= 0 || value > 10)) throw new UserError("The multiplier must be more than 0 and at most 10, such as 1.5.");
-  const v = kind ? value : null;
-  await db.update(events).set({ bonusKind: kind, bonusValue: v, payoutDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, eventId));
-  const show = (k: string | null, n: number | null) => (!k ? "none" : k === "flat" ? `+${n}` : `×${n}`);
-  await recordAudit(db, actor, {
-    type: "dkp",
-    action: "event.bonus",
-    summary: `${actor.name} set the bonus for ${ev.title}: ${show(ev.bonusKind, ev.bonusValue)} → ${show(kind, v)}`,
-    entityType: "event",
-    entityId: eventId,
-    before: { kind: ev.bonusKind, value: ev.bonusValue },
-    after: { kind, value: v },
+/** The key of the bonus on every check of an event, including later ones. */
+export const ALL_CHECKS = "all";
+export const MAX_MULTIPLIER = 10;
+
+/** The bonus that applies at a check: its own, else the one on all checks. They never stack. */
+export function bonusFor(ev: Pick<EventRow, "bonuses">, idx: number): CheckBonus | null {
+  return ev.bonuses[String(idx)] ?? ev.bonuses[ALL_CHECKS] ?? null;
+}
+
+function multiplied(amount: number, bonus: CheckBonus | null) {
+  return bonus?.kind === "multiplier" ? Math.round(amount * bonus.value) : amount;
+}
+
+/** "+5" or "×1.5". */
+export function bonusText(b: CheckBonus) {
+  return b.kind === "flat" ? `+${b.value}` : `×${b.value}`;
+}
+
+export function sameBonus(a: CheckBonus | null | undefined, b: CheckBonus | null | undefined) {
+  return a?.kind === b?.kind && a?.value === b?.value;
+}
+
+export interface BonusCheck {
+  /** The check's idx as text. */
+  key: string;
+  idx: number;
+  label: string;
+  /** When it was taken, or is due. */
+  at: Date;
+  /** People on it; null while it's still to come. */
+  people: number | null;
+  mobId: number | null;
+  bonus: CheckBonus | null;
+}
+
+/** An event's attendance checks a bonus can go on: the ones taken, in order, then the On time and hourly ones still to come. */
+export async function bonusChecks(db: Tx, ev: EventRow): Promise<BonusCheck[]> {
+  const ticks = await listTicks(db, ev.id);
+  const counts = new Map(
+    ticks.length
+      ? (
+          await db
+            .select({ tickId: tickAttendance.tickId, n: sql<number>`count(*)::int` })
+            .from(tickAttendance)
+            .where(inArray(tickAttendance.tickId, ticks.map((t) => t.id)))
+            .groupBy(tickAttendance.tickId)
+        ).map((c) => [c.tickId, c.n])
+      : [],
+  );
+  const mobIds = [...new Set(ticks.map((t) => t.mobId).filter((m): m is number => m !== null))];
+  const names = new Map(mobIds.length ? (await db.select({ id: mobs.id, name: mobs.name }).from(mobs).where(inArray(mobs.id, mobIds))).map((m) => [m.id, m.name]) : []);
+  const own = (idx: number) => ev.bonuses[String(idx)] ?? null;
+  const out: BonusCheck[] = ticks.map((t) => ({
+    key: String(t.idx),
+    idx: t.idx,
+    label: checkpointLabel(t, t.kind === "kill" && t.mobId ? names.get(t.mobId) : null),
+    at: t.takenAt,
+    people: counts.get(t.id) ?? 0,
+    mobId: t.kind === "kill" ? t.mobId : ev.mobId,
+    bonus: own(t.idx),
+  }));
+  if (ev.status === "scheduled" || ev.status === "live") {
+    for (let idx = ticks.filter((t) => t.kind === "tick").length; idx <= MAX_TICKS; idx++) {
+      out.push({ key: String(idx), idx, label: checkpointLabel({ idx }), at: new Date(ev.startAt.getTime() + idx * TICK_MINUTES * 60_000), people: null, mobId: ev.mobId, bonus: own(idx) });
+    }
+  }
+  return out;
+}
+
+function triggerOf(idx: number): PayoutTrigger {
+  if (idx === TOD_IDX) return "tod";
+  if (idx >= KILL_IDX_BASE) return "kill";
+  return idx === 0 ? "on_time" : "hourly";
+}
+
+/** What a check pays each person before and after a bonus. */
+function checkPays(snap: PayoutSnapshot, trigger: PayoutTrigger, mobId: number | null, bonus: CheckBonus | null) {
+  const amounts = snap.payouts.filter((p) => p.trigger === trigger).map((p) => amountFor(snap, p, mobId));
+  const base = amounts.reduce((n, a) => n + a, 0);
+  const pays = amounts.reduce((n, a) => n + multiplied(a, bonus), 0) + (bonus?.kind === "flat" ? bonus.value : 0);
+  return { base, pays };
+}
+
+/** Officers and up, for the check bonuses (the event's creator isn't enough). */
+export function canSetBonus(guild: GuildLike, access: Access | null | undefined) {
+  return canEditDkpValues(guild, access);
+}
+
+/**
+ * Sets, replaces or (null) removes the bonus on one attendance check, or on
+ * all of them (ALL_CHECKS, including checks still to come). It only ever
+ * affects this event, and can change until the event is archived. With
+ * `expected` (the Remove Bonus button), it only acts while that's still the bonus there.
+ */
+export async function setCheckBonus(db: Tx, actor: Actor, guild: GuildLike, eventId: number, check: string, bonus: CheckBonus | null, expected?: CheckBonus) {
+  if (!dkpVisible(guild, actor.access)) throw new PermissionError("This isn't turned on for you yet.");
+  if (!canSetBonus(guild, actor.access)) throw new PermissionError("Only officers can set a bonus.");
+  if (bonus?.kind === "flat") {
+    cleanAmount(bonus.value, "The flat bonus");
+    if (bonus.value < 1) throw new UserError("The flat bonus must be at least 1.");
+  }
+  if (bonus?.kind === "multiplier" && !(bonus.value > 0 && bonus.value <= MAX_MULTIPLIER)) throw new UserError(`The multiplier must be more than 0 and at most ${MAX_MULTIPLIER}, such as 1.5.`);
+  return db.transaction(async (tx) => {
+    const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
+    if (!ev || ev.status === "cancelled") throw new UserError("That event was deleted.");
+    if (ev.status === "archived") throw new UserError("That event is archived; its awards are final.");
+    const checks = await bonusChecks(tx, ev);
+    // The dropdown sends a key; a typed label ("Hour 2") works too.
+    const typed = check.trim().toLowerCase();
+    const all = typed === ALL_CHECKS || typed === "all checks";
+    const target = all ? null : (checks.find((c) => c.key === typed) ?? checks.find((c) => c.label.toLowerCase() === typed));
+    if (!all && !target && !(bonus === null && ev.bonuses[typed])) throw new UserError("Pick an attendance check from the list, or All checks.");
+    const key = all ? ALL_CHECKS : (target?.key ?? typed);
+    const label = all ? "all checks" : (target?.label ?? checkpointLabel({ idx: Number(typed) }));
+    const before = ev.bonuses[key] ?? null;
+    if (!bonus && !before) throw new UserError(`There's no bonus on ${label}.`);
+    if (expected && !sameBonus(before, expected)) throw new UserError(`The bonus on ${label} was already changed to ${bonusText(before!)}.`);
+    const bonuses: EventBonuses = { ...ev.bonuses };
+    if (bonus) bonuses[key] = bonus;
+    else delete bonuses[key];
+    await tx.update(events).set({ bonuses, payoutDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, eventId));
+    await recordAudit(tx, actor, {
+      type: "dkp",
+      action: "event.bonus",
+      summary: `${actor.name} ${bonus ? `set the bonus on ${label} at ${ev.title}: ${before ? bonusText(before) : "none"} → ${bonusText(bonus)}` : `removed the ${bonusText(before!)} bonus from ${label} at ${ev.title}`}`,
+      entityType: "event",
+      entityId: eventId,
+      before: { check: key, bonus: before },
+      after: { check: key, bonus },
+    });
+    const snap = snapshotOf(ev) ?? (await currentValues(tx, ev.templateId));
+    const after = { bonuses };
+    const lines = all
+      ? (["on_time", "hourly", "kill", "tod"] as const)
+          .map((t) => ({ name: PAYOUT_NAME[t], ...checkPays(snap, t, ev.mobId, bonuses[ALL_CHECKS] ?? null) }))
+          // Time of death only pays for some mobs: leave it out when it's worth nothing.
+          .filter((l) => l.name !== PAYOUT_NAME.tod || l.base > 0)
+      : [];
+    return {
+      event: ev,
+      key,
+      label,
+      before,
+      bonus,
+      /** One check: what it pays each person without a bonus and now, and to how many (null = still to come). */
+      check: target ? { ...checkPays(snap, triggerOf(target.idx), target.mobId, bonusFor(after, target.idx)), people: target.people, inherited: bonus ? null : (bonuses[ALL_CHECKS] ?? null) } : null,
+      /** All checks: each payout's amounts, and the checks whose own bonus applies instead. */
+      lines,
+      own: all ? checks.filter((c) => c.bonus).map((c) => ({ label: c.label, bonus: c.bonus! })) : [],
+    };
   });
 }
 

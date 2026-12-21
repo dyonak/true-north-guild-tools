@@ -6,7 +6,7 @@ import { listGuildBotTokens, listServedGuilds, type Db, type GuildContext } from
 import { autocompleteCharacter, handleCharacter } from "./commands/character";
 import { commandPayload, dmCommandPayload } from "./commands/index";
 import { autocompleteItem, handleItem, handleItemButton, ITEM_LINK_PREFIX } from "./commands/item";
-import { autocompleteEventType, handleEvent } from "./commands/event";
+import { autocompleteEventType, BONUS_BUTTON_PREFIX, handleBonusButton, handleEvent } from "./commands/event";
 import { autocompleteDkp, handleDkp } from "./commands/dkp";
 import { autocompleteMob, handleBatphone, handlePop, handleTod } from "./commands/pop";
 import { handleHelp } from "./commands/help";
@@ -408,6 +408,10 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
   try {
     if ((interaction.isButton() || interaction.isStringSelectMenu()) && interaction.inCachedGuild() && interaction.customId.startsWith("ev:")) {
       await handleEventInteraction(ctx, events, interaction);
+      return;
+    }
+    if (interaction.isButton() && interaction.inCachedGuild() && interaction.customId.startsWith(BONUS_BUTTON_PREFIX)) {
+      await handleBonusButton(ctx, interaction);
       return;
     }
     if (interaction.isButton() && interaction.customId.startsWith(ITEM_LINK_PREFIX)) {

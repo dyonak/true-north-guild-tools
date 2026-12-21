@@ -8,7 +8,8 @@ import {
   recordKill,
   removeKill,
   reverseManual,
-  setEventBonus,
+  bonusText,
+  setCheckBonus,
   deleteEvent,
   deleteSeries,
   createEvent,
@@ -153,11 +154,11 @@ export async function bonusAction(_: ActionState, fd: FormData): Promise<ActionS
   return runAction(async () => {
     const v = await requireEvents();
     const kind = str(fd, "kind");
-    const raw = str(fd, "value");
-    const value = raw ? Number(raw) : null;
-    if (raw && !Number.isFinite(value)) throw new UserError("The bonus must be a number.");
-    await scoped((db) => setEventBonus(db, v.actor, v.guild, Number(str(fd, "eventId")), kind === "flat" || kind === "multiplier" ? kind : null, value));
-    return "Bonus saved. It applies when the event is archived.";
+    const value = Number(str(fd, "value") || NaN);
+    if (kind !== "remove" && kind !== "flat" && kind !== "multiplier") throw new UserError("Pick a bonus type.");
+    if (kind !== "remove" && !Number.isFinite(value)) throw new UserError("The bonus must be a number.");
+    const r = await scoped((db) => setCheckBonus(db, v.actor, v.guild, Number(str(fd, "eventId")), str(fd, "check") ?? "", kind === "remove" ? null : { kind, value }));
+    return r.bonus ? `${bonusText(r.bonus)} on ${r.label} saved. It applies when the event is archived.` : `Bonus removed from ${r.label}.`;
   }, ["/schedule"]);
 }
 
