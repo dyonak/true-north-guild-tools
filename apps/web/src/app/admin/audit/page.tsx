@@ -9,7 +9,7 @@ import { requireOfficer } from "@/lib/viewer";
 
 type SP = Record<string, string | string[] | undefined>;
 const PAGE = 100;
-const TYPE_LABEL: Record<AuditType, string> = { roster: "Roster", event: "Event", dkp: "DKP", admin: "Admin" };
+const TYPE_LABEL: Record<AuditType, string> = { roster: "Roster", event: "Event", dkp: "DKP", timers: "Timers", system: "System", admin: "Admin" };
 const isType = (v: string): v is AuditType => (AUDIT_TYPES as readonly string[]).includes(v);
 
 /** Reads a datetime-local value ("2026-12-17T19:30") as wall-clock time in timeZone. */

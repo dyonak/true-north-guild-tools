@@ -199,13 +199,13 @@ export async function saveMobLoot(db: Tx, actor: Actor, id: number, result: { lo
   if (!mob) throw new UserError("That mob no longer exists.");
   if ("error" in result) {
     await db.update(mobs).set({ lootError: result.error, updatedAt: new Date() }).where(eq(mobs.id, id));
-    await recordAudit(db, actor, { type: "event", action: "mob.loot_failed", summary: `Loot lookup for ${mob.name} failed: ${result.error}`, entityType: "mob", entityId: id });
+    await recordAudit(db, actor, { type: "system", action: "mob.loot_failed", summary: `Loot lookup for ${mob.name} failed: ${result.error}`, entityType: "mob", entityId: id });
     return;
   }
   await db.update(mobs).set({ loot: result.loot, lootFetchedAt: new Date(), lootError: null, updatedAt: new Date() }).where(eq(mobs.id, id));
   if (result.zone !== undefined) await saveMobZone(db, id, result.zone);
   await recordAudit(db, actor, {
-    type: "event",
+    type: "system",
     action: "mob.loot_updated",
     summary: `${actor.name} updated ${mob.name}'s loot from the wiki (${result.loot.length} item${result.loot.length === 1 ? "" : "s"})`,
     entityType: "mob",

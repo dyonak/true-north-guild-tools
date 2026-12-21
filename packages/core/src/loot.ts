@@ -154,7 +154,7 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
   // The first item at a running mob event with a spawn variance: the time of death checkpoint (no kill; kills come from /event kill).
   const killed = todSet && ev.status === "live" ? await insertTodTick(db, ev, ev.mobId) : null;
   if (item.added) {
-    await recordAudit(db, actor, { type: "event", action: "item.added", summary: `${actor.name} added ${item.name} to the item list from its wiki link`, entityType: "item", entityId: item.itemId!, after: { name: item.name, url: item.url } });
+    await recordAudit(db, actor, { type: "system", action: "item.added", summary: `${actor.name} added ${item.name} to the item list from its wiki link`, entityType: "item", entityId: item.itemId!, after: { name: item.name, url: item.url } });
   }
   return { loot: row!, event: ev, known: item.itemId !== null, added: !!item.added, todSet, todRecorded: !!killed };
 }

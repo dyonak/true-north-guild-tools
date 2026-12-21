@@ -127,7 +127,7 @@ export async function startItemImport(db: Tx, actor: Actor, mode: "all" | "links
     .values({ startedBy: actor.discordId, startedByName: actor.name, phase: mode === "links" ? "links" : "items" })
     .returning();
   await recordAudit(db, actor, {
-    type: "event",
+    type: "system",
     action: "item.import_started",
     summary:
       mode === "links"
@@ -145,7 +145,7 @@ export async function stopItemImport(db: Tx, actor: Actor) {
   const running = await currentItemImport(db);
   if (!running || running.doneAt) throw new UserError("No item import is running.");
   await db.update(itemImports).set({ doneAt: new Date(), lastError: `Stopped by ${actor.name}` }).where(eq(itemImports.id, running.id));
-  await recordAudit(db, actor, { type: "event", action: "item.import_stopped", summary: `${actor.name} stopped the item import`, entityType: "item_import", entityId: running.id });
+  await recordAudit(db, actor, { type: "system", action: "item.import_stopped", summary: `${actor.name} stopped the item import`, entityType: "item_import", entityId: running.id });
 }
 
 /** The import that is due for its next request, if any. */
@@ -170,7 +170,7 @@ async function finish(db: Tx, job: ItemImport, patch: Partial<typeof itemImports
   await db.update(itemImports).set({ ...patch, phase: job.phase === "links" ? "links" : "done", doneAt: new Date() }).where(eq(itemImports.id, job.id));
   const actor: Actor = { discordId: job.startedBy, name: job.startedByName ?? "System", source: "system", access: null };
   await recordAudit(db, actor, {
-    type: "event",
+    type: "system",
     action: "item.import_finished",
     summary:
       job.phase === "links"

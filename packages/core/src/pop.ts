@@ -98,7 +98,7 @@ async function applyTod(db: Tx, actor: Actor, guild: GuildLike, mob: typeof mobs
   // A running event: the time of death checkpoint (people in voice now get Time of death payouts), once per event.
   const killed = forEvent && forEvent.status === "live" ? await insertTodTick(db, forEvent, mob.id) : null;
   await recordAudit(db, actor, {
-    type: "event",
+    type: "timers",
     action: "mob.tod",
     summary: `${actor.name} recorded ${mob.name}'s time of death${how}`,
     entityType: "mob",
@@ -131,7 +131,7 @@ export async function inferTod(db: Tx, ev: EventRow, source: Exclude<TodSource, 
     .set({ lastDeathAt: at, isUp: false, upAt: null, updatedAt: new Date() })
     .where(and(eq(mobs.id, ev.mobId), or(isNull(mobs.lastDeathAt), lt(mobs.lastDeathAt, ev.startAt))));
   await recordAudit(db, SYSTEM_ACTOR, {
-    type: "event",
+    type: "timers",
     action: "mob.tod_inferred",
     summary: `${ev.title}: time of death set from the ${source === "item" ? "first item recorded" : "event closing"}`,
     entityType: "event",
@@ -198,7 +198,7 @@ export async function popMob(db: Tx, actor: Actor, guild: GuildLike, mobName: st
     }
   }
   await recordAudit(db, actor, {
-    type: "event",
+    type: "timers",
     action: batphone ? "mob.pop_batphone" : "mob.pop",
     summary: `${actor.name} called ${mob.name} up${batphone ? (existing ? " (its raid event was already open)" : " and sent the batphone; a raid event was created") : ""}`,
     entityType: event ? "event" : "mob",

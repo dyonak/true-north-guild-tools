@@ -118,7 +118,7 @@ export const roleChangeSourceEnum = pgEnum("role_change_source", ["login", "live
 export const skillCategoryEnum = pgEnum("skill_category", ["crafting", "gathering", "refining", "utility"]);
 export const auditSourceEnum = pgEnum("audit_source", ["discord", "web", "system"]);
 /** Category of change an audit entry records. Add new categories here. */
-export const AUDIT_TYPES = ["roster", "event", "dkp", "admin"] as const;
+export const AUDIT_TYPES = ["roster", "event", "dkp", "timers", "system", "admin"] as const;
 export const auditTypeEnum = pgEnum("audit_type", AUDIT_TYPES);
 export const importRowStatusEnum = pgEnum("import_row_status", ["pending", "unmatched", "imported", "skipped"]);
 
