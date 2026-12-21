@@ -514,6 +514,8 @@ export const mobs = pgTable(
     lastDeathAt: ts("last_death_at"),
     lastDeathBy: discordId("last_death_by"),
     isUp: boolean("is_up").notNull().default(false),
+    /** When /pop last marked it up (cleared by a time of death). */
+    upAt: ts("up_at"),
     alertSentFor: ts("alert_sent_for"),
     active: boolean("active").notNull().default(true),
     /**
@@ -898,10 +900,23 @@ export const trackingSessions = pgTable(
     templateId: integer("template_id").references(() => eventTemplates.id),
     signedInAt: ts("signed_in_at").notNull(),
     signedOutAt: ts("signed_out_at"),
+    /** stopped (by themselves), officer, popped, tod, time_limit. */
     closedReason: text("closed_reason"),
+    /** Who ran /track stop (themselves or an officer); null when it closed on its own. */
+    stoppedBy: discordId("stopped_by"),
+    /** The character paid (their highest-level character when the session closed). */
+    characterId: integer("character_id").references(() => characters.id, { onDelete: "set null" }),
+    /** Points paid for the session; null when points were off. */
     dkpPaid: integer("dkp_paid"),
+    /** The "your tracking stopped" DM: claimed when the bot starts sending, so a restart doesn't send it twice. */
+    notifiedAt: ts("notified_at"),
   },
-  (t) => [memberFk("tracking_sessions_member_fk", t, t.memberId)],
+  (t) => [
+    memberFk("tracking_sessions_member_fk", t, t.memberId),
+    // One open session per member.
+    uniqueIndex("tracking_sessions_open_uq").on(t.guildId, t.memberId).where(sql`signed_out_at is null`),
+    index("tracking_sessions_mob_idx").on(t.mobId, t.signedOutAt),
+  ],
 );
 
 /** Game item database from monstersandmemories.wiki. Shared by all guilds (no guild_id). */

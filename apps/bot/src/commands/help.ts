@@ -39,7 +39,7 @@ export function helpCategoryEmbed(cat: GuideCategory) {
 
 export async function handleHelp(ctx: BotContext, interaction: ChatInputCommandInteraction) {
   const actor = ctx.actorFor(interaction.member as GuildMember);
-  const guide = commandGuideFor(featureEnabled(ctx.guild.settings, "events", actor.access), featureEnabled(ctx.guild.settings, "dkp", actor.access));
+  const guide = commandGuideFor(featureEnabled(ctx.guild.settings, "events", actor.access), featureEnabled(ctx.guild.settings, "dkp", actor.access), featureEnabled(ctx.guild.settings, "timers", actor.access));
   const pick = interaction.options.getString("category");
   if (!pick) {
     await interaction.reply({ embeds: [helpOverviewEmbed(guide)], flags: MessageFlags.Ephemeral });

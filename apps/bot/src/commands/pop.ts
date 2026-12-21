@@ -22,6 +22,11 @@ export const batphoneCommand = new SlashCommandBuilder()
 
 const unix = (d: Date) => Math.floor(d.getTime() / 1000);
 
+/** " Tracking stopped for @a, @b." when the command ended anyone's tracking. */
+function trackingNote(closed: { memberId: string }[]) {
+  return closed.length ? ` Tracking stopped for ${closed.map((c) => `<@${c.memberId}>`).join(", ")}.` : "";
+}
+
 async function batphoneChannel(ctx: BotContext): Promise<TextChannel> {
   const id = ctx.guild.settings.channels.batphone;
   if (!id) throw new UserError("No batphone channel is set. A Guild Leader or Admin picks one in Admin > Settings.");
@@ -50,7 +55,7 @@ export async function handlePop(ctx: BotContext, interaction: ChatInputCommandIn
   await interaction.deferReply({ flags: batphone ? undefined : MessageFlags.Ephemeral });
   const r = await ctx.run((db) => popMob(db, actor, ctx.guild, mobName, batphone));
   if (!batphone || !r.event) {
-    await interaction.editReply(`**${r.mob.name}** is marked up. No batphone was sent.`);
+    await interaction.editReply({ content: `**${r.mob.name}** is marked up. No batphone was sent.${trackingNote(r.trackingClosed)}`, allowedMentions: { parse: [] } });
     return;
   }
   if (r.existing) {
@@ -72,7 +77,7 @@ export async function handleTod(ctx: BotContext, interaction: ChatInputCommandIn
   const minutes = interaction.options.getInteger("minutes_ago") ?? 0;
   const r = await ctx.run((db) => recordTod(db, actor, ctx.guild, interaction.options.getString("mob", true), minutes));
   await interaction.reply({
-    content: `☠️ **${r.mob.name}** time of death: <t:${unix(r.at)}:f> (<t:${unix(r.at)}:R>), recorded by ${actor.name}.${r.event ? ` Saved on the raid event ${r.event.title}.` : ""}${r.killRecorded ? " Recorded as the event's kill." : ""}`,
+    content: `☠️ **${r.mob.name}** time of death: <t:${unix(r.at)}:f> (<t:${unix(r.at)}:R>), recorded by ${actor.name}.${r.event ? ` Saved on the raid event ${r.event.title}.` : ""}${r.killRecorded ? " Recorded as the event's kill." : ""}${trackingNote(r.trackingClosed)}`,
     allowedMentions: { parse: [] },
   });
   if (r.event) await runner?.redrawSoon(r.event.id);

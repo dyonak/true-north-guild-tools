@@ -16,6 +16,8 @@ import { EventRunner, handleEventInteraction } from "./events";
 import { log } from "./log";
 import { noteRateLimited, ScrapeRunner } from "./scrape";
 import { WelcomeRunner } from "./welcome";
+import { TimerBoardRunner } from "./timers";
+import { autocompleteTrack, handleTrack } from "./commands/track";
 import { fullSync, registerSync } from "./sync";
 
 const REFRESH_MS = 60_000;
@@ -23,6 +25,8 @@ const EVENT_TICK_MS = 30_000;
 /** Item link reading: wiki pages and the one-time read of past messages. */
 const SCRAPE_TICK_MS = 30_000;
 const WELCOME_TICK_MS = 20_000;
+/** The timers channel board is edited once a minute. */
+const BOARD_TICK_MS = 60_000;
 /** After a failed activation (bot not invited yet, Discord busy), wait this long before trying again, doubling up to the max. */
 const RETRY_BASE_MS = 60_000;
 const RETRY_MAX_MS = 30 * 60_000;
@@ -53,6 +57,8 @@ interface Runtime {
   scrapeTimer?: ReturnType<typeof setInterval>;
   welcome?: WelcomeRunner;
   welcomeTimer?: ReturnType<typeof setInterval>;
+  board?: TimerBoardRunner;
+  boardTimer?: ReturnType<typeof setInterval>;
   activating?: boolean;
   failures?: number;
   retryAt?: number;
@@ -100,8 +106,9 @@ export class BotService {
       if (r.eventTimer) clearInterval(r.eventTimer);
       if (r.scrapeTimer) clearInterval(r.scrapeTimer);
       if (r.welcomeTimer) clearInterval(r.welcomeTimer);
+      if (r.boardTimer) clearInterval(r.boardTimer);
     }
-    const draining = Promise.all([...this.runtimes.values()].flatMap((r) => [r.events?.stop(), r.scrape?.stop(), r.welcome?.stop()]));
+    const draining = Promise.all([...this.runtimes.values()].flatMap((r) => [r.events?.stop(), r.scrape?.stop(), r.welcome?.stop(), r.board?.stop()]));
     await Promise.race([draining, new Promise((resolve) => setTimeout(resolve, graceMs))]);
     for (const c of this.connections.values()) await c.client.destroy();
   }
@@ -172,7 +179,9 @@ export class BotService {
     if (r?.eventTimer) clearInterval(r.eventTimer);
     if (r?.scrapeTimer) clearInterval(r.scrapeTimer);
     if (r?.welcomeTimer) clearInterval(r.welcomeTimer);
+    if (r?.boardTimer) clearInterval(r.boardTimer);
     void r?.events?.stop();
+    void r?.board?.stop();
     void r?.scrape?.stop();
     void r?.welcome?.stop();
     this.runtimes.delete(id);
@@ -216,6 +225,10 @@ export class BotService {
       // Welcome DMs for new applicants.
       r.welcome = new WelcomeRunner(ctx);
       r.welcomeTimer = setInterval(() => void r.welcome?.tick(), WELCOME_TICK_MS);
+      // The timers channel board, and the tracking time limit.
+      r.board = new TimerBoardRunner(ctx);
+      r.boardTimer = setInterval(() => void r.board?.tick(), BOARD_TICK_MS);
+      void r.board.tick();
       r.failures = 0;
       r.retryAt = undefined;
     } catch (err) {
@@ -342,7 +355,7 @@ export class BotService {
       if (!interaction.inCachedGuild()) return;
       const r = this.runtimeFor(client, interaction.guildId);
       if (!r) return;
-      void handleInteraction(r.ctx, interaction, r.events);
+      void handleInteraction(r.ctx, interaction, r.events, r.board);
     });
 
     client.on(Events.MessageCreate, (message) => {
@@ -391,7 +404,7 @@ async function handleDmInteraction(ctx: BotContext, interaction: Interaction, ac
   }
 }
 
-async function handleInteraction(ctx: BotContext, interaction: Interaction, events?: EventRunner) {
+async function handleInteraction(ctx: BotContext, interaction: Interaction, events?: EventRunner, board?: TimerBoardRunner) {
   try {
     if ((interaction.isButton() || interaction.isStringSelectMenu()) && interaction.inCachedGuild() && interaction.customId.startsWith("ev:")) {
       await handleEventInteraction(ctx, events, interaction);
@@ -408,14 +421,16 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "pop" || interaction.commandName === "tod") await autocompleteMob(ctx, interaction);
       else if (interaction.commandName === "event") await autocompleteEventType(ctx, interaction);
       else if (interaction.commandName === "dkp") await autocompleteDkp(ctx, interaction);
+      else if (interaction.commandName === "track") await autocompleteTrack(ctx, interaction);
       return;
     }
     if (interaction.isChatInputCommand()) {
       if (interaction.commandName === "character") await handleCharacter(ctx, interaction);
       else if (interaction.commandName === "who") await handleWho(ctx, interaction);
       else if (interaction.commandName === "polarishelp") await handleHelp(ctx, interaction);
-      else if (interaction.commandName === "pop") await handlePop(ctx, interaction, events);
-      else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events);
+      else if (interaction.commandName === "pop") await handlePop(ctx, interaction, events).finally(() => board?.soon());
+      else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events).finally(() => board?.soon());
+      else if (interaction.commandName === "track") await handleTrack(ctx, interaction, () => board?.soon());
       else if (interaction.commandName === "batphone") await handleBatphone(ctx, interaction);
       else if (interaction.commandName === "item") await handleItem(ctx, interaction);
       else if (interaction.commandName === "dkp") await handleDkp(ctx, interaction);
