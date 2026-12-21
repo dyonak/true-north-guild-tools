@@ -252,7 +252,7 @@ export class EventRunner {
     await this.steps(initial);
   }
 
-  /** Reads voice for kills recorded since the last pass (by /event kill, /tod, the first item, or the web). */
+  /** Reads voice for kills (/event kill or the web) and the time of death checkpoint (/tod or the first item) recorded since the last pass. */
   private async killVoice(ev: EventRow) {
     const pending = await this.ctx.run((db) => pendingKills(db, ev.id));
     for (const k of pending) {

@@ -351,3 +351,9 @@ button.gold:hover { filter: brightness(1.08); }
 .track-steps { margin: 0 0 0.75rem; padding-left: 1.25rem; }
 .track-steps li { margin-bottom: 0.35rem; }
 dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
+.payout-grid td, .payout-grid th { vertical-align: top; }
+.payout-grid td.small { max-width: 34rem; color: var(--muted, #9aa4ae); }
+.payout-grid .group-row th { padding-top: 0.9rem; color: var(--accent-2); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.payout-cell { white-space: nowrap; text-align: right; }
+.payout-cell .check { display: inline-flex; margin-right: 0.35rem; vertical-align: middle; }
+.table-scroll { overflow-x: auto; }

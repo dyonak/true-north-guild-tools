@@ -334,7 +334,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         ) : null}
         <p className="muted small">
           A kill notes who is in voice when it&apos;s recorded; people fix their own with My attendance. In Discord: /event kill in the event&apos;s
-          thread. /tod for the event&apos;s mob, or the first item, records the first kill on its own.
+          thread. /tod and items don&apos;t record kills.
         </p>
       </div>
 

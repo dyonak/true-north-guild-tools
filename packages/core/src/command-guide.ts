@@ -60,9 +60,9 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/tod",
-        what: "Record a mob's time of death, now or some time ago (hours_ago and minutes_ago add up, up to 14 days). Only mobs with a respawn time (set in Taxonomy) are listed. It's saved on the mob's raid event too.",
+        what: "Record a mob's time of death, now or some time ago (hours_ago and minutes_ago add up, up to 14 days). Only mobs with a respawn time (set in Taxonomy) are listed. For mobs with a respawn variance it's also saved on the mob's running raid event.",
         example: "/tod mob:Lord Ga'Duuz minutes_ago:5",
-        note: "If nobody records one, the first item added with /event item add sets it, or else the time the event closed (marked as rough).",
+        note: "For mobs with a variance, if nobody records one, the first item added with /event item add sets it, or else the time the event closed (marked as rough).",
         events: true,
       },
       {
@@ -175,7 +175,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         command: "/event kill",
         what: "Record a kill at the event; the bot notes who is in voice at that moment. An event can have several kills, of its own mob or any raid mob. Officers and the event's creator, in the event's thread or channel while it's active.",
         example: "/event kill mob:Thrallmaster Zladen",
-        note: "/tod for the event's mob, or the first item added, records the first kill for you. Missed the voice check? Use My attendance.",
+        note: "Kills come only from /event kill (or the event page); /tod and items don't record one. Missed the voice check? Use My attendance.",
         events: true,
       },
       {

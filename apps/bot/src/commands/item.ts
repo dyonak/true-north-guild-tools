@@ -121,8 +121,8 @@ export async function handleEventItem(ctx: BotContext, interaction: ChatInputCom
     const note = r.added ? (wiki?.error ? ` Added to the item list, but its stats couldn't be read: ${wiki.error}` : " Added to the item list.") : r.known ? "" : " (Not in the item list; kept as typed.)";
     const tod = r.todSet ? ` ☠️ Time of death set to <t:${Math.floor(r.todSet.getTime() / 1000)}:t> from this first item (fix it with \`/tod\` if needed).` : "";
     const spent = r.loot.cost != null ? ` Cost: **${r.loot.cost}**.` : "";
-    const kill = r.killRecorded ? " ☠️ Recorded as the event's kill." : "";
-    killed = r.killRecorded;
+    const kill = "";
+    killed = r.todRecorded;
     const content = `💰 ${name} went to **${r.loot.characterName}** <@${r.loot.memberId}> at ${ev.title}.${spent}${note}${tod}${kill}`;
     if (interaction.deferred) await interaction.editReply({ content, allowedMentions: { parse: [] } });
     else await interaction.reply({ content, allowedMentions: { parse: [] } });

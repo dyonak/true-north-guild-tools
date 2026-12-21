@@ -354,7 +354,7 @@ describe("events", () => {
   });
 
   it("pops a mob: the batphone opens one Single Raid Event, and the time of death comes from /tod, the first item, or the close", async () => {
-    const [mob] = await db.insert(mobs).values({ name: "Lord Ga'Duuz", respawnMinutes: 1440 }).returning();
+    const [mob] = await db.insert(mobs).values({ name: "Lord Ga'Duuz", respawnMinutes: 1440, varianceMinutes: 120 }).returning();
     await db.insert(mobs).values({ name: "No Timer" });
     await expect(recordTod(db, b, guild, "No Timer")).rejects.toThrow(/no respawn time/);
     expect((await suggestMobs(db, "", 25, { timed: true })).map((m) => m.name)).toEqual(["Lord Ga'Duuz"]);
@@ -440,7 +440,7 @@ describe("events", () => {
   });
 
   it("sets a rough time of death from the close when a mob event has none", async () => {
-    const [mob] = await db.insert(mobs).values({ name: "Wyrm", respawnMinutes: 4320 }).returning();
+    const [mob] = await db.insert(mobs).values({ name: "Wyrm", respawnMinutes: 4320, varianceMinutes: 240 }).returning();
     const ev = await createEvent(db, officer, guild, input({ mobId: mob!.id }));
     await startEvent(db, ev.id, TZ);
     const closedAt = new Date();

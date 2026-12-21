@@ -827,7 +827,8 @@ export const eventTicks = pgTable(
     /** 0 = On time, 1 = Hour 1, ...; kills are numbered from KILL_IDX_BASE (100 = Kill 1). */
     idx: integer("idx").notNull(),
     /** tick = an On time or hourly checkpoint; kill = a mob died (people in voice when it was recorded). */
-    kind: text("kind").$type<"tick" | "kill">().notNull().default("tick"),
+    /** tick = On time/hourly checkpoint; kill = /event kill; tod = time of death from /tod or the first item (mobs with variance, once per event). */
+    kind: text("kind").$type<"tick" | "kill" | "tod">().notNull().default("tick"),
     /** For a kill: the mob that died. */
     mobId: integer("mob_id").references(() => mobs.id, { onDelete: "set null" }),
     /** For a kill: waiting for the bot to read who is in voice. */

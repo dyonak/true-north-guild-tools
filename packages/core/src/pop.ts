@@ -1,7 +1,7 @@
 import { and, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
 import { events, eventTemplates, mobs, type Tx } from "@tn/db";
-import { insertKill, killCount } from "./dkp";
+import { insertTodTick } from "./dkp";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import type { EventRow } from "./events";
@@ -91,10 +91,12 @@ async function applyTod(db: Tx, actor: Actor, guild: GuildLike, mob: typeof mobs
   const trackingClosed = await closeTrackingForMob(db, actor, guild, mob.id, "tod");
   const ev = await openMobEvent(db, mob.id);
   // A death from well before the event began belongs to an earlier spawn.
-  const forEvent = ev && ev.startAt.getTime() <= at.getTime() + 60 * 60_000 ? ev : undefined;
+  // Only mobs with a spawn variance record a time of death on their raid event (Dustin, 2026-12-21);
+  // a death from well before the event began belongs to an earlier spawn. Kills come only from /event kill.
+  const forEvent = mob.varianceMinutes > 0 && ev && ev.startAt.getTime() <= at.getTime() + 60 * 60_000 ? ev : undefined;
   if (forEvent) await db.update(events).set({ todAt: at, todBy: actor.discordId, todSource: "tod", panelDirtyAt: new Date() }).where(eq(events.id, forEvent.id));
-  // A running event for the mob with no kill of it yet: this is its kill (people in voice now get Kill payouts).
-  const killed = forEvent && forEvent.status === "live" && !(await killCount(db, forEvent.id, mob.id)) ? await insertKill(db, forEvent, mob.id) : null;
+  // A running event: the time of death checkpoint (people in voice now get Time of death payouts), once per event.
+  const killed = forEvent && forEvent.status === "live" ? await insertTodTick(db, forEvent, mob.id) : null;
   await recordAudit(db, actor, {
     type: "event",
     action: "mob.tod",
@@ -104,7 +106,7 @@ async function applyTod(db: Tx, actor: Actor, guild: GuildLike, mob: typeof mobs
     before: { lastDeathAt: mob.lastDeathAt?.toISOString() ?? null },
     after: { lastDeathAt: at.toISOString(), eventId: forEvent?.id ?? null },
   });
-  return { mob, at, event: forEvent ?? null, killRecorded: !!killed, trackingClosed };
+  return { mob, at, event: forEvent ?? null, todRecorded: !!killed, trackingClosed };
 }
 
 /**
@@ -114,9 +116,9 @@ async function applyTod(db: Tx, actor: Actor, guild: GuildLike, mob: typeof mobs
  */
 export async function inferTod(db: Tx, ev: EventRow, source: Exclude<TodSource, "tod">, at = new Date()): Promise<Date | null> {
   if (!ev.mobId || ev.todAt) return null;
-  // Only mobs with a respawn time keep a timer.
-  const [mob] = await db.select({ respawnMinutes: mobs.respawnMinutes }).from(mobs).where(eq(mobs.id, ev.mobId));
-  if (mob?.respawnMinutes == null) return null;
+  // Only mobs with a spawn variance record a time of death automatically (Dustin, 2026-12-21).
+  const [mob] = await db.select({ respawnMinutes: mobs.respawnMinutes, varianceMinutes: mobs.varianceMinutes }).from(mobs).where(eq(mobs.id, ev.mobId));
+  if (mob?.respawnMinutes == null || mob.varianceMinutes <= 0) return null;
   const [updated] = await db
     .update(events)
     .set({ todAt: at, todSource: source, panelDirtyAt: new Date() })
