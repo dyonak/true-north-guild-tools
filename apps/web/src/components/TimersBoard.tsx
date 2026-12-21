@@ -149,7 +149,19 @@ export interface BoardEventView {
   live: boolean;
   typeName: string | null;
   testMode: boolean;
+  /** The viewer's own signup, if they have one. */
+  rsvp: Rsvp | null;
 }
+
+export type Rsvp = "going" | "waitlist" | "tentative" | "declined";
+
+/** The note beside an event on Next 7 days. */
+const RSVP_NOTE: Record<Rsvp, string> = {
+  going: "✅ You are marked as going",
+  waitlist: "⏳ You are on the waitlist",
+  tentative: "❔ You are marked as tentative",
+  declined: "❌ You are marked as not going",
+};
 
 /** "5h 20m", "45m", "2d 3h"; matches the Discord board. */
 function span(ms: number) {
@@ -306,6 +318,7 @@ export function TimersBoard({
                     {e.live ? "running now" : `starts in ${span(Date.parse(e.startAt) - now)}`}
                     {e.testMode ? " · test" : ""}
                   </span>
+                  {e.rsvp ? <span className={`timer-rsvp small rsvp-${e.rsvp}`}>{RSVP_NOTE[e.rsvp]}</span> : null}
                 </div>
               </li>
             ))}

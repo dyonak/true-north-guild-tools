@@ -1,5 +1,7 @@
+import { and, eq, inArray } from "drizzle-orm";
 import { boardIncludesTests, loadTimerBoard, TIMER_EVENT_DAYS, TRACKING_MAX_HOURS } from "@tn/core";
-import { TimersBoard, type BoardEventView, type TimerView } from "@/components/TimersBoard";
+import { eventSignups } from "@tn/db";
+import { TimersBoard, type BoardEventView, type Rsvp, type TimerView } from "@/components/TimersBoard";
 import { setTodAction, startTrackingAction, stopTrackingAction } from "@/app/timers/actions";
 import { scoped } from "@/lib/site";
 import type { Viewer } from "@/lib/viewer";
@@ -20,7 +22,30 @@ export async function TimersSection({ viewer }: { viewer: Viewer }) {
     trackers: board.trackers.filter((x) => x.mobId === t.mob.id).map((x) => ({ name: x.name, since: x.since.toISOString() })),
   }));
   const mine = board.trackers.find((x) => x.memberId === viewer.discordId);
-  const events: BoardEventView[] = board.events.map((e) => ({ id: e.id, title: e.title, startAt: e.startAt.toISOString(), live: e.status === "live", typeName: e.typeName, testMode: e.testMode }));
+  // The viewer's own signup on each listed event, shown as a note beside it.
+  const ids = board.events.map((e) => e.id);
+  const signups = ids.length
+    ? await scoped((db) =>
+        db
+          .select({ eventId: eventSignups.eventId, status: eventSignups.status, waitlisted: eventSignups.waitlisted })
+          .from(eventSignups)
+          .where(and(eq(eventSignups.memberId, viewer.discordId), inArray(eventSignups.eventId, ids))),
+      )
+    : [];
+  const rsvpOf = (id: number): Rsvp | null => {
+    const s = signups.find((x) => x.eventId === id);
+    if (!s) return null;
+    return s.status === "going" && s.waitlisted ? "waitlist" : s.status;
+  };
+  const events: BoardEventView[] = board.events.map((e) => ({
+    id: e.id,
+    title: e.title,
+    startAt: e.startAt.toISOString(),
+    live: e.status === "live",
+    typeName: e.typeName,
+    testMode: e.testMode,
+    rsvp: rsvpOf(e.id),
+  }));
   return (
     <section id="timers" className="schedule-section">
       <h2>Timers</h2>
