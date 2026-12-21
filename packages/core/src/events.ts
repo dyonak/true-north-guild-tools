@@ -28,8 +28,11 @@ export type SignupStatus = "going" | "tentative" | "declined";
 
 /** Kill checkpoints are numbered from here (100 = Kill 1), after the 13 timed ones. */
 export const KILL_IDX_BASE = 100;
+/** The time of death checkpoint (one per event, mobs with a spawn variance). */
+export const TOD_IDX = 99;
 
 export function tickLabel(idx: number) {
+  if (idx === TOD_IDX) return "Time of death";
   if (idx >= KILL_IDX_BASE) return `Kill ${idx - KILL_IDX_BASE + 1}`;
   return idx === 0 ? "On time" : `Hour ${idx}`;
 }
@@ -782,7 +785,7 @@ export async function listTicks(db: Tx, eventId: number) {
 
 /** How many On time and hourly checkpoints exist (kills don't count toward the hourly schedule). */
 export function timedTickCount(ticks: { kind: string }[]) {
-  return ticks.filter((t) => t.kind !== "kill").length;
+  return ticks.filter((t) => t.kind === "tick").length;
 }
 
 /**

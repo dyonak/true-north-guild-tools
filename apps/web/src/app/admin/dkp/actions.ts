@@ -1,6 +1,6 @@
 "use server";
 
-import { savePayoutType, saveEventTypePayouts, saveMobPayoutValues, saveMobTracking, setPayoutTypeActive, UserError } from "@tn/core";
+import { saveEventTypePayouts, saveMobPayoutValues, saveMobTracking, UserError } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireDkpValues } from "@/lib/viewer";
 import { scoped } from "@/lib/site";
@@ -13,41 +13,27 @@ function amount(raw: string | undefined, what: string): number | null {
   return n;
 }
 
-export async function savePayoutTypeAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  return runAction(async () => {
-    const v = await requireDkpValues();
-    const id = str(fd, "id");
-    const row = await scoped((db) =>
-      savePayoutType(db, v.actor, v.guild, id ? Number(id) : null, {
-        name: str(fd, "name") ?? "",
-        trigger: str(fd, "trigger") ?? "",
-      }),
-    );
-    return id ? "Saved." : `Added ${row.name}.`;
-  }, ["/admin"]);
-}
-
-export async function setPayoutTypeActiveAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  return runAction(async () => {
-    const v = await requireDkpValues();
-    const active = str(fd, "active") === "1";
-    await scoped((db) => setPayoutTypeActive(db, v.actor, v.guild, Number(str(fd, "id")), active));
-    return active ? "Restored." : "Retired.";
-  }, ["/admin"]);
-}
-
-/** One event type's row in General: a checkbox per payout (applies) and an amount (blank = the payout's default). */
+/**
+ * The General grid: for each event type (typeId, repeated), checkboxes
+ * applies.<typeId> = payout id, and amounts amount.<typeId>.<payoutId> (blank = 0).
+ */
 export async function saveEventTypePayoutsAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireDkpValues();
-    const typeId = Number(str(fd, "typeId"));
-    const entries = fd
-      .getAll("applies")
-      .map((x) => Number(x))
-      .filter(Number.isInteger)
-      .map((payoutTypeId) => ({ payoutTypeId, amount: amount(str(fd, `amount.${payoutTypeId}`), "Each amount") }));
-    const r = await scoped((db) => saveEventTypePayouts(db, v.actor, v.guild, typeId, entries));
-    return r.changed ? "Saved." : "No changes.";
+    const typeIds = fd.getAll("typeId").map((x) => Number(x)).filter(Number.isInteger);
+    const changed = await scoped(async (db) => {
+      let n = 0;
+      for (const typeId of typeIds) {
+        const entries = fd
+          .getAll(`applies.${typeId}`)
+          .map((x) => Number(x))
+          .filter(Number.isInteger)
+          .map((payoutTypeId) => ({ payoutTypeId, amount: amount(str(fd, `amount.${typeId}.${payoutTypeId}`), "Each amount") }));
+        n += (await saveEventTypePayouts(db, v.actor, v.guild, typeId, entries)).changed;
+      }
+      return n;
+    });
+    return changed ? "Saved." : "No changes.";
   }, ["/admin"]);
 }
 

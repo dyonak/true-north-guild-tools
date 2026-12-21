@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { auditLog, dkpLedger, eventTemplates, members, mobPayoutValues, mobs, type Db } from "@tn/db";
+import { auditLog, dkpLedger, eventTemplates, eventTypePayouts, members, mobPayoutValues, mobs, payoutTypes, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   adjustDkp,
@@ -29,7 +29,6 @@ import {
   reverseManual,
   saveEventTypePayouts,
   saveMobPayoutValues,
-  savePayoutType,
   saveMobTracking,
   hasTrackingValue,
   setEventBonus,
@@ -120,18 +119,21 @@ beforeEach(async () => {
 afterAll(teardownDb);
 
 describe("values", () => {
-  it("starts with Kill, No kill, On time and Hourly once, and only officers edit", async () => {
+  it("has the fixed payouts, once each, and retires older custom ones (moving their values)", async () => {
     await ensureStarterPayoutTypes(db);
     await ensureStarterPayoutTypes(db);
-    expect((await listPayoutTypes(db)).map((p) => p.name)).toEqual(["Kill", "No kill", "On time", "Hourly"]);
-    await expect(savePayoutType(db, a, on, null, { name: "Camp", trigger: "hourly", recipients: "voice", defaultAmount: 1 })).rejects.toThrow(/officers/);
-    await expect(savePayoutType(db, officer, off, null, { name: "Camp", trigger: "hourly", recipients: "voice", defaultAmount: 1 })).rejects.toThrow(/turned on/);
-    await expect(savePayoutType(db, officer, on, null, { name: "kill", trigger: "kill", recipients: "voice", defaultAmount: 1 })).rejects.toThrow(/already/);
-    const camp = await savePayoutType(db, officer, on, null, { name: "Camp hour", trigger: "hourly", recipients: "attendees", defaultAmount: 1 });
-    expect(camp.sortOrder).toBe(5);
-    expect(camp.recipients).toBe("voice"); // the "everyone who attended" option is gone
-    const audits = await db.select().from(auditLog).where(eq(auditLog.type, "dkp"));
-    expect(audits.some((x) => x.action === "payout_type.added")).toBe(true);
+    expect((await listPayoutTypes(db)).map((p) => p.name)).toEqual(["On time", "Hourly", "No kill", "Kill", "Time of death"]);
+    // An older guild with a custom payout of its own: it's retired and its values move over.
+    const [camp] = await db.insert(payoutTypes).values({ name: "Camp hour", trigger: "hourly", sortOrder: 9 }).returning();
+    await db.update(payoutTypes).set({ active: false }).where(eq(payoutTypes.name, "Hourly"));
+    const [type] = await db.insert(eventTemplates).values({ name: "Camp" }).returning();
+    await db.insert(eventTypePayouts).values({ eventTypeId: type!.id, payoutTypeId: camp!.id, amount: 4 });
+    await ensureStarterPayoutTypes(db);
+    const list = await listPayoutTypes(db);
+    expect(list.map((p) => p.name)).toEqual(["On time", "Hourly", "No kill", "Kill", "Time of death"]);
+    const hourly = list.find((p) => p.trigger === "hourly")!;
+    expect(hourly.id).toBe(camp!.id); // the active one is kept, under the fixed name
+    expect((await db.select().from(eventTypePayouts).where(eq(eventTypePayouts.eventTypeId, type!.id))).map((r) => [r.payoutTypeId, r.amount])).toEqual([[camp!.id, 4]]);
   });
 
   it("keeps mob values to raid mobs and to payouts that apply to the event type", async () => {
@@ -236,13 +238,17 @@ describe("event awards", () => {
     await expect(setEventBonus(db, a, on, ev.id, "flat", 5)).rejects.toThrow(/officers or the event's creator/);
   });
 
-  it("records the kill from /tod or the first item, and takes a removed kill back", async () => {
+  it("records kills only from /event kill (not /tod or items), and takes a removed kill back", async () => {
     await values();
     const ev = await liveEvent();
-    const r = await recordTod(db, a, on, "Zladen");
-    expect(r.killRecorded).toBe(true);
-    expect((await recordTod(db, a, on, "Zladen")).killRecorded).toBe(false);
+    // Zladen has no variance: /tod and the first item record nothing on the event.
+    expect((await recordTod(db, a, on, "Zladen")).todRecorded).toBe(false);
+    expect((await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru")).todRecorded).toBe(false);
+    expect(await pendingKills(db, ev.id)).toHaveLength(0);
+    expect((await getEvent(db, ev.id))!.todAt).toBeNull();
+    const kill = await recordKill(db, officer, on, ev);
     const [k] = await pendingKills(db, ev.id);
+    expect(k!.id).toBe(kill.tick.id);
     await recordKillVoice(db, k!.id, [A, B], false);
     await settleEvent(db, on, ev.id);
     expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(B)!.balance).toBe(25);
@@ -250,36 +256,45 @@ describe("event awards", () => {
     await removeKill(db, officer, on, k!.id);
     await settleEvent(db, on, ev.id);
     expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(B)?.balance ?? 0).toBe(0);
-    // First item at a mob event with no kill records one.
-    const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru");
-    expect(loot.killRecorded).toBe(true);
     // A second kill of another raid mob on the same event.
     const [other] = await db.insert(mobs).values({ name: "Vex" }).returning();
     const k2 = await recordKill(db, officer, on, ev, "Vex");
-    expect(k2.tick.idx).toBe(101);
+    expect(k2.tick.idx).toBe(100); // the removed kill freed its number
     expect(k2.tick.mobId).toBe(other!.id);
     await expect(recordKill(db, officer, on, ev, "Goblin")).rejects.toThrow(/no mob called/);
   });
 
-  it("pays Time of death once, when /tod or the first item sets it, to whoever is on that kill", async () => {
+  it("pays Time of death once, for mobs with variance, when /tod or the first item records it", async () => {
     await values();
-    const tod = await savePayoutType(db, officer, on, null, { name: "TOD", trigger: "tod", recipients: "voice" });
+    await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
     const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
-    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: tod.id, amount: 7 }, { payoutTypeId: p["On time"]!, amount: 1 }]);
+    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p["Time of death"]!, amount: 7 }, { payoutTypeId: p["On time"]!, amount: 1 }, { payoutTypeId: p.Kill!, amount: 10 }]);
     const ev = await liveEvent();
     await recordTick(db, ev.id, 0, [A, B], 2);
     const preview = async () => (await eventDkp(db, (await getEvent(db, ev.id))!)).totals.map((t) => [t.characterName, t.total]);
     expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 1]]);
-    await recordTod(db, b, on, "Zladen");
-    // Voice not read yet: nothing for TOD.
+    const r = await recordTod(db, b, on, "Zladen");
+    expect(r.todRecorded).toBe(true);
+    // Voice not read yet: nothing for TOD, and no kill was recorded.
     expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 1]]);
     const [k] = await pendingKills(db, ev.id);
+    expect(k).toMatchObject({ kind: "tod", idx: 99 });
     await recordKillVoice(db, k!.id, [B], false);
     expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 8]]);
-    // A second /tod or another kill doesn't pay it again.
-    await recordTod(db, a, on, "Zladen");
-    await recordKill(db, officer, on, (await getEvent(db, ev.id))!);
+    // A second /tod doesn't pay it again; the first item no longer sets it either.
+    expect((await recordTod(db, a, on, "Zladen")).todRecorded).toBe(false);
+    expect((await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru")).todRecorded).toBe(false);
     expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 8]]);
+  });
+
+  it("sets the time of death from the first item for a mob with variance", async () => {
+    await values();
+    await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
+    const ev = await liveEvent();
+    const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru");
+    expect(loot.todSet).not.toBeNull();
+    expect(loot.todRecorded).toBe(true);
+    expect((await pendingKills(db, ev.id)).map((t) => t.kind)).toEqual(["tod"]);
   });
 
   it("does nothing while the feature is off", async () => {
@@ -342,15 +357,16 @@ describe("items, hand awards and balances", () => {
       ["Bodru", 6, 3],
     ]);
     await autoCloseEvent(db, ev.id);
-    expect((await archiveWithAwards(db, on, ev.id))!.written).toBe(2);
+    // On time for both, and No kill (3) for everyone who attended, since nothing was killed.
+    expect((await archiveWithAwards(db, on, ev.id))!.written).toBe(4);
     expect((await getEvent(db, ev.id))!.status).toBe("archived");
-    expect(await audits("dkp.award")).toBe(2);
+    expect(await audits("dkp.award")).toBe(4);
     bal = await allBalances(db);
-    expect(bal.byMember.get(A)!.balance).toBe(6);
-    expect(bal.byMember.get(B)).toEqual({ earned: 6, spent: 3, balance: 3 });
+    expect(bal.byMember.get(A)!.balance).toBe(9);
+    expect(bal.byMember.get(B)).toEqual({ earned: 9, spent: 3, balance: 6 });
     const after = await eventDkp(db, (await getEvent(db, ev.id))!);
     expect(after.pending).toBe(false);
-    expect(after.totals.find((t) => t.characterName === "Bodru")).toMatchObject({ total: 6, spent: 3 });
+    expect(after.totals.find((t) => t.characterName === "Bodru")).toMatchObject({ total: 9, spent: 3 });
   });
 
   it("takes an event's points back when it's deleted, and the ledger stays append-only", async () => {

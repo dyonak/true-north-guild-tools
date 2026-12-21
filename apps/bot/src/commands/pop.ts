@@ -78,12 +78,12 @@ export async function handleTod(ctx: BotContext, interaction: ChatInputCommandIn
   const minutes = (interaction.options.getInteger("hours_ago") ?? 0) * 60 + (interaction.options.getInteger("minutes_ago") ?? 0);
   const r = await ctx.run((db) => recordTod(db, actor, ctx.guild, interaction.options.getString("mob", true), minutes));
   await interaction.reply({
-    content: `☠️ **${r.mob.name}** time of death: <t:${unix(r.at)}:f> (<t:${unix(r.at)}:R>), recorded by ${actor.name}.${r.event ? ` Saved on the raid event ${r.event.title}.` : ""}${r.killRecorded ? " Recorded as the event's kill." : ""}${trackingNote(r.trackingClosed)}`,
+    content: `☠️ **${r.mob.name}** time of death: <t:${unix(r.at)}:f> (<t:${unix(r.at)}:R>), recorded by ${actor.name}.${r.event ? ` Saved on the raid event ${r.event.title}.` : ""}${r.todRecorded ? " Recorded as the event's time of death." : ""}${trackingNote(r.trackingClosed)}`,
     allowedMentions: { parse: [] },
   });
   if (r.event) await runner?.redrawSoon(r.event.id);
   // A kill was recorded: read voice for it now rather than on the next pass.
-  if (r.killRecorded) void runner?.runNow().catch(() => undefined);
+  if (r.todRecorded) void runner?.runNow().catch(() => undefined);
 }
 
 export async function handleBatphone(ctx: BotContext, interaction: ChatInputCommandInteraction) {

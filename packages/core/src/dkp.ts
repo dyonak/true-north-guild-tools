@@ -41,7 +41,7 @@ import {
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
-import { canEditEvent, checkpointLabel, KILL_IDX_BASE, markArchived, type EventRow } from "./events";
+import { canEditEvent, checkpointLabel, KILL_IDX_BASE, markArchived, TOD_IDX, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
@@ -52,14 +52,40 @@ type GuildLike = { settings: Pick<GuildSettings, "features"> & Partial<Pick<Guil
 
 export type PayoutType = typeof payoutTypes.$inferSelect;
 
-export const TRIGGER_LABEL: Record<PayoutTrigger, string> = {
+/**
+ * The payouts are fixed (Dustin, 2026-12-21): one per trigger, each with a
+ * clear trigger point, either a time from the event's start or a Discord
+ * command. Officers set what each pays per event type and raid mob.
+ */
+/** "manual" (Officer award) was dropped from the list (Dustin, 2026-12-21); hand awards pick no payout. */
+export const PAYOUT_ORDER: PayoutTrigger[] = ["on_time", "hourly", "no_kill", "kill", "tod"];
+
+export const PAYOUT_NAME: Record<PayoutTrigger, string> = {
+  on_time: "On time",
+  hourly: "Hourly",
+  no_kill: "No kill",
   kill: "Kill",
-  tod: "Time of death (/tod or first item)",
-  no_kill: "No kill (at close)",
-  on_time: "On time check",
-  hourly: "Each hourly check",
-  manual: "Manual (officer awards it)",
+  tod: "Time of death",
+  manual: "Officer award",
 };
+
+export const PAYOUT_DESCRIPTION: Record<PayoutTrigger, string> = {
+  on_time: "Pays once at the event's start time. The bot reads who is in voice then.",
+  hourly: "Pays at each hourly check after the start (Hour 1 at start + 1h, Hour 2 at start + 2h, and so on). The bot reads who is in voice at each one.",
+  no_kill: "Pays once when the event closes on its own, 24 hours after the start, if no kill was recorded. Goes to everyone who attended.",
+  kill: "Pays each time /event kill [mob] is run in the event's thread (or a kill is recorded on the event page), at that mob's value, to whoever is in voice right then. /tod and items don't record kills.",
+  tod: "Only for mobs with a spawn variance. Pays once per event, when the first /tod for the event's mob or the first /event item add records its time of death. Goes to whoever is in voice right then.",
+  manual: "Never pays on its own. An officer picks it under Give an award on the event page, and the amount fills in from its value.",
+};
+
+export type PayoutGroup = "time" | "command" | "hand";
+export const PAYOUT_GROUP: Record<PayoutTrigger, PayoutGroup> = { on_time: "time", hourly: "time", no_kill: "time", kill: "command", tod: "command", manual: "hand" };
+export const PAYOUT_GROUP_LABEL: Record<PayoutGroup, string> = { time: "Based on event start time", command: "Discord command", hand: "By hand" };
+
+/** "Discord command: Kill" style label for where a payout's trigger is shown. */
+export const TRIGGER_LABEL: Record<PayoutTrigger, string> = Object.fromEntries(
+  PAYOUT_ORDER.map((t) => [t, `${PAYOUT_GROUP_LABEL[PAYOUT_GROUP[t]]}: ${PAYOUT_NAME[t]}`]),
+) as Record<PayoutTrigger, string>;
 
 export const RECIPIENTS_LABEL: Record<PayoutRecipients, string> = {
   voice: "Everyone in voice or manually added at this trigger",
@@ -98,26 +124,45 @@ function cleanAmount(v: number | null | undefined, what: string, { allowNull = f
 // Payout types
 // ---------------------------------------------------------------------------
 
-const STARTERS_KEY = "dkp.starterPayouts";
-
-/** The first time anyone opens the values page: Kill, No kill, On time and Hourly, at 0, ready to fill in. */
-export async function ensureStarterPayoutTypes(db: Tx) {
-  const [marker] = await db.select().from(settings).where(eq(settings.key, STARTERS_KEY));
-  if (marker) return;
-  const [any] = await db.select({ id: payoutTypes.id }).from(payoutTypes).limit(1);
-  if (!any) {
-    await db
-      .insert(payoutTypes)
-      .values([
-        { name: "Kill", trigger: "kill" as const, recipients: "voice" as const, sortOrder: 1 },
-        { name: "No kill", trigger: "no_kill" as const, recipients: "voice" as const, sortOrder: 2 },
-        { name: "On time", trigger: "on_time" as const, recipients: "voice" as const, sortOrder: 3 },
-        { name: "Hourly", trigger: "hourly" as const, recipients: "voice" as const, sortOrder: 4 },
-      ])
-      .onConflictDoNothing();
+/**
+ * Makes the guild's payout types the fixed set: one active row per trigger,
+ * named and ordered as above. Older custom payouts are retired (their values
+ * move to the fixed payout with the same trigger where it has none). Cheap
+ * when nothing needs changing; run when the values page opens.
+ */
+export async function ensureFixedPayoutTypes(db: Tx) {
+  const rows = await db.select().from(payoutTypes).orderBy(asc(payoutTypes.sortOrder), asc(payoutTypes.id));
+  const keep = new Map<PayoutTrigger, (typeof rows)[number]>();
+  for (const t of PAYOUT_ORDER) {
+    const k = rows.find((r) => r.trigger === t && r.active) ?? rows.find((r) => r.trigger === t);
+    if (k) keep.set(t, k);
   }
-  await db.insert(settings).values({ key: STARTERS_KEY, value: true }).onConflictDoNothing();
+  const keepIds = new Set([...keep.values()].map((r) => r.id));
+  const ok =
+    keep.size === PAYOUT_ORDER.length &&
+    rows.every((r) => (keepIds.has(r.id) ? r.active && r.name === PAYOUT_NAME[r.trigger] && r.sortOrder === PAYOUT_ORDER.indexOf(r.trigger) + 1 : !r.active));
+  if (ok) return;
+  await db.transaction(async (tx) => {
+    // Retire the rest, freeing their names, and move their values to the fixed payout where it has none.
+    for (const r of rows.filter((x) => !keepIds.has(x.id))) {
+      const k = keep.get(r.trigger);
+      if (k) {
+        await tx.execute(sql`insert into event_type_payouts (guild_id, event_type_id, payout_type_id, amount) select guild_id, event_type_id, ${k.id}, amount from event_type_payouts where payout_type_id = ${r.id} on conflict do nothing`);
+        await tx.execute(sql`insert into mob_payout_values (guild_id, mob_id, event_type_id, payout_type_id, amount) select guild_id, mob_id, event_type_id, ${k.id}, amount from mob_payout_values where payout_type_id = ${r.id} on conflict do nothing`);
+      }
+      await tx.update(payoutTypes).set({ active: false, name: `${r.name} (retired ${r.id})`.slice(0, 80), updatedAt: new Date() }).where(eq(payoutTypes.id, r.id));
+    }
+    for (const t of PAYOUT_ORDER) {
+      const k = keep.get(t);
+      const values = { name: PAYOUT_NAME[t], trigger: t, recipients: "voice" as const, sortOrder: PAYOUT_ORDER.indexOf(t) + 1, active: true, updatedAt: new Date() };
+      if (k) await tx.update(payoutTypes).set(values).where(eq(payoutTypes.id, k.id));
+      else await tx.insert(payoutTypes).values(values);
+    }
+  });
 }
+
+/** Old name, kept for callers: the payout types are now fixed. */
+export const ensureStarterPayoutTypes = ensureFixedPayoutTypes;
 
 export async function listPayoutTypes(db: Tx, { includeInactive = false } = {}): Promise<PayoutType[]> {
   return db
@@ -125,69 +170,6 @@ export async function listPayoutTypes(db: Tx, { includeInactive = false } = {}):
     .from(payoutTypes)
     .where(includeInactive ? undefined : eq(payoutTypes.active, true))
     .orderBy(asc(payoutTypes.sortOrder), asc(payoutTypes.id));
-}
-
-export interface PayoutTypeInput {
-  name: string;
-  trigger: string;
-  /** Ignored: every payout goes to whoever is on that check or kill (Dustin, 2026-12-21). */
-  recipients?: string;
-  /** Unused (amounts come from the event type and payout pair); kept so older callers still work. */
-  defaultAmount?: number | null;
-}
-
-function cleanPayoutInput(input: PayoutTypeInput) {
-  const name = input.name.replace(/\s+/g, " ").trim();
-  if (!name) throw new UserError("Give the payout a name.");
-  if (name.length > 40) throw new UserError("Keep the name to 40 characters.");
-  if (!(PAYOUT_TRIGGERS as readonly string[]).includes(input.trigger)) throw new UserError("Pick when it pays.");
-  return {
-    name,
-    trigger: input.trigger as PayoutTrigger,
-    recipients: "voice" as PayoutRecipients,
-  };
-}
-
-/** Adds (id null) or changes a payout type. */
-export async function savePayoutType(db: Tx, actor: Actor, guild: GuildLike, id: number | null, input: PayoutTypeInput) {
-  requireValuesEditor(guild, actor);
-  const clean = cleanPayoutInput(input);
-  try {
-    if (id === null) {
-      const [{ n } = { n: 0 }] = await db.select({ n: sql<number>`coalesce(max(${payoutTypes.sortOrder}), 0)::int` }).from(payoutTypes);
-      const [row] = await db.insert(payoutTypes).values({ ...clean, sortOrder: n + 1 }).returning();
-      await recordAudit(db, actor, { type: "dkp", action: "payout_type.added", summary: `${actor.name} added the payout ${clean.name} (${TRIGGER_LABEL[clean.trigger]})`, entityType: "payout_type", entityId: row!.id, after: clean });
-      return row!;
-    }
-    const [before] = await db.select().from(payoutTypes).where(eq(payoutTypes.id, id));
-    if (!before) throw new UserError("That payout no longer exists.");
-    const [row] = await db.update(payoutTypes).set({ ...clean, updatedAt: new Date() }).where(eq(payoutTypes.id, id)).returning();
-    const changed = (Object.keys(clean) as (keyof typeof clean)[]).filter((k) => clean[k] !== before[k]);
-    if (changed.length) {
-      await recordAudit(db, actor, {
-        type: "dkp",
-        action: "payout_type.changed",
-        summary: `${actor.name} changed the payout ${clean.name}: ${changed.map((k) => `${k} ${String(before[k])} → ${String(clean[k])}`).join(", ")}`,
-        entityType: "payout_type",
-        entityId: id,
-        before: Object.fromEntries(changed.map((k) => [k, before[k]])),
-        after: Object.fromEntries(changed.map((k) => [k, clean[k]])),
-      });
-    }
-    return row!;
-  } catch (err) {
-    if (isUniqueViolation(err)) throw new UserError(`There's already a payout called ${clean.name}.`);
-    throw err;
-  }
-}
-
-/** Retires or restores a payout type. Retired ones stop paying at events that start afterwards; past awards stay. */
-export async function setPayoutTypeActive(db: Tx, actor: Actor, guild: GuildLike, id: number, active: boolean) {
-  requireValuesEditor(guild, actor);
-  const [row] = await db.update(payoutTypes).set({ active, updatedAt: new Date() }).where(eq(payoutTypes.id, id)).returning();
-  if (!row) throw new UserError("That payout no longer exists.");
-  await recordAudit(db, actor, { type: "dkp", action: active ? "payout_type.restored" : "payout_type.retired", summary: `${actor.name} ${active ? "restored" : "retired"} the payout ${row.name}`, entityType: "payout_type", entityId: id });
-  return row;
 }
 
 // ---------------------------------------------------------------------------
@@ -437,7 +419,7 @@ export async function attendingCharacters(db: Tx, eventId: number, memberIds: st
 // Kills
 // ---------------------------------------------------------------------------
 
-/** A kill recorded by the bot from /tod or the first item, without the editor check. */
+/** Adds a kill checkpoint, without the editor check (recordKill checks it). */
 export async function insertKill(db: Tx, ev: Pick<EventRow, "id">, mobId: number | null, at = new Date()) {
   const [{ n } = { n: 0 }] = await db
     .select({ n: sql<number>`coalesce(max(${eventTicks.idx}) - ${KILL_IDX_BASE - 1}, 0)::int` })
@@ -518,12 +500,27 @@ export async function removeKill(db: Tx, actor: Actor, guild: GuildLike, tickId:
   });
 }
 
-/** Kills waiting for the bot to read who is in voice. */
+/**
+ * The time of death checkpoint: once per event, when /tod or the first item
+ * records the death of a mob with a spawn variance. The bot reads voice for it
+ * like a kill. Returns the new checkpoint, or null when it already has one.
+ */
+export async function insertTodTick(db: Tx, ev: Pick<EventRow, "id">, mobId: number | null, at = new Date()) {
+  const [tick] = await db
+    .insert(eventTicks)
+    .values({ eventId: ev.id, idx: TOD_IDX, kind: "tod", mobId, takenAt: at, voicePending: true })
+    .onConflictDoNothing()
+    .returning();
+  if (tick) await db.update(events).set({ panelDirtyAt: new Date(), payoutDirtyAt: new Date() }).where(eq(events.id, ev.id));
+  return tick ?? null;
+}
+
+/** Kills (and the time of death) waiting for the bot to read who is in voice. */
 export async function pendingKills(db: Tx, eventId: number) {
   return db
     .select()
     .from(eventTicks)
-    .where(and(eq(eventTicks.eventId, eventId), eq(eventTicks.kind, "kill"), eq(eventTicks.voicePending, true)))
+    .where(and(eq(eventTicks.eventId, eventId), inArray(eventTicks.kind, ["kill", "tod"]), eq(eventTicks.voicePending, true)))
     .orderBy(asc(eventTicks.idx));
 }
 
@@ -599,7 +596,7 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot):
     if (!amount) return;
     for (const memberId of who) want.push({ payoutTypeId, tickId, memberId, characterId: chars.get(memberId)?.id ?? null, amount, label });
   };
-  const timed = ticks.filter((t) => t.kind !== "kill");
+  const timed = ticks.filter((t) => t.kind === "tick");
   const kills = ticks.filter((t) => t.kind === "kill" && !t.voicePending);
   // "No kill" pays once the event is over (closed, or being archived now).
   const over = ev.status === "closed" || ev.status === "archived";
@@ -616,14 +613,13 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot):
       for (const t of kills) pay(p.id, t.id, who(t.id), scaled(t.mobId), t.mobId && mobNames.get(t.mobId) ? `${p.name}: ${mobNames.get(t.mobId)}` : `${p.name} (${checkpointLabel({ idx: t.idx })})`);
     } else if (p.trigger === "tod" && ev.todAt && (ev.todSource === "tod" || ev.todSource === "item")) {
       // Once per event, when /tod or the first item set its time of death (not the rough one from the close).
-      // "In voice" = whoever is on the event mob's first kill, which /tod or the first item records.
-      const k = ticks.find((t) => t.kind === "kill" && (!ev.mobId || t.mobId === ev.mobId));
+      // Whoever is on the time of death checkpoint (in voice when it was recorded, or added since).
+      const k = ticks.find((t) => t.kind === "tod");
       if (k?.voicePending) continue;
       pay(p.id, k?.id ?? null, k ? who(k.id) : everyone, scaled(ev.mobId), p.name);
     } else if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) {
-      // Whoever was on the last checkpoint (everyone, if there were no checkpoints).
-      const last = timed[timed.length - 1];
-      pay(p.id, null, !last ? everyone : (byTick.get(last.id) ?? []), scaled(ev.mobId), p.name);
+      // Single-target raids: everyone who attended (Dustin, 2026-12-21).
+      pay(p.id, null, everyone, scaled(ev.mobId), p.name);
     }
   }
   if (ev.bonusKind === "flat" && ev.bonusValue && ev.bonusValue > 0) pay(null, null, everyone, Math.round(ev.bonusValue), "Event bonus");

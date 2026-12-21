@@ -1,8 +1,6 @@
 import Link from "next/link";
 import {
   featureEnabled,
-  ensureStarterPayoutTypes,
-  listPayoutTypes,
   historyScanStatus,
   listCatalog,
   listClassGroups,
@@ -24,7 +22,6 @@ import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireOfficer } from "@/lib/viewer";
 import { RaidIcon } from "@/components/RaidIcon";
 import { ItemLink } from "@/components/ItemLink";
-import { PayoutTypesSection } from "@/components/PayoutTypes";
 import {
   addClassGroupAction,
   addEntryAction,
@@ -667,8 +664,6 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const tab: Tab = sp.tab === "general" ? "general" : "raids";
   const events = featureEnabled(viewer.guild.settings, "events", viewer.access);
-  const dkp = events && featureEnabled(viewer.guild.settings, "dkp", viewer.access);
-  const payouts = dkp && tab === "raids" ? await scoped(async (db) => (await ensureStarterPayoutTypes(db), listPayoutTypes(db, { includeInactive: true }))) : [];
   const [catalog, groups, types, allMobs] = await scoped((db) =>
     Promise.all([
       listCatalog(db, { includeInactive: true }),
@@ -718,11 +713,6 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
               <Fold title="Event types" count={types.filter((t) => t.active).length}>
                 <EventTypesSection types={types} />
               </Fold>
-              {dkp ? (
-                <Fold title="Payout types" count={payouts.filter((p) => p.active).length}>
-                  <PayoutTypesSection payouts={payouts} />
-                </Fold>
-              ) : null}
               <Fold title="Event roles">
                 <EventRolesSection groups={groups} classList={catalog.classes} />
               </Fold>

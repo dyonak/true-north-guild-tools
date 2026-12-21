@@ -1,5 +1,9 @@
 import {
-  ensureStarterPayoutTypes,
+  ensureFixedPayoutTypes,
+  PAYOUT_DESCRIPTION,
+  PAYOUT_GROUP,
+  PAYOUT_GROUP_LABEL,
+  type PayoutGroup,
   hasTrackingValue,
   listEventTypePayouts,
   listEventTypes,
@@ -17,6 +21,7 @@ import { scoped } from "@/lib/site";
 import { requireDkpValues } from "@/lib/viewer";
 import { MobValueInput } from "@/components/MobValueInput";
 import Link from "next/link";
+import { Fragment } from "react";
 import { saveEventTypePayoutsAction, saveMobValuesAction } from "./actions";
 
 /** A collapsible section, closed until opened (same as Taxonomy). */
@@ -36,45 +41,75 @@ function Fold({ title, count, open, children }: { title: string; count?: number;
 
 function GeneralSection({ types, payouts, applies }: { types: EventType[]; payouts: PayoutType[]; applies: EventTypePayout[] }) {
   if (!types.length) return <p className="muted">No event types yet. Officers add them in Taxonomy &gt; Raids &amp; Events.</p>;
-  if (!payouts.length) return <p className="muted">Add a payout type first, in <Link href="/admin/taxonomy?tab=raids">Taxonomy &gt; Raids &amp; Events</Link>.</p>;
+  const groups = (Object.keys(PAYOUT_GROUP_LABEL) as PayoutGroup[]).map((g) => ({ g, rows: payouts.filter((p) => PAYOUT_GROUP[p.trigger] === g) })).filter((x) => x.rows.length);
+  const mine = (typeId: number) => new Map(applies.filter((a) => a.eventTypeId === typeId).map((a) => [a.payoutTypeId, a.amount]));
+  const byType = new Map(types.map((t) => [t.id, mine(t.id)]));
   return (
     <>
       <p className="muted small">
-        Tick the payouts each event type can pay and set how much each pays (blank = 0). Payout types are defined in{" "}
-        <Link href="/admin/taxonomy?tab=raids">Taxonomy &gt; Raids &amp; Events</Link>. Changes apply to events that start afterwards; running and past events keep the values they started with.
+        Tick the payouts each event type pays and set how much (blank = 0). Each payout pays at a clear point: a time from the event&apos;s
+        start, or a Discord command. Payouts go to whoever is in voice at that point, plus anyone added with My attendance or by an officer
+        (No kill goes to everyone who attended). Changes apply to events that start afterwards; running and past events keep the values they started with.
       </p>
-      {types.map((t) => {
-        const mine = new Map(applies.filter((a) => a.eventTypeId === t.id).map((a) => [a.payoutTypeId, a.amount]));
-        return (
-          <div className="panel" key={t.id}>
-            <ActionForm action={saveEventTypePayoutsAction} keepValues>
-              <input type="hidden" name="typeId" value={t.id} />
-              <h3 style={{ marginTop: 0 }}>{t.name}</h3>
-              <div className="row" style={{ alignItems: "flex-end" }}>
-                {payouts.map((p) => (
-                  <div key={p.id} className="payout-pick">
-                    <label className="check">
-                      <input type="checkbox" name="applies" value={p.id} defaultChecked={mine.has(p.id)} /> {p.name}
-                    </label>
-                    <input
-                      name={`amount.${p.id}`}
-                      type="number"
-                      min={0}
-                      max={100000}
-                      step={1}
-                      defaultValue={mine.get(p.id) ?? ""}
-                      placeholder="0"
-                      aria-label={`${t.name} ${p.name} amount`}
-                      className="num-input"
-                    />
-                  </div>
+      <ActionForm action={saveEventTypePayoutsAction} keepValues>
+        {types.map((t) => (
+          <input key={t.id} type="hidden" name="typeId" value={t.id} />
+        ))}
+        <div className="panel table-scroll">
+          <table className="payout-grid">
+            <thead>
+              <tr>
+                <th>Payout</th>
+                <th>When it pays</th>
+                {types.map((t) => (
+                  <th key={t.id} className="dkp-amount">
+                    {t.name}
+                  </th>
                 ))}
-                <Submit className="secondary small">Save</Submit>
-              </div>
-            </ActionForm>
-          </div>
-        );
-      })}
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map(({ g, rows }) => (
+                <Fragment key={g}>
+                  <tr className="group-row">
+                    <th colSpan={2 + types.length}>{PAYOUT_GROUP_LABEL[g]}</th>
+                  </tr>
+                  {rows.map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        <strong>{p.name}</strong>
+                      </td>
+                      <td className="small">{PAYOUT_DESCRIPTION[p.trigger]}</td>
+                      {types.map((t) => {
+                        const m = byType.get(t.id)!;
+                        return (
+                          <td key={t.id} className="payout-cell">
+                            <label className="check" title={`${t.name} pays ${p.name}`}>
+                              <input type="checkbox" name={`applies.${t.id}`} value={p.id} defaultChecked={m.has(p.id)} aria-label={`${t.name} pays ${p.name}`} />
+                            </label>
+                            <input
+                              name={`amount.${t.id}.${p.id}`}
+                              type="number"
+                              min={0}
+                              max={100000}
+                              step={1}
+                              defaultValue={m.get(p.id) ?? ""}
+                              placeholder="0"
+                              aria-label={`${t.name} ${p.name} amount`}
+                              className="num-input"
+                            />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Submit>Save values</Submit>
+      </ActionForm>
     </>
   );
 }
@@ -83,7 +118,7 @@ function MobCard({ mob, types, payouts, applies, values }: { mob: Mob; types: Ev
   const own = new Map(values.filter((v) => v.mobId === mob.id).map((v) => [`${v.eventTypeId}.${v.payoutTypeId}`, v.amount]));
   const rows = types
     .filter((t) => t.mobSpecific)
-    .map((t) => ({ t, cols: applies.filter((a) => a.eventTypeId === t.id && payouts.has(a.payoutTypeId)).map((a) => ({ p: payouts.get(a.payoutTypeId)!, def: a.amount ?? 0 })) }))
+    .map((t) => ({ t, cols: applies.filter((a) => a.eventTypeId === t.id && payouts.has(a.payoutTypeId)).map((a) => ({ p: payouts.get(a.payoutTypeId)!, def: a.amount ?? 0 })).sort((x, y) => x.p.sortOrder - y.p.sortOrder) }))
     .filter((r) => r.cols.length);
   const tracking = hasTrackingValue(mob);
   const ownCount = own.size + (tracking && mob.trackingPerHour !== null ? 1 : 0);
@@ -124,7 +159,7 @@ function MobCard({ mob, types, payouts, applies, values }: { mob: Mob; types: Ev
                   <td>
                     <div className="row">
                       {cols.map(({ p, def }) => (
-                        <label key={p.id}>
+                        <label key={p.id} title={PAYOUT_DESCRIPTION[p.trigger]}>
                           {p.name}
                           <MobValueInput name={`v.${t.id}.${p.id}`} def={def} own={own.get(`${t.id}.${p.id}`) ?? null} />
                         </label>
@@ -150,7 +185,7 @@ function MobCard({ mob, types, payouts, applies, values }: { mob: Mob; types: Ev
 export default async function DkpValuesPage() {
   const viewer = await requireDkpValues();
   const [payouts, types, applies, values, allMobs] = await scoped(async (db) => {
-    await ensureStarterPayoutTypes(db);
+    await ensureFixedPayoutTypes(db);
     return Promise.all([listPayoutTypes(db, { includeInactive: true }), listEventTypes(db), listEventTypePayouts(db), listMobPayoutValues(db), listMobs(db)]);
   });
   const active = payouts.filter((p) => p.active);
