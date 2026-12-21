@@ -62,3 +62,19 @@ export function addZonedDays(date: Date, days: number, timeZone: string): Date {
   const next = new Date(Date.UTC(p.year, p.month - 1, p.day + days));
   return zonedTimeToUtc(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), p.hour, p.minute, timeZone);
 }
+
+/** True when timeZone is an IANA zone name this runtime knows, such as "America/New_York". */
+export function isTimeZone(timeZone: string | null | undefined): timeZone is string {
+  if (!timeZone) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The zone the person's browser sent with a form, or the fallback when it sent none or an unknown one. */
+export function viewerTimeZone(sent: string | null | undefined, fallback: string): string {
+  return isTimeZone(sent) ? sent : fallback;
+}

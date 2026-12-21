@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { canEditEvent, dkpVisible, eventDkp, listPayoutTypes, TRIGGER_LABEL, amountFor, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
+import { canEditEvent, dkpVisible, eventDkp, listPayoutTypes, TRIGGER_LABEL, amountFor, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
+import { LocalTime } from "@/components/LocalTime";
 import { discordChannelUrl, discordServerInfo } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
 import { requireEventCreator } from "@/lib/viewer";
@@ -42,7 +43,6 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const [dkp, payoutTypes] = showDkp ? await scoped((db) => Promise.all([eventDkp(db, ev), listPayoutTypes(db)])) : [null, []];
   const kills = view.ticks.filter((t) => t.kind === "kill");
   const by = signupsByRole(view);
-  const local = toZonedInputs(ev.startAt, guild.timezone);
   const open = ev.status === "scheduled" || ev.status === "live" || ev.status === "closed";
   const isOfficer = access.isOfficer;
   const groupName = (gid: number | null) => view.groups.find((g) => g.id === gid)?.name ?? "No role";
@@ -65,7 +65,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       </h1>
       {sp.created ? <p className="msg ok">Event created. The bot makes its Discord channel within a minute.</p> : null}
       <p>
-        {formatDateTime(ev.startAt, guild.timezone)} ({guild.timezone})
+        <LocalTime iso={ev.startAt.toISOString()} />
         {mob ? (
           <>
             {" · Mob: "}
@@ -505,7 +505,6 @@ export default async function EventPage({ params, searchParams }: { params: Prom
             mode="edit"
             inSeries={!!ev.seriesId && view.seriesActive}
             started={ev.status !== "scheduled"}
-            timezone={guild.timezone}
             types={types}
             mobs={mobs.filter((m) => m.kind === "raid" && (m.active || m.id === ev.mobId))}
             groups={groups}
@@ -518,8 +517,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
               mobId: ev.mobId,
               title: ev.title,
               description: ev.description ?? "",
-              date: local.date,
-              time: local.time,
+              startAt: ev.startAt.toISOString(),
               voiceChannelId: ev.voiceChannelId,
               roleSlots: view.slots,
               signupCap: ev.signupCap,

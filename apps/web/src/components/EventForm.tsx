@@ -1,5 +1,6 @@
 import type { ClassGroup, EventType, Mob, RoleSlot } from "@tn/core";
 import { ActionForm, Submit, type ActionState } from "./ActionForm";
+import { LocalDateTimeFields } from "./LocalTime";
 import { EventRoles, type CustomRoleValue } from "./RoleBoard";
 
 export interface EventFormValues {
@@ -8,8 +9,8 @@ export interface EventFormValues {
   mobId: number | null;
   title: string;
   description: string;
-  date: string;
-  time: string;
+  /** The start as an ISO instant, or null for a new event (tomorrow at 8 PM local). */
+  startAt: string | null;
   voiceChannelId: string | null;
   roleSlots: RoleSlot[];
   signupCap: number | null;
@@ -21,7 +22,7 @@ export interface EventFormValues {
   imageId: number | null;
 }
 
-/** Create or edit an event. Times are entered in the guild's time zone. */
+/** Create or edit an event. Times are entered in the person's own (browser) time zone. */
 export function EventForm({
   action,
   values,
@@ -30,7 +31,6 @@ export function EventForm({
   groups,
   classList,
   voiceChannels,
-  timezone,
   mode,
   inSeries = false,
   started = false,
@@ -43,7 +43,6 @@ export function EventForm({
   groups: ClassGroup[];
   classList: { id: number; name: string; groupId?: number | null }[];
   voiceChannels: { id: string; name: string }[] | null;
-  timezone: string;
   mode: "create" | "edit";
   inSeries?: boolean;
   started?: boolean;
@@ -97,26 +96,7 @@ export function EventForm({
           </label>
         </div>
         <div className="row">
-          <label>
-            Date
-            <input
-              name="date"
-              type="date"
-              defaultValue={values.date}
-              required
-              readOnly={started}
-            />
-          </label>
-          <label>
-            Start time ({timezone})
-            <input
-              name="time"
-              type="time"
-              defaultValue={values.time}
-              required
-              readOnly={started}
-            />
-          </label>
+          <LocalDateTimeFields startAt={values.startAt} readOnly={started} />
           <label>
             Voice channel (for attendance)
             {voiceChannels ? (
