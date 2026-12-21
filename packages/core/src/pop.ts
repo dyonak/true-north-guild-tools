@@ -68,7 +68,7 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
 }
 
 /**
- * The Timers page's Edit timer: sets a mob's last time of death to a date and
+ * Edit timer (Events tab, Timers section): sets a mob's last time of death to a date and
  * time (not in the future, at most 14 days back). Same effect as /tod. Anyone
  * the mob timers feature is on for, like /tod.
  */
@@ -80,7 +80,7 @@ export async function setMobTod(db: Tx, actor: Actor, guild: GuildLike, mobId: n
   if (at.getTime() < Date.now() - MAX_TOD_MINUTES_AGO * 60_000) throw new UserError("The time of death can be at most 14 days ago.");
   const [mob] = await db.select().from(mobs).where(and(eq(mobs.id, mobId), eq(mobs.active, true), eq(mobs.kind, "raid")));
   if (!mob) throw new UserError("That mob no longer exists.");
-  return applyTod(db, actor, guild, mob, at, " on the Timers page");
+  return applyTod(db, actor, guild, mob, at, " on the website");
 }
 
 /** Records a death at `at`: the mob's timer, its trackers, and its open raid event. */

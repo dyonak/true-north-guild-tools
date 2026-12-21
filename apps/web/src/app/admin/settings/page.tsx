@@ -304,7 +304,7 @@ export default async function SettingsPage() {
                   </option>
                 ))}
               </select>
-              <span className="muted small">Timers page, the timers channel board, and /track</span>
+              <span className="muted small">Timers on the Events tab, the timers channel board, and /track</span>
             </label>
           </div>
         </div>

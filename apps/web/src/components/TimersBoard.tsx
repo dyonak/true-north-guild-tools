@@ -122,7 +122,7 @@ const LABEL: Record<TimerView["status"], string> = {
 // time text carries suppressHydrationWarning.
 
 /**
- * The Timers page board. Countdowns tick every 15 seconds in the browser;
+ * The Timers board on the Events tab. Countdowns tick every 15 seconds in the browser;
  * the page reloads its data every minute, and right away when a countdown
  * runs out (a window opening or closing changes the order).
  */

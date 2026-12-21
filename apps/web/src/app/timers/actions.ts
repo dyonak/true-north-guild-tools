@@ -14,5 +14,5 @@ export async function setTodAction(_: ActionState, fd: FormData): Promise<Action
     if (!raw) throw new UserError("Pick a date and time.");
     const r = await scoped((db) => setMobTod(db, v.actor, v.guild, mobId, new Date(raw)));
     return `Saved ${r.mob.name}'s time of death.`;
-  }, ["/timers"]);
+  }, ["/schedule"]);
 }
