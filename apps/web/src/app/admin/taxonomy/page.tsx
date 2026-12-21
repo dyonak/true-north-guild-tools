@@ -305,7 +305,8 @@ function EventTypeForm({ type }: { type?: EventType }) {
       </div>
       <label>
         Link to Mob
-        <select name="mobLink" defaultValue={type ? mobLinkOf(type) : "none"}>
+        {/* Keyed on the saved value so the box shows it after a save (the form otherwise keeps its first default). */}
+        <select key={type ? mobLinkOf(type) : "new"} name="mobLink" defaultValue={type ? mobLinkOf(type) : "none"}>
           {MOB_LINKS.map((l) => (
             <option key={l} value={l}>
               {MOB_LINK_LABEL[l]}
