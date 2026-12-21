@@ -250,10 +250,11 @@ export async function startTracking(db: Tx, actor: Actor, guild: GuildLike, mobN
     .onConflictDoNothing()
     .returning();
   if (!session) throw new UserError("You're already tracking a mob. Use /track stop first.");
+  // Tracking is audited as DKP: start (the clock starts), stop (time and payout worked out), then the payment.
   await recordAudit(db, actor, {
-    type: "event",
+    type: "dkp",
     action: "tracking.start",
-    summary: `${actor.name} started tracking ${mob.name}`,
+    summary: `${actor.name} started tracking ${mob.name} (clock started)`,
     entityType: "tracking_session",
     entityId: session.id,
     after: { mobId: mob.id },
@@ -307,20 +308,21 @@ async function closeSession(db: Tx, actor: Actor, guild: GuildLike, sessionId: n
       .where(eq(trackingSessions.id, sessionId));
     const who = s.memberName ?? s.session.memberId;
     const minutes = Math.max(0, Math.floor(ms / 60_000));
+    const payoutText = amount === null ? "" : `: ${formatSpan(ms)} × ${s.perHour ?? 0}/hour = ${amount} DKP`;
     await recordAudit(tx, actor, {
-      type: "event",
+      type: "dkp",
       action: "tracking.stop",
-      summary: `${who} ${CLOSE_TEXT[reason]} ${s.mobName} after ${formatSpan(ms)}${reason === "officer" ? ` (${actor.name})` : ""}`,
+      summary: `${who} ${CLOSE_TEXT[reason]} ${s.mobName} after ${formatSpan(ms)}${reason === "officer" ? ` (${actor.name})` : ""}${payoutText}`,
       entityType: "tracking_session",
       entityId: sessionId,
-      after: { mobId: s.session.mobId, minutes, reason },
+      after: { mobId: s.session.mobId, minutes, reason, perHour: s.perHour, payout: amount },
     });
     if (amount) {
       const rows = await tx
         .insert(dkpLedger)
         .values({ memberId: s.session.memberId, characterId: lead?.id ?? null, amount, reason: "tracking", trackingSessionId: sessionId, label: `Tracking: ${s.mobName}`, note: formatSpan(ms), createdBy: actor.discordId })
         .returning();
-      await auditLedgerRows(tx, actor, rows, { action: "dkp.tracking", context: `Tracking ${s.mobName}` });
+      await auditLedgerRows(tx, actor, rows, { action: "dkp.tracking_paid", context: `Tracking ${s.mobName} paid` });
     }
     return { sessionId, memberId: s.session.memberId, memberName: who, mobName: s.mobName, ms, amount, characterName: lead?.name ?? null };
   });

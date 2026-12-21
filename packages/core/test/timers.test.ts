@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { dkpLedger, events, members, mobs, trackingSessions, type Db } from "@tn/db";
+import { auditLog, dkpLedger, events, members, mobs, trackingSessions, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   closeOverdueTracking,
@@ -150,6 +150,9 @@ describe("tracking", () => {
     const [row] = await db.select().from(dkpLedger);
     expect(row).toMatchObject({ memberId: A, characterId: ids.annMain, amount: 9, reason: "tracking", label: "Tracking: Zladen" });
     await expect(stopTracking(db, a, on, null)).rejects.toThrow(/aren't tracking/);
+    const audits = await db.select().from(auditLog).where(eq(auditLog.type, "dkp")).orderBy(auditLog.id);
+    expect(audits.map((x) => x.action).slice(-3)).toEqual(["tracking.start", "tracking.stop", "dkp.tracking_paid"]);
+    expect(audits.at(-2)!.summary).toContain("= 9 DKP");
   });
 
   it("only officers stop someone else", async () => {
