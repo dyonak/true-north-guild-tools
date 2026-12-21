@@ -46,10 +46,12 @@ export function PayoutTypesSection({ payouts }: { payouts: PayoutType[] }) {
         </ActionForm>
         <p className="muted small">
           A payout is something an event can pay for. <strong>Kill</strong> pays for each kill recorded at the event (/event kill, /tod for
-          the event&apos;s mob, or the first item). <strong>No kill</strong> pays when the event closes without a kill.{" "}
+          the event&apos;s mob, or the first item), at the value of the mob that died. <strong>Time of death</strong> pays once per event, when
+          /tod or the first item sets the event&apos;s time of death (so a type usually uses Kill or Time of death, not both). <strong>No kill</strong> pays when the event closes without a kill.{" "}
           <strong>On time</strong> and <strong>Each hourly check</strong> pay at those voice checks. <strong>Manual</strong> payouts are given
-          by an officer from the event page. How much each pays is set per event type (and per raid mob) in Admin &gt; DKP Values. &ldquo;In voice at that moment&rdquo; pays whoever is on that check or kill (people can fix
-          their own with My attendance); &ldquo;Everyone who attended&rdquo; pays everyone on any of the event&apos;s checks. Points always go
+          by an officer from the event page. How much each pays is set per event type (and per raid mob) in Admin &gt; DKP Values. &ldquo;Everyone in voice or manually added at this trigger&rdquo; pays whoever is on that check or kill (in voice when the
+          bot read it, or added with My attendance or by an officer); &ldquo;Everyone at any DKP award trigger for this event&rdquo; pays everyone on any of the
+          event&apos;s checks or kills. Points always go
           to the character the member signed up with, or their highest-level character.
         </p>
       </div>

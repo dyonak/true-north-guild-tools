@@ -54,6 +54,7 @@ export type PayoutType = typeof payoutTypes.$inferSelect;
 
 export const TRIGGER_LABEL: Record<PayoutTrigger, string> = {
   kill: "Kill",
+  tod: "Time of death (/tod or first item)",
   no_kill: "No kill (at close)",
   on_time: "On time check",
   hourly: "Each hourly check",
@@ -61,8 +62,8 @@ export const TRIGGER_LABEL: Record<PayoutTrigger, string> = {
 };
 
 export const RECIPIENTS_LABEL: Record<PayoutRecipients, string> = {
-  voice: "In voice at that moment",
-  attendees: "Everyone who attended",
+  voice: "Everyone in voice or manually added at this trigger",
+  attendees: "Everyone at any DKP award trigger for this event",
 };
 
 /** Largest amount a value or a single award can be. */
@@ -612,6 +613,12 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot):
       for (const t of timed.filter((x) => x.idx >= 1)) pay(p.id, t.id, who(t.id), scaled(ev.mobId), `${p.name}: ${checkpointLabel({ idx: t.idx })}`);
     } else if (p.trigger === "kill") {
       for (const t of kills) pay(p.id, t.id, who(t.id), scaled(t.mobId), t.mobId && mobNames.get(t.mobId) ? `${p.name}: ${mobNames.get(t.mobId)}` : `${p.name} (${checkpointLabel({ idx: t.idx })})`);
+    } else if (p.trigger === "tod" && ev.todAt && (ev.todSource === "tod" || ev.todSource === "item")) {
+      // Once per event, when /tod or the first item set its time of death (not the rough one from the close).
+      // "In voice" = whoever is on the event mob's first kill, which /tod or the first item records.
+      const k = ticks.find((t) => t.kind === "kill" && (!ev.mobId || t.mobId === ev.mobId));
+      if (k?.voicePending) continue;
+      pay(p.id, k?.id ?? null, k ? who(k.id) : everyone, scaled(ev.mobId), p.name);
     } else if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) {
       // Whoever was on the last checkpoint (or everyone who attended).
       const last = timed[timed.length - 1];

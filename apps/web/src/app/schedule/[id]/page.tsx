@@ -446,7 +446,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                   <label>
                     To
                     <select name="who" defaultValue="attendees">
-                      <option value="attendees">Everyone who attended</option>
+                      <option value="attendees">Everyone at any DKP award trigger for this event</option>
                       <option value="chosen">The people picked below</option>
                     </select>
                   </label>

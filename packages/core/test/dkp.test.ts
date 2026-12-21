@@ -260,6 +260,27 @@ describe("event awards", () => {
     await expect(recordKill(db, officer, on, ev, "Goblin")).rejects.toThrow(/no mob called/);
   });
 
+  it("pays Time of death once, when /tod or the first item sets it, to whoever is on that kill", async () => {
+    await values();
+    const tod = await savePayoutType(db, officer, on, null, { name: "TOD", trigger: "tod", recipients: "voice" });
+    const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
+    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: tod.id, amount: 7 }, { payoutTypeId: p["On time"]!, amount: 1 }]);
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A, B], 2);
+    const preview = async () => (await eventDkp(db, (await getEvent(db, ev.id))!)).totals.map((t) => [t.characterName, t.total]);
+    expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 1]]);
+    await recordTod(db, b, on, "Zladen");
+    // Voice not read yet: nothing for TOD.
+    expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 1]]);
+    const [k] = await pendingKills(db, ev.id);
+    await recordKillVoice(db, k!.id, [B], false);
+    expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 8]]);
+    // A second /tod or another kill doesn't pay it again.
+    await recordTod(db, a, on, "Zladen");
+    await recordKill(db, officer, on, (await getEvent(db, ev.id))!);
+    expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 8]]);
+  });
+
   it("does nothing while the feature is off", async () => {
     await values();
     const ev = await liveEvent();
