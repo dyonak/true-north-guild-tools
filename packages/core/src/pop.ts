@@ -6,6 +6,7 @@ import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import type { EventRow } from "./events";
 import { featureEnabled, featureInTesting } from "./guild-settings";
+import { closeTrackingForMob } from "./timers";
 
 type GuildLike = { settings: Pick<GuildSettings, "features"> };
 
@@ -64,7 +65,9 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
   const mob = await mobByName(db, mobName);
   if (mob.respawnMinutes === null) throw new UserError(`${mob.name} has no respawn time, so it has no timer. Officers set one in Admin > Taxonomy > Mobs.`);
   const at = new Date(Date.now() - minutesAgo * 60_000);
-  await db.update(mobs).set({ lastDeathAt: at, lastDeathBy: actor.discordId, isUp: false, updatedAt: new Date() }).where(eq(mobs.id, mob.id));
+  await db.update(mobs).set({ lastDeathAt: at, lastDeathBy: actor.discordId, isUp: false, upAt: null, updatedAt: new Date() }).where(eq(mobs.id, mob.id));
+  // Anyone still tracking it stops here: it died.
+  const trackingClosed = await closeTrackingForMob(db, actor, guild, mob.id, "tod");
   const ev = await openMobEvent(db, mob.id);
   // A death from well before the event began belongs to an earlier spawn.
   const forEvent = ev && ev.startAt.getTime() <= at.getTime() + 60 * 60_000 ? ev : undefined;
@@ -80,7 +83,7 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
     before: { lastDeathAt: mob.lastDeathAt?.toISOString() ?? null },
     after: { lastDeathAt: at.toISOString(), eventId: forEvent?.id ?? null },
   });
-  return { mob, at, event: forEvent ?? null, killRecorded: !!killed };
+  return { mob, at, event: forEvent ?? null, killRecorded: !!killed, trackingClosed };
 }
 
 /**
@@ -102,7 +105,7 @@ export async function inferTod(db: Tx, ev: EventRow, source: Exclude<TodSource, 
   // The mob's timer moves too, unless someone entered a later death since the event began.
   await db
     .update(mobs)
-    .set({ lastDeathAt: at, isUp: false, updatedAt: new Date() })
+    .set({ lastDeathAt: at, isUp: false, upAt: null, updatedAt: new Date() })
     .where(and(eq(mobs.id, ev.mobId), or(isNull(mobs.lastDeathAt), lt(mobs.lastDeathAt, ev.startAt))));
   await recordAudit(db, SYSTEM_ACTOR, {
     type: "event",
@@ -134,7 +137,13 @@ async function popEventType(db: Tx) {
 export async function popMob(db: Tx, actor: Actor, guild: GuildLike, mobName: string, batphone: boolean) {
   requireMember(guild, actor);
   const mob = await mobByName(db, mobName);
-  await db.update(mobs).set({ isUp: true, updatedAt: new Date() }).where(eq(mobs.id, mob.id));
+  // Popped stays until a time of death is recorded; a second /pop keeps the first time.
+  await db
+    .update(mobs)
+    .set({ isUp: true, upAt: mob.isUp && mob.upAt ? mob.upAt : new Date(), updatedAt: new Date() })
+    .where(eq(mobs.id, mob.id));
+  // The trackers found it: their sessions end now.
+  const trackingClosed = await closeTrackingForMob(db, actor, guild, mob.id, "popped");
   let event: EventRow | null = null;
   let existing = false;
   if (batphone) {
@@ -172,7 +181,7 @@ export async function popMob(db: Tx, actor: Actor, guild: GuildLike, mobName: st
     entityType: event ? "event" : "mob",
     entityId: event?.id ?? mob.id,
   });
-  return { mob, event, existing, testMode: event?.testMode ?? featureInTesting(guild.settings, "events") };
+  return { mob, event, existing, trackingClosed, testMode: event?.testMode ?? featureInTesting(guild.settings, "events") };
 }
 
 /** /batphone and /pop's batphone: audited like every other action. */

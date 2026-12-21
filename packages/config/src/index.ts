@@ -41,7 +41,7 @@ const rolesSchema = z
 /** Rollout levels for a feature switch, narrowest first. */
 export const FEATURE_LEVELS = ["off", "admins", "officers", "everyone"] as const;
 export type FeatureLevel = (typeof FEATURE_LEVELS)[number];
-export const FEATURES = ["events", "itemScraping", "items", "dkp"] as const;
+export const FEATURES = ["events", "itemScraping", "items", "dkp", "timers"] as const;
 export type Feature = (typeof FEATURES)[number];
 
 const featuresSchema = z
@@ -53,6 +53,8 @@ const featuresSchema = z
     items: z.enum(FEATURE_LEVELS).default("off"),
     /** Points: payout values, awards at events, item costs, and balances on the roster. */
     dkp: z.enum(FEATURE_LEVELS).default("off"),
+    /** Mob timers: the Timers page, the timers channel board, and /track. */
+    timers: z.enum(FEATURE_LEVELS).default("off"),
   })
   .prefault({});
 

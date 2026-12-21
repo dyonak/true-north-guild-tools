@@ -295,6 +295,17 @@ export default async function SettingsPage() {
                 ))}
               </select>
             </label>
+            <label>
+              Mob timers
+              <select name="feature.timers" defaultValue={s.features.timers}>
+                {FEATURE_LEVELS.map((l) => (
+                  <option key={l} value={l}>
+                    {FEATURE_LEVEL_LABEL[l]}
+                  </option>
+                ))}
+              </select>
+              <span className="muted small">Timers page, the timers channel board, and /track</span>
+            </label>
           </div>
         </div>
 

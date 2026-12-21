@@ -100,6 +100,13 @@ export async function requireItems(): Promise<Viewer> {
   return v;
 }
 
+/** Members with the mob timers feature on for them: the Timers tab. */
+export async function requireTimers(): Promise<Viewer> {
+  const v = await requireMember();
+  if (!featureEnabled(v.guild.settings, "timers", v.access)) redirect("/");
+  return v;
+}
+
 /** Officers with the points feature on for them: the DKP Values tab. */
 export async function requireDkpValues(): Promise<Viewer> {
   const v = await requireOfficer();

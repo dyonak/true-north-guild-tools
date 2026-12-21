@@ -16,6 +16,8 @@ export interface GuideCommand {
   events?: boolean;
   /** Only shown to people who have the points feature. */
   dkp?: boolean;
+  /** Only shown to people who have the mob timers feature. */
+  timers?: boolean;
   /** Extra sentence for people who have the points feature (kept out of view until it's announced). */
   dkpNote?: string;
 }
@@ -62,6 +64,20 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         example: "/tod mob:Lord Ga'Duuz minutes_ago:5",
         note: "If nobody records one, the first item added with /event item add sets it, or else the time the event closed (marked as rough).",
         events: true,
+      },
+      {
+        command: "/track start",
+        what: "Start tracking a mob's spawn window. Only mobs with a respawn variance are listed, and only while the window is open (or no time of death is known). You track one mob at a time.",
+        example: "/track start mob:Lord Ga'Duuz",
+        note: "Tracking stops on its own when the mob pops, when a time of death is recorded, or after 12 hours.",
+        dkpNote: "Each session earns the mob's Tracking DKP per hour, rounded down.",
+        timers: true,
+      },
+      {
+        command: "/track stop",
+        what: "Stop tracking. Officers can pick someone who's tracking to stop theirs.",
+        example: "/track stop",
+        timers: true,
       },
       {
         command: "/batphone",
@@ -197,11 +213,11 @@ export const COMMAND_GUIDE: GuideCategory[] = [
 ];
 
 /** The guide as one viewer sees it: event-only entries drop out when events are off for them, and empty categories go. */
-export function commandGuideFor(showEvents: boolean, showDkp = false): GuideCategory[] {
+export function commandGuideFor(showEvents: boolean, showDkp = false, showTimers = false): GuideCategory[] {
   return COMMAND_GUIDE.map((c) => ({
     ...c,
     commands: c.commands
-      .filter((cmd) => (showEvents || !cmd.events) && (showDkp || !cmd.dkp))
-      .map(({ dkpNote, dkp: _dkp, ...cmd }) => (showDkp && dkpNote ? { ...cmd, note: [cmd.note, dkpNote].filter(Boolean).join(" ") } : cmd)),
+      .filter((cmd) => (showEvents || !cmd.events) && (showDkp || !cmd.dkp) && (showTimers || !cmd.timers))
+      .map(({ dkpNote, dkp: _dkp, timers: _timers, ...cmd }) => (showDkp && dkpNote ? { ...cmd, note: [cmd.note, dkpNote].filter(Boolean).join(" ") } : cmd)),
   })).filter((c) => c.commands.length > 0);
 }

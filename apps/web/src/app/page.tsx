@@ -138,7 +138,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<SP>
           {noRace?.value ? <p className="muted small pie-note">{noRace.value} without a race not shown.</p> : null}
         </div>
       </div>
-      <DiscordGuide showEvents={featureEnabled(guild.settings, "events", viewer.access)} showDkp={featureEnabled(guild.settings, "dkp", viewer.access)} />
+      <DiscordGuide showEvents={featureEnabled(guild.settings, "events", viewer.access)} showDkp={featureEnabled(guild.settings, "dkp", viewer.access)} showTimers={featureEnabled(guild.settings, "timers", viewer.access)} />
     </>
   );
 }
