@@ -63,8 +63,29 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
   requireMember(guild, actor);
   if (!Number.isInteger(minutesAgo) || minutesAgo < 0 || minutesAgo > MAX_TOD_MINUTES_AGO) throw new UserError(`The time of death can be at most 14 days (${MAX_TOD_MINUTES_AGO} minutes) ago.`);
   const mob = await mobByName(db, mobName);
-  if (mob.respawnMinutes === null) throw new UserError(`${mob.name} has no respawn time, so it has no timer. Officers set one in Admin > Taxonomy > Mobs.`);
   const at = new Date(Date.now() - minutesAgo * 60_000);
+  return applyTod(db, actor, guild, mob, at, minutesAgo ? ` (${formatSpan(minutesAgo * 60_000)} ago)` : "");
+}
+
+/**
+ * The Timers page's Edit timer: sets a mob's last time of death to a date and
+ * time (not in the future, at most 14 days back). Same effect as /tod. Anyone
+ * the mob timers feature is on for, like /tod.
+ */
+export async function setMobTod(db: Tx, actor: Actor, guild: GuildLike, mobId: number, at: Date) {
+  if (!featureEnabled(guild.settings, "timers", actor.access)) throw new PermissionError("Mob timers aren't turned on for you yet.");
+  if (!actor.access?.isGuildMember) throw new PermissionError("Only guild applicants and members can use this.");
+  if (Number.isNaN(at.getTime())) throw new UserError("Pick a date and time.");
+  if (at.getTime() > Date.now() + 60_000) throw new UserError("The time of death can't be in the future.");
+  if (at.getTime() < Date.now() - MAX_TOD_MINUTES_AGO * 60_000) throw new UserError("The time of death can be at most 14 days ago.");
+  const [mob] = await db.select().from(mobs).where(and(eq(mobs.id, mobId), eq(mobs.active, true), eq(mobs.kind, "raid")));
+  if (!mob) throw new UserError("That mob no longer exists.");
+  return applyTod(db, actor, guild, mob, at, " on the Timers page");
+}
+
+/** Records a death at `at`: the mob's timer, its trackers, and its open raid event. */
+async function applyTod(db: Tx, actor: Actor, guild: GuildLike, mob: typeof mobs.$inferSelect, at: Date, how: string) {
+  if (mob.respawnMinutes === null) throw new UserError(`${mob.name} has no respawn time, so it has no timer. Officers set one in Admin > Taxonomy > Mobs.`);
   await db.update(mobs).set({ lastDeathAt: at, lastDeathBy: actor.discordId, isUp: false, upAt: null, updatedAt: new Date() }).where(eq(mobs.id, mob.id));
   // Anyone still tracking it stops here: it died.
   const trackingClosed = await closeTrackingForMob(db, actor, guild, mob.id, "tod");
@@ -77,7 +98,7 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
   await recordAudit(db, actor, {
     type: "event",
     action: "mob.tod",
-    summary: `${actor.name} recorded ${mob.name}'s time of death${minutesAgo ? ` (${formatSpan(minutesAgo * 60_000)} ago)` : ""}`,
+    summary: `${actor.name} recorded ${mob.name}'s time of death${how}`,
     entityType: "mob",
     entityId: mob.id,
     before: { lastDeathAt: mob.lastDeathAt?.toISOString() ?? null },

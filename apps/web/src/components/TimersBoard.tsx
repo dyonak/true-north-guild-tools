@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export interface TimerView {
@@ -13,6 +13,68 @@ export interface TimerView {
   upAt: string | null;
   lastDeathAt: string | null;
   trackers: { name: string; since: string }[];
+}
+
+export interface ActionState {
+  ok?: string;
+  error?: string;
+  at?: number;
+}
+type Action = (prev: ActionState, fd: FormData) => Promise<ActionState>;
+
+/** A Date as the value of a datetime-local input, in the browser's time zone. */
+function toLocalInput(d: Date) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * Edit timer: a modal with a date and time picker (the viewer's local time)
+ * that sets the mob's last time of death.
+ */
+function EditTimer({ mobId, mob, lastDeathAt, action }: { mobId: number; mob: string; lastDeathAt: string | null; action: Action }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [value, setValue] = useState("");
+  const [state, formAction, pending] = useActionState(action, {});
+  useEffect(() => {
+    if (state.ok) dialog.current?.close();
+  }, [state.at, state.ok]);
+  const open = () => {
+    setValue(toLocalInput(lastDeathAt ? new Date(lastDeathAt) : new Date()));
+    dialog.current?.showModal();
+  };
+  // The picker's value is local time; the server gets it as an exact moment.
+  const iso = value ? new Date(value).toISOString() : "";
+  return (
+    <>
+      <button type="button" className="secondary small timer-edit" onClick={open}>
+        Edit timer
+      </button>
+      <dialog ref={dialog} className="modal">
+        <form action={formAction}>
+          <h3 style={{ marginTop: 0 }}>{mob}: time of death</h3>
+          <input type="hidden" name="mobId" value={mobId} />
+          <input type="hidden" name="at" value={iso} />
+          <label>
+            Last time of death (your local time)
+            <input type="datetime-local" value={value} max={value ? toLocalInput(new Date()) : undefined} onChange={(e) => setValue(e.target.value)} required />
+          </label>
+          <p className="muted small">Same as /tod: the timer restarts from this time, and anyone tracking it stops.</p>
+          {state.error ? <p className="msg error">{state.error}</p> : null}
+          <div className="modal-actions">
+            <button type="button" className="secondary small" onClick={() => setValue(toLocalInput(new Date()))}>
+              Now
+            </button>
+            <span className="spacer" />
+            <button type="button" className="secondary" onClick={() => dialog.current?.close()}>
+              Cancel
+            </button>
+            <button disabled={pending || !value}>{pending ? "Saving…" : "Save"}</button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
 }
 
 export interface BoardEventView {
@@ -64,7 +126,7 @@ const LABEL: Record<TimerView["status"], string> = {
  * the page reloads its data every minute, and right away when a countdown
  * runs out (a window opening or closing changes the order).
  */
-export function TimersBoard({ timers, events, now: serverNow }: { timers: TimerView[]; events: BoardEventView[]; now: string }) {
+export function TimersBoard({ timers, events, now: serverNow, setTod }: { timers: TimerView[]; events: BoardEventView[]; now: string; setTod: Action }) {
   const router = useRouter();
   const [now, setNow] = useState(() => new Date(serverNow).getTime());
   const [mounted, setMounted] = useState(false);
@@ -125,6 +187,7 @@ export function TimersBoard({ timers, events, now: serverNow }: { timers: TimerV
                   <span className={`timer-status s-${t.status}`}>{LABEL[t.status]}</span>
                   <span className="timer-name">{t.name}</span>
                   <span className="timer-detail" suppressHydrationWarning>{detail(t)}</span>
+                  <EditTimer mobId={t.id} mob={t.name} lastDeathAt={t.lastDeathAt} action={setTod} />
                 </div>
                 {t.trackers.length ? (
                   <div className="timer-sub small" suppressHydrationWarning>

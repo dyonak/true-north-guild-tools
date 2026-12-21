@@ -2,6 +2,7 @@ import { boardIncludesTests, loadTimerBoard, TIMER_EVENT_DAYS, TRACKING_MAX_HOUR
 import { TimersBoard, type BoardEventView, type TimerView } from "@/components/TimersBoard";
 import { scoped } from "@/lib/site";
 import { requireTimers } from "@/lib/viewer";
+import { setTodAction } from "./actions";
 
 export const metadata = { title: "Timers" };
 
@@ -26,10 +27,10 @@ export default async function TimersPage() {
       <h1>Timers</h1>
       <p className="muted">
         World mob timers and the next {TIMER_EVENT_DAYS} days of events, in your own time zone. The same board is kept in the
-        Discord timers channel and updated every minute. Track a mob&apos;s window with <code>/track start</code>; tracking stops
+        Discord timers channel and updated every minute. Use Edit timer to set a mob&apos;s last time of death. Track a mob&apos;s window with <code>/track start</code>; tracking stops
         when the mob pops, a time of death is recorded, or after {TRACKING_MAX_HOURS} hours.
       </p>
-      <TimersBoard timers={timers} events={events} now={board.now.toISOString()} />
+      <TimersBoard timers={timers} events={events} now={board.now.toISOString()} setTod={setTodAction} />
     </>
   );
 }

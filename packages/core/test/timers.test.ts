@@ -16,6 +16,7 @@ import {
   popMob,
   recordTod,
   saveMobTracking,
+  setMobTod,
   sortTimers,
   startTracking,
   stopTracking,
@@ -188,6 +189,19 @@ describe("tracking", () => {
     expect(await claimTrackingNotice(db, notices[0]!.id)).toBe(true);
     expect(await claimTrackingNotice(db, notices[0]!.id)).toBe(false);
     expect(await pendingTrackingNotices(db)).toHaveLength(0);
+  });
+
+  it("Edit timer sets the time of death like /tod (not future, at most 14 days back)", async () => {
+    await startTracking(db, a, on, "Zladen");
+    await popMob(db, b, on, "Zladen", false);
+    const at = new Date(Date.now() - 3 * 86_400_000);
+    await expect(setMobTod(db, a, timersOff, ids.zladen!, at)).rejects.toThrow(/aren't turned on/);
+    await expect(setMobTod(db, a, on, ids.zladen!, new Date(Date.now() + 3 * H))).rejects.toThrow(/future/);
+    await expect(setMobTod(db, a, on, ids.zladen!, new Date(Date.now() - 15 * 86_400_000))).rejects.toThrow(/14 days/);
+    await setMobTod(db, a, on, ids.zladen!, at);
+    const [m] = await db.select().from(mobs).where(eq(mobs.id, ids.zladen!));
+    expect(m).toMatchObject({ isUp: false, upAt: null, lastDeathBy: A });
+    expect(m!.lastDeathAt!.getTime()).toBe(at.getTime());
   });
 
   it("writes no points while points are off, and closes sessions past the limit", async () => {
