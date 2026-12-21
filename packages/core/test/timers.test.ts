@@ -98,8 +98,8 @@ describe("mob timer status", () => {
     const timers = [mobTimer(mob({ id: 9, name: "Zladen", lastDeathAt: ago(8) }), now), mobTimer(mob({ id: 10, name: "Vox", lastDeathAt: ago(10.5) }), now)];
     const lines = timerLines({ timers, trackers: [{ sessionId: 1, memberId: A, name: "Ann", mobId: 10, mobName: "Vox", since: ago(0.2) }], now });
     expect(lines[0]).toContain("Window opens <t:");
-    expect(lines[0]).toContain("in 1h");
-    expect(lines[1]).toContain("**In window** · 30m left");
+    expect(lines[0]).toContain(`<t:${Math.floor((now.getTime() + H) / 1000)}:R>`);
+    expect(lines[1]).toContain(`**In window** · closes <t:${Math.floor((now.getTime() + 0.5 * H) / 1000)}:R>`);
     expect(lines[2]).toBe(`-# 👁️ Tracking: <@${A}>`);
     expect(fitLines(["a".repeat(30), "b".repeat(30), "c".repeat(30)], "none", 70)).toBe(`${"a".repeat(30)}\n…and 2 more`);
     expect(fitLines([], "none")).toBe("none");

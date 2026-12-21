@@ -400,7 +400,10 @@ function stamp(d: Date, now: Date) {
   return Math.abs(d.getTime() - now.getTime()) < 20 * 3_600_000 ? `<t:${unix(d)}:t>` : `<t:${unix(d)}:f>`;
 }
 
-/** One line per mob for the board; trackers are listed under the mob they're on. */
+/**
+ * One line per mob for the board; trackers are listed under the mob they're on.
+ * Countdowns are Discord relative timestamps (<t:…:R>), which Discord keeps live.
+ */
 export function timerLines(board: Pick<TimerBoard, "timers" | "trackers" | "now">): string[] {
   const { now } = board;
   const byMob = new Map<number, Tracker[]>();
@@ -414,7 +417,7 @@ export function timerLines(board: Pick<TimerBoard, "timers" | "trackers" | "now"
         line = `🟥 ${name} · **Popped**${t.mob.upAt ? ` <t:${unix(t.mob.upAt)}:R>` : ""}`;
         break;
       case "in_window":
-        line = `🟨 ${name} · **In window** · ${formatSpan(t.closesAt!.getTime() - now.getTime())} left (closes ${stamp(t.closesAt!, now)})`;
+        line = `🟨 ${name} · **In window** · closes <t:${unix(t.closesAt!)}:R> (${stamp(t.closesAt!, now)})`;
         break;
       case "window_passed":
         line = `🟧 ${name} · Window closed <t:${unix(t.closesAt!)}:R> · no pop or time of death recorded`;
@@ -424,8 +427,8 @@ export function timerLines(board: Pick<TimerBoard, "timers" | "trackers" | "now"
         break;
       case "upcoming":
         line = t.windowed
-          ? `⬜ ${name} · Window opens ${stamp(t.at!, now)} · in ${formatSpan(t.at!.getTime() - now.getTime())}`
-          : `⬜ ${name} · Respawns ${stamp(t.at!, now)} · in ${formatSpan(t.at!.getTime() - now.getTime())}`;
+          ? `⬜ ${name} · Window opens ${stamp(t.at!, now)} · <t:${unix(t.at!)}:R>`
+          : `⬜ ${name} · Respawns ${stamp(t.at!, now)} · <t:${unix(t.at!)}:R>`;
         break;
       default:
         line = `▫️ ${name} · Unknown (no time of death)`;
