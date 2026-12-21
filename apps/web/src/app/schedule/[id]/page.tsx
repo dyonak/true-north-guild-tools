@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { canEditEvent, dkpVisible, eventDkp, listPayoutTypes, RECIPIENTS_LABEL, TRIGGER_LABEL, amountFor, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
+import { canEditEvent, dkpVisible, eventDkp, listPayoutTypes, TRIGGER_LABEL, amountFor, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL, toZonedInputs } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
@@ -349,7 +349,6 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                   <tr>
                     <th>Payout</th>
                     <th>Pays</th>
-                    <th>Who</th>
                     <th className="dkp-amount">Amount</th>
                   </tr>
                 </thead>
@@ -358,7 +357,6 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                     <tr key={p.id}>
                       <td>{p.name}</td>
                       <td>{TRIGGER_LABEL[p.trigger]}</td>
-                      <td>{RECIPIENTS_LABEL[p.recipients]}</td>
                       <td className="dkp-amount">{amountFor(dkp.snapshot!, p, ev.mobId)}</td>
                     </tr>
                   ))}

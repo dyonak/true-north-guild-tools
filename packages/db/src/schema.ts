@@ -982,7 +982,7 @@ export const dkpLedger = pgTable(
   ],
 );
 
-export const PAYOUT_TRIGGERS = ["kill", "no_kill", "on_time", "hourly", "manual"] as const;
+export const PAYOUT_TRIGGERS = ["kill", "tod", "no_kill", "on_time", "hourly", "manual"] as const;
 export type PayoutTrigger = (typeof PAYOUT_TRIGGERS)[number];
 export const PAYOUT_RECIPIENTS = ["voice", "attendees"] as const;
 export type PayoutRecipients = (typeof PAYOUT_RECIPIENTS)[number];

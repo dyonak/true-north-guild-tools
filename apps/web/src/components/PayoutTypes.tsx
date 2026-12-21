@@ -1,8 +1,8 @@
-import { PAYOUT_RECIPIENTS, PAYOUT_TRIGGERS, RECIPIENTS_LABEL, TRIGGER_LABEL, type PayoutType } from "@tn/core";
+import { PAYOUT_TRIGGERS, TRIGGER_LABEL, type PayoutType } from "@tn/core";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { savePayoutTypeAction, setPayoutTypeActiveAction } from "@/app/admin/dkp/actions";
 
-/** Payout types (Taxonomy > Raids & Events): what an event can pay for, when, and to whom. Amounts live in DKP Values. */
+/** Payout types (Taxonomy > Raids & Events): what an event can pay for and when. Amounts live in DKP Values. */
 function PayoutFields({ p }: { p?: PayoutType }) {
   return (
     <>
@@ -16,16 +16,6 @@ function PayoutFields({ p }: { p?: PayoutType }) {
           {PAYOUT_TRIGGERS.map((t) => (
             <option key={t} value={t}>
               {TRIGGER_LABEL[t]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Who gets it
-        <select name="recipients" defaultValue={p?.recipients ?? "voice"}>
-          {PAYOUT_RECIPIENTS.map((r) => (
-            <option key={r} value={r}>
-              {RECIPIENTS_LABEL[r]}
             </option>
           ))}
         </select>
@@ -46,10 +36,11 @@ export function PayoutTypesSection({ payouts }: { payouts: PayoutType[] }) {
         </ActionForm>
         <p className="muted small">
           A payout is something an event can pay for. <strong>Kill</strong> pays for each kill recorded at the event (/event kill, /tod for
-          the event&apos;s mob, or the first item). <strong>No kill</strong> pays when the event closes without a kill.{" "}
+          the event&apos;s mob, or the first item), at the value of the mob that died. <strong>Time of death</strong> pays once per event, when
+          /tod or the first item sets the event&apos;s time of death (so a type usually uses Kill or Time of death, not both). <strong>No kill</strong> pays when the event closes without a kill.{" "}
           <strong>On time</strong> and <strong>Each hourly check</strong> pay at those voice checks. <strong>Manual</strong> payouts are given
-          by an officer from the event page. How much each pays is set per event type (and per raid mob) in Admin &gt; DKP Values. &ldquo;In voice at that moment&rdquo; pays whoever is on that check or kill (people can fix
-          their own with My attendance); &ldquo;Everyone who attended&rdquo; pays everyone on any of the event&apos;s checks. Points always go
+          by an officer from the event page. How much each pays is set per event type (and per raid mob) in Admin &gt; DKP Values. Every payout goes to everyone in voice or manually added at that check or kill (in voice when the bot read it, or
+          added with My attendance or by an officer). Points always go
           to the character the member signed up with, or their highest-level character.
         </p>
       </div>

@@ -21,7 +21,6 @@ export async function savePayoutTypeAction(_: ActionState, fd: FormData): Promis
       savePayoutType(db, v.actor, v.guild, id ? Number(id) : null, {
         name: str(fd, "name") ?? "",
         trigger: str(fd, "trigger") ?? "",
-        recipients: str(fd, "recipients") ?? "",
       }),
     );
     return id ? "Saved." : `Added ${row.name}.`;
