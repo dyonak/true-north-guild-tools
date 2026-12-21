@@ -1,7 +1,7 @@
 import { inArray } from "drizzle-orm";
-import { FEATURE_LEVELS } from "@tn/config";
+import { FEATURE_LEVELS, WELCOME_MESSAGE_MAX } from "@tn/config";
 import Link from "next/link";
-import { currentItemImport, FEATURE_LEVEL_LABEL, gameLinkCounts, IMPORT_PAGE_SIZE } from "@tn/core";
+import { currentItemImport, DEFAULT_WELCOME_MESSAGE, FEATURE_LEVEL_LABEL, gameLinkCounts, IMPORT_PAGE_SIZE } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { discordServerInfo, type DiscordChannel, type DiscordRole } from "@/lib/discord-server";
@@ -227,6 +227,23 @@ export default async function SettingsPage() {
               <ChannelPicker name="channel.raidVoice" value={s.channels.raidVoice} channels={discord?.channels ?? null} types={VOICE} />
             </label>
           </div>
+        </div>
+
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Applicant welcome</h2>
+          <p className="small muted">
+            When someone gets the Applicant role, the bot DMs them this message once, with your roster site link and how to add
+            their characters. People who already had a role when this was turned on don&apos;t get it. If their DMs are closed, the
+            audit log says so. <code>{"{name}"}</code> becomes their Discord name, <code>{"{guild}"}</code> the guild&apos;s name, and{" "}
+            <code>{"{site}"}</code> this site&apos;s address.
+          </p>
+          <label className="check">
+            <input type="checkbox" name="welcome.enabled" defaultChecked={s.welcome.enabled} /> Send the welcome DM to new applicants
+          </label>
+          <label>
+            Message (Discord formatting works; clear it to go back to the built-in message)
+            <textarea name="welcome.message" rows={16} maxLength={WELCOME_MESSAGE_MAX} defaultValue={s.welcome.message || DEFAULT_WELCOME_MESSAGE} />
+          </label>
         </div>
 
         <div className="panel">

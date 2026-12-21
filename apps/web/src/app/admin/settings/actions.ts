@@ -1,7 +1,7 @@
 "use server";
 
-import { FEATURES, type FeatureLevel, type GuildSettings } from "@tn/config";
-import { isFeatureLevel, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
+import { FEATURES, WELCOME_MESSAGE_MAX, type FeatureLevel, type GuildSettings } from "@tn/config";
+import { DEFAULT_WELCOME_MESSAGE, isFeatureLevel, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
 import { platformDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { clearRoleCache } from "@/lib/discord";
@@ -15,6 +15,14 @@ function int(fd: FormData, key: string, label: string): number {
   const n = Number(str(fd, key));
   if (!Number.isInteger(n)) throw new UserError(`${label} must be a whole number.`);
   return n;
+}
+
+function welcomeInput(fd: FormData): GuildSettings["welcome"] {
+  const raw = String(fd.get("welcome.message") ?? "").replace(/\r\n/g, "\n").trim();
+  if (raw.length > WELCOME_MESSAGE_MAX) throw new UserError(`The welcome message can be at most ${WELCOME_MESSAGE_MAX} characters (it has ${raw.length}).`);
+  // Saving the built-in text unchanged keeps it on the built-in message, so later improvements reach it.
+  const message = raw === DEFAULT_WELCOME_MESSAGE ? "" : raw;
+  return { enabled: fd.get("welcome.enabled") === "on", message };
 }
 
 export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -56,6 +64,7 @@ export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<
         discordEvents: fd.get("events.discordEvents") === "on",
         discordEventsForTests: fd.get("events.discordEventsForTests") === "on",
       },
+      welcome: welcomeInput(fd),
       dkp: { spending: str(fd, "dkp.spending") === "character" ? "character" : "pooled" },
       guildLeaders: leaders === undefined ? current.guildLeaders : parseIdList(leaders),
       guildAdmins: admins === undefined ? current.guildAdmins : parseIdList(admins),

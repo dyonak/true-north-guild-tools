@@ -15,12 +15,14 @@ import { BotContext } from "./context";
 import { EventRunner, handleEventInteraction } from "./events";
 import { log } from "./log";
 import { noteRateLimited, ScrapeRunner } from "./scrape";
+import { WelcomeRunner } from "./welcome";
 import { fullSync, registerSync } from "./sync";
 
 const REFRESH_MS = 60_000;
 const EVENT_TICK_MS = 30_000;
 /** Item link reading: wiki pages and the one-time read of past messages. */
 const SCRAPE_TICK_MS = 30_000;
+const WELCOME_TICK_MS = 20_000;
 /** After a failed activation (bot not invited yet, Discord busy), wait this long before trying again, doubling up to the max. */
 const RETRY_BASE_MS = 60_000;
 const RETRY_MAX_MS = 30 * 60_000;
@@ -49,6 +51,8 @@ interface Runtime {
   eventTimer?: ReturnType<typeof setInterval>;
   scrape?: ScrapeRunner;
   scrapeTimer?: ReturnType<typeof setInterval>;
+  welcome?: WelcomeRunner;
+  welcomeTimer?: ReturnType<typeof setInterval>;
   activating?: boolean;
   failures?: number;
   retryAt?: number;
@@ -95,8 +99,9 @@ export class BotService {
       r.cron?.stop();
       if (r.eventTimer) clearInterval(r.eventTimer);
       if (r.scrapeTimer) clearInterval(r.scrapeTimer);
+      if (r.welcomeTimer) clearInterval(r.welcomeTimer);
     }
-    const draining = Promise.all([...this.runtimes.values()].flatMap((r) => [r.events?.stop(), r.scrape?.stop()]));
+    const draining = Promise.all([...this.runtimes.values()].flatMap((r) => [r.events?.stop(), r.scrape?.stop(), r.welcome?.stop()]));
     await Promise.race([draining, new Promise((resolve) => setTimeout(resolve, graceMs))]);
     for (const c of this.connections.values()) await c.client.destroy();
   }
@@ -166,8 +171,10 @@ export class BotService {
     r?.cron?.stop();
     if (r?.eventTimer) clearInterval(r.eventTimer);
     if (r?.scrapeTimer) clearInterval(r.scrapeTimer);
+    if (r?.welcomeTimer) clearInterval(r.welcomeTimer);
     void r?.events?.stop();
     void r?.scrape?.stop();
+    void r?.welcome?.stop();
     this.runtimes.delete(id);
   }
 
@@ -206,6 +213,9 @@ export class BotService {
       const conn = [...this.connections.values()].find((c) => c.client === ctx.client);
       r.scrape = new ScrapeRunner(ctx, () => conn?.content ?? false);
       r.scrapeTimer = setInterval(() => void r.scrape?.tick(), SCRAPE_TICK_MS);
+      // Welcome DMs for new applicants.
+      r.welcome = new WelcomeRunner(ctx);
+      r.welcomeTimer = setInterval(() => void r.welcome?.tick(), WELCOME_TICK_MS);
       r.failures = 0;
       r.retryAt = undefined;
     } catch (err) {

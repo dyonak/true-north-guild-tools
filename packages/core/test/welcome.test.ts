@@ -1,0 +1,81 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { guildSettingsSchema } from "@tn/config";
+import { auditLog, members, type Db } from "@tn/db";
+import { claimWelcome, DEFAULT_WELCOME_MESSAGE, finishWelcome, pendingWelcomes, renderWelcome, resolveRoleMap, syncMember } from "../src/index";
+import { ROLE_IDS, setupDb, teardownDb, testSettings } from "./helpers";
+
+const roleMap = resolveRoleMap(testSettings, [
+  { id: ROLE_IDS.applicant, name: "Applicant" },
+  { id: ROLE_IDS.member, name: "Member" },
+  { id: ROLE_IDS.recruiter, name: "Recruiter" },
+  { id: ROLE_IDS.officer, name: "Officer" },
+]);
+const ALICE = "300000000000000001";
+const BOB = "300000000000000002";
+
+function sync(db: Db, id: string, name: string, roleIds: string[], source: "daily_sync" | "live" | "login" = "live") {
+  return syncMember(db, { discordId: id, username: name.toLowerCase(), displayName: name, roleIds }, roleMap, source);
+}
+async function state(db: Db, id: string) {
+  const [m] = await db.select().from(members).where(eq(members.discordId, id));
+  return m?.welcomeState ?? null;
+}
+
+let db: Db;
+beforeEach(async () => {
+  db = await setupDb();
+});
+afterAll(teardownDb);
+
+describe("applicant welcome", () => {
+  it("queues a welcome when someone is seen getting Applicant", async () => {
+    await sync(db, ALICE, "Alice", [ROLE_IDS.applicant], "live");
+    expect(await state(db, ALICE)).toBe("pending");
+    // Another update doesn't queue it again once sent.
+    await finishWelcome(db, ALICE, "Alice", "sent");
+    await sync(db, ALICE, "Alice", [], "live");
+    await sync(db, ALICE, "Alice", [ROLE_IDS.applicant], "live");
+    expect(await state(db, ALICE)).toBe("sent");
+  });
+
+  it("doesn't welcome people who already held Applicant when first seen, or members", async () => {
+    await sync(db, ALICE, "Alice", [ROLE_IDS.applicant], "daily_sync");
+    expect(await state(db, ALICE)).toBeNull();
+    await sync(db, ALICE, "Alice", [ROLE_IDS.applicant], "live"); // no role change
+    expect(await state(db, ALICE)).toBeNull();
+    await sync(db, BOB, "Bob", [ROLE_IDS.applicant, ROLE_IDS.member], "live");
+    expect(await state(db, BOB)).toBeNull();
+  });
+
+  it("queues a grant the daily sync catches for a known member (bot was offline)", async () => {
+    await sync(db, ALICE, "Alice", [ROLE_IDS.recruiter], "daily_sync");
+    await sync(db, ALICE, "Alice", [ROLE_IDS.applicant], "daily_sync");
+    expect(await state(db, ALICE)).toBe("pending");
+  });
+
+  it("claims once, puts retries back, and audits the outcome", async () => {
+    await sync(db, ALICE, "Alice", [ROLE_IDS.applicant], "live");
+    expect((await pendingWelcomes(db)).map((m) => m.discordId)).toEqual([ALICE]);
+    expect(await claimWelcome(db, ALICE)).toBe(true);
+    expect(await state(db, ALICE)).toBe("sending");
+    await finishWelcome(db, ALICE, "Alice", "retry");
+    expect(await state(db, ALICE)).toBe("pending");
+    await claimWelcome(db, ALICE);
+    await finishWelcome(db, ALICE, "Alice", "failed");
+    expect(await claimWelcome(db, ALICE)).toBe(false);
+    expect(await pendingWelcomes(db)).toEqual([]);
+    const audits = await db.select().from(auditLog).where(eq(auditLog.action, "member.welcome_failed"));
+    expect(audits[0]!.summary).toContain("DMs are closed");
+  });
+
+  it("fills in the name, guild and site link", () => {
+    const text = renderWelcome(testSettings, { name: "Kaela", guild: "True North", site: "https://tn.example.com/" });
+    expect(text).toContain("Welcome to True North, Kaela!");
+    expect(text).toContain("https://tn.example.com/characters");
+    expect(text).not.toMatch(/\{(name|guild|site)\}/);
+    const custom = guildSettingsSchema.parse({ ...testSettings, welcome: { enabled: true, message: "Hi {name}, see {site}/roster" } });
+    expect(renderWelcome(custom, { name: "Kaela", guild: "TN", site: "https://x.test" })).toBe("Hi Kaela, see https://x.test/roster");
+    expect(DEFAULT_WELCOME_MESSAGE.length).toBeLessThan(1800);
+  });
+});

@@ -169,6 +169,13 @@
       "when": 1797810133824,
       "tag": "0023_mob_tracking_value",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797815155931,
+      "tag": "0024_applicant_welcome",
+      "breakpoints": true
     }
   ]
 }

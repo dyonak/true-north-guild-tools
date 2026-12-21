@@ -25,3 +25,4 @@ export * from "./item-import";
 export * from "./item-catalog";
 export * from "./dkp";
 export * from "./ledger";
+export * from "./welcome";

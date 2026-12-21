@@ -83,6 +83,18 @@ const eventOptionsSchema = z
   })
   .prefault({});
 
+/** The most characters a custom welcome message may have (Discord's limit is 2000, leaving room for the name and link). */
+export const WELCOME_MESSAGE_MAX = 1800;
+
+const welcomeOptionsSchema = z
+  .object({
+    /** DM new applicants a welcome with the roster site link and how to add characters. */
+    enabled: z.boolean().default(true),
+    /** Custom text; blank = the built-in message. {name}, {guild} and {site} are filled in. */
+    message: z.string().max(WELCOME_MESSAGE_MAX).default(""),
+  })
+  .prefault({});
+
 /**
  * A guild's own settings, stored in guilds.settings. Same shape as the old
  * discord section of config.yml, minus the bot credentials.
@@ -95,6 +107,7 @@ export const guildSettingsSchema = z.object({
   features: featuresSchema,
   events: eventOptionsSchema,
   dkp: dkpOptionsSchema,
+  welcome: welcomeOptionsSchema,
   /**
    * Set once someone saves the Settings tab. From then on config.yml's legacy
    * discord section no longer overwrites these settings at start-up.
