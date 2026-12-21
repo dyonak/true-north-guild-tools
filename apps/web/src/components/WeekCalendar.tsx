@@ -43,7 +43,7 @@ export interface CalendarItem {
 
 const HOUR_PX = 48;
 /** Hours visible at once (scroll for the rest); opens centered on now. */
-const VISIBLE_HOURS = 4;
+const VISIBLE_HOURS = 10;
 const DEFAULT_MINUTES = 60;
 const MIN_BLOCK_MINUTES = 30;
 
