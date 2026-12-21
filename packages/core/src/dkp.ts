@@ -262,7 +262,8 @@ export async function saveEventTypePayouts(db: Tx, actor: Actor, guild: GuildLik
 
 /**
  * Sets a raid mob's own amounts: one entry per event type and payout that
- * applies to it (null or left out = use the event type's default).
+ * applies to it (null, left out, or equal to the event type's amount = use
+ * the event type's default).
  */
 export async function saveMobPayoutValues(db: Tx, actor: Actor, guild: GuildLike, mobId: number, entries: { eventTypeId: number; payoutTypeId: number; amount: number | null }[]) {
   requireValuesEditor(guild, actor);
@@ -270,7 +271,9 @@ export async function saveMobPayoutValues(db: Tx, actor: Actor, guild: GuildLike
   if (!mob) throw new UserError("That mob no longer exists.");
   if (mob.kind !== "raid") throw new UserError("Only raid mobs have their own values.");
   const mobTypes = new Set((await db.select({ id: eventTemplates.id }).from(eventTemplates).where(eq(eventTemplates.mobSpecific, true))).map((t) => t.id));
-  const applicable = new Set((await listEventTypePayouts(db)).filter((a) => mobTypes.has(a.eventTypeId)).map((a) => `${a.eventTypeId}:${a.payoutTypeId}`));
+  // Each applicable pair and its event type amount (the mob's default).
+  const defaults = new Map((await listEventTypePayouts(db)).filter((a) => mobTypes.has(a.eventTypeId)).map((a) => [`${a.eventTypeId}:${a.payoutTypeId}`, a.amount ?? 0]));
+  const applicable = new Set(defaults.keys());
   const typeNames = new Map((await db.select({ id: eventTemplates.id, name: eventTemplates.name }).from(eventTemplates)).map((t) => [t.id, t.name]));
   const payoutNames = new Map((await listPayoutTypes(db, { includeInactive: true })).map((p) => [p.id, p.name]));
   const wanted = new Map<string, { eventTypeId: number; payoutTypeId: number; amount: number }>();
@@ -278,7 +281,8 @@ export async function saveMobPayoutValues(db: Tx, actor: Actor, guild: GuildLike
     const key = `${e.eventTypeId}:${e.payoutTypeId}`;
     if (!applicable.has(key)) continue; // no longer applies, or the event type isn't mob specific
     const amount = cleanAmount(e.amount, `${typeNames.get(e.eventTypeId) ?? "Event"} ${payoutNames.get(e.payoutTypeId) ?? "payout"}`, { allowNull: true });
-    if (amount !== null) wanted.set(key, { eventTypeId: e.eventTypeId, payoutTypeId: e.payoutTypeId, amount });
+    // The same as the event type's amount = no own value, so it keeps following the event type.
+    if (amount !== null && amount !== defaults.get(key)) wanted.set(key, { eventTypeId: e.eventTypeId, payoutTypeId: e.payoutTypeId, amount });
   }
   return db.transaction(async (tx) => {
     const before = await tx.select().from(mobPayoutValues).where(eq(mobPayoutValues.mobId, mobId));

@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { auditLog, dkpLedger, eventTemplates, members, mobs, type Db } from "@tn/db";
+import { auditLog, dkpLedger, eventTemplates, members, mobPayoutValues, mobs, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   adjustDkp,
@@ -147,6 +147,17 @@ describe("values", () => {
     await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: farm!.id, payoutTypeId: p.Kill!, amount: 50 }]);
     const left2 = await db.execute(sql`select count(*)::int as n from mob_payout_values`);
     expect((left2 as unknown as { n: number }[])[0]!.n).toBe(0);
+  });
+});
+
+describe("mob values", () => {
+  it("follows the event type's amount unless the mob is given a different one", async () => {
+    const p = await values(); // Zladen's kill is 25, the type's is 10
+    const z = () => db.select().from(mobPayoutValues).where(eq(mobPayoutValues.mobId, ids.zladen!));
+    expect((await z()).map((r) => r.amount)).toEqual([25]);
+    // Saving the default (10) or blank puts it back on the event type's amount.
+    await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: ids.type!, payoutTypeId: p.Kill!, amount: 10 }, { eventTypeId: ids.type!, payoutTypeId: p.Hourly!, amount: 2 }]);
+    expect(await z()).toHaveLength(0);
   });
 });
 

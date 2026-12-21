@@ -15,6 +15,7 @@ import {
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { scoped } from "@/lib/site";
 import { requireDkpValues } from "@/lib/viewer";
+import { MobValueInput } from "@/components/MobValueInput";
 import Link from "next/link";
 import { saveEventTypePayoutsAction, saveMobValuesAction } from "./actions";
 
@@ -95,6 +96,12 @@ function MobCard({ mob, types, payouts, applies, values }: { mob: Mob; types: Ev
       {rows.length || tracking ? (
         <ActionForm action={saveMobValuesAction} keepValues>
           <input type="hidden" name="mobId" value={mob.id} />
+          {rows.length ? (
+            <p className="muted small">
+              <span className="default-mark">*</span> Set to the default payout for the event type. Change a box to give {mob.name} its own value; set it back to
+              the default (or clear it) to follow the event type again.
+            </p>
+          ) : null}
           <table className="values-grid">
             <tbody>
               {tracking ? (
@@ -119,16 +126,7 @@ function MobCard({ mob, types, payouts, applies, values }: { mob: Mob; types: Ev
                       {cols.map(({ p, def }) => (
                         <label key={p.id}>
                           {p.name}
-                          <input
-                            name={`v.${t.id}.${p.id}`}
-                            type="number"
-                            min={0}
-                            max={100000}
-                            step={1}
-                            defaultValue={own.get(`${t.id}.${p.id}`) ?? ""}
-                            placeholder={String(def)}
-                            className="num-input"
-                          />
+                          <MobValueInput name={`v.${t.id}.${p.id}`} def={def} own={own.get(`${t.id}.${p.id}`) ?? null} />
                         </label>
                       ))}
                     </div>
@@ -170,7 +168,7 @@ export default async function DkpValuesPage() {
       </Fold>
       <Fold title="Mob Values" count={raidMobs.length}>
         <p className="muted small">
-          A raid mob&apos;s own amounts for each mob-specific event type&apos;s payouts. Blank uses the event type&apos;s amount, shown faintly. Kill pays
+          A raid mob&apos;s amounts for each mob-specific event type&apos;s payouts. They start at the event type&apos;s amounts until edited. Kill pays
           the value of the mob that died; the other payouts use the event&apos;s mob. Raid mobs with a respawn variance also get a Tracking value
           (per hour, blank = 0).
         </p>
