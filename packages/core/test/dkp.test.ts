@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { auditLog, dkpLedger, eventTemplates, eventTypePayouts, members, mobPayoutValues, mobs, payoutTypes, type Db } from "@tn/db";
+import { auditLog, dkpLedger, events, eventTemplates, eventTypePayouts, members, mobPayoutValues, mobs, payoutTypes, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   adjustDkp,
@@ -31,7 +31,8 @@ import {
   saveMobPayoutValues,
   saveMobTracking,
   hasTrackingValue,
-  setEventBonus,
+  bonusChecks,
+  setCheckBonus,
   setSignup,
   setTickAttendance,
   settleEvent,
@@ -223,19 +224,73 @@ describe("event awards", () => {
     expect((await ledger()).filter((r) => r.amount < 0)).toHaveLength(1);
   });
 
-  it("pays No kill at close only when nothing died, and applies the event bonus", async () => {
+  it("pays No kill at close only when nothing died, untouched by check bonuses", async () => {
     await values();
     const ev = await liveEvent();
     await recordTick(db, ev.id, 0, [A], 1);
-    await setEventBonus(db, officer, on, ev.id, "multiplier", 2);
+    await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 2 });
     await autoCloseEvent(db, ev.id);
     await settleEvent(db, on, ev.id);
-    // On time 1×2, No kill 3×2.
-    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)!.balance).toBe(8);
-    await setEventBonus(db, officer, on, ev.id, "flat", 5);
+    // On time 1×2, No kill 3.
+    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)!.balance).toBe(5);
+    await setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5 });
     await settleEvent(db, on, ev.id);
-    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)!.balance).toBe(1 + 3 + 5);
-    await expect(setEventBonus(db, a, on, ev.id, "flat", 5)).rejects.toThrow(/officers or the event's creator/);
+    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)!.balance).toBe(1 + 5 + 3);
+  });
+
+  it("puts bonuses on one check or all of them, one per check", async () => {
+    await values();
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A, B], 2);
+    await recordTick(db, ev.id, 1, [A], 1);
+    const kill = await recordKill(db, officer, on, ev);
+    await recordKillVoice(db, kill.tick.id, [A, B], false);
+    const totals = async () => Object.fromEntries((await eventDkp(db, (await getEvent(db, ev.id))!)).totals.map((t) => [t.memberId, t.total]));
+    expect(await totals()).toEqual({ [A]: 1 + 2 + 25, [B]: 1 + 25 });
+
+    // Flat on all pays at every check, also ones taken later.
+    const all = await setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5 });
+    expect(all.lines.map((l) => [l.name, l.base, l.pays])).toEqual(expect.arrayContaining([["On time", 1, 6], ["Hourly", 2, 7], ["Kill", 25, 30]]));
+    await recordTick(db, ev.id, 2, [B], 1);
+    expect(await totals()).toEqual({ [A]: 28 + 15, [B]: 26 + 2 + 15 });
+
+    // A check's own bonus replaces the one on all checks; a label works as well as a key.
+    const one = await setCheckBonus(db, officer, on, ev.id, "Hour 1", { kind: "multiplier", value: 1.3 });
+    expect(one).toMatchObject({ label: "Hour 1", check: { base: 2, pays: 3, people: 1 } });
+    expect(await totals()).toEqual({ [A]: 28 + 10 + 1, [B]: 43 });
+    const checks = await bonusChecks(db, (await getEvent(db, ev.id))!);
+    expect(checks.find((c) => c.label === "Hour 3")).toMatchObject({ people: null, bonus: null });
+    expect(checks.find((c) => c.label === "Hour 1")!.bonus).toEqual({ kind: "multiplier", value: 1.3 });
+
+    // The Remove Bonus button of an older message leaves a newer bonus alone.
+    await expect(setCheckBonus(db, officer, on, ev.id, "1", null, { kind: "flat", value: 9 })).rejects.toThrow(/already changed/);
+    // Removing it falls back to the one on all checks.
+    expect((await setCheckBonus(db, officer, on, ev.id, "1", null)).check).toMatchObject({ pays: 7, inherited: { kind: "flat", value: 5 } });
+    await expect(setCheckBonus(db, officer, on, ev.id, "1", null)).rejects.toThrow(/no bonus on Hour 1/);
+
+    // A removed kill takes its bonus with it, so the next kill starts clean.
+    await setCheckBonus(db, officer, on, ev.id, "100", { kind: "flat", value: 9 });
+    await removeKill(db, officer, on, kill.tick.id);
+    expect((await getEvent(db, ev.id))!.bonuses).toEqual({ all: { kind: "flat", value: 5 } });
+
+    await archiveWithAwards(db, on, ev.id);
+    expect((await allBalances(db)).byMember.get(B)!.balance).toBe(1 + 2 + 10);
+    expect((await ledger()).filter((r) => r.label === "Bonus: On time")).toHaveLength(2);
+    await expect(setCheckBonus(db, officer, on, ev.id, "all", null)).rejects.toThrow(/archived/);
+  });
+
+  it("limits check bonuses to officers and valid values", async () => {
+    await values();
+    const ev = await liveEvent();
+    const flat = { kind: "flat" as const, value: 5 };
+    await expect(setCheckBonus(db, a, on, ev.id, "all", flat)).rejects.toThrow(/Only officers/);
+    // Being the event's creator isn't enough.
+    await db.update(events).set({ createdBy: A }).where(eq(events.id, ev.id));
+    await expect(setCheckBonus(db, a, on, ev.id, "all", flat)).rejects.toThrow(/Only officers/);
+    await expect(setCheckBonus(db, officer, off, ev.id, "all", flat)).rejects.toThrow(/isn't turned on/);
+    await expect(setCheckBonus(db, officer, on, ev.id, "nope", flat)).rejects.toThrow(/Pick an attendance check/);
+    await expect(setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 11 })).rejects.toThrow(/at most 10/);
+    await expect(setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 0 })).rejects.toThrow(/at least 1/);
   });
 
   it("records kills only from /event kill (not /tod or items), and takes a removed kill back", async () => {

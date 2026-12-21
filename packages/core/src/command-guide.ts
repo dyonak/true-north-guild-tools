@@ -185,6 +185,21 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         events: true,
       },
       {
+        command: "/event bonus multiplier / flat",
+        what: "Put a one-time bonus on one attendance check, or on all checks (later ones too): multiply what it pays, or add a flat amount at each check. Officers and up, in the event's thread or channel until it's archived. The result is posted for everyone, with a Remove Bonus button for officers.",
+        example: "/event bonus multiplier check:Hour 2 value:1.5",
+        note: "Bonuses don't stack: setting one again replaces it, and a check's own bonus wins over All checks. No kill isn't a check, so it never changes.",
+        events: true,
+        dkp: true,
+      },
+      {
+        command: "/event bonus remove",
+        what: "Remove a bonus from a check or from All checks. The list shows only what has one. Officers and up.",
+        example: "/event bonus remove check:Hour 2",
+        events: true,
+        dkp: true,
+      },
+      {
         command: "/event item delete",
         what: "Delete an item recorded by mistake, while the event is still active. The list shows each item with who won it, so two of the same drop can be told apart. Officers and the event's creator only.",
         example: "/event item delete item:Robe of Shifting Sand → Thorin",
