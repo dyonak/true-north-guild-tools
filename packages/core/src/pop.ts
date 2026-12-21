@@ -6,14 +6,14 @@ import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import type { EventRow } from "./events";
 import { featureEnabled, featureInTesting } from "./guild-settings";
-import { closeTrackingForMob } from "./timers";
+import { closeTrackingForMob, formatSpan } from "./timers";
 
 type GuildLike = { settings: Pick<GuildSettings, "features"> };
 
 /** The event type /pop events get. Made the first time it's needed if Taxonomy doesn't have it. */
 export const POP_EVENT_TYPE = "Single Raid Event";
-/** Furthest back /tod accepts. */
-export const MAX_TOD_MINUTES_AGO = 24 * 60;
+/** Furthest back /tod accepts: 14 days, enough for mobs with multi-day respawns. */
+export const MAX_TOD_MINUTES_AGO = 14 * 24 * 60;
 
 export type TodSource = "tod" | "item" | "close";
 
@@ -61,7 +61,7 @@ async function openMobEvent(db: Tx, mobId: number): Promise<EventRow | undefined
  */
 export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName: string, minutesAgo = 0) {
   requireMember(guild, actor);
-  if (!Number.isInteger(minutesAgo) || minutesAgo < 0 || minutesAgo > MAX_TOD_MINUTES_AGO) throw new UserError(`Minutes ago must be 0 to ${MAX_TOD_MINUTES_AGO}.`);
+  if (!Number.isInteger(minutesAgo) || minutesAgo < 0 || minutesAgo > MAX_TOD_MINUTES_AGO) throw new UserError(`The time of death can be at most 14 days (${MAX_TOD_MINUTES_AGO} minutes) ago.`);
   const mob = await mobByName(db, mobName);
   if (mob.respawnMinutes === null) throw new UserError(`${mob.name} has no respawn time, so it has no timer. Officers set one in Admin > Taxonomy > Mobs.`);
   const at = new Date(Date.now() - minutesAgo * 60_000);
@@ -77,7 +77,7 @@ export async function recordTod(db: Tx, actor: Actor, guild: GuildLike, mobName:
   await recordAudit(db, actor, {
     type: "event",
     action: "mob.tod",
-    summary: `${actor.name} recorded ${mob.name}'s time of death${minutesAgo ? ` (${minutesAgo} minutes ago)` : ""}`,
+    summary: `${actor.name} recorded ${mob.name}'s time of death${minutesAgo ? ` (${formatSpan(minutesAgo * 60_000)} ago)` : ""}`,
     entityType: "mob",
     entityId: mob.id,
     before: { lastDeathAt: mob.lastDeathAt?.toISOString() ?? null },
