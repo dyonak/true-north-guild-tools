@@ -1,6 +1,9 @@
 import Link from "next/link";
 import {
   featureEnabled,
+  MOB_LINKS,
+  MOB_LINK_LABEL,
+  mobLinkOf,
   historyScanStatus,
   listCatalog,
   listClassGroups,
@@ -300,11 +303,15 @@ function EventTypeForm({ type }: { type?: EventType }) {
           <input name="description" defaultValue={type?.description ?? ""} maxLength={1000} />
         </label>
       </div>
-      <label className="check">
-        <input type="checkbox" name="requiresMob" defaultChecked={type?.requiresMob ?? false} /> Events of this type must pick a mob
-      </label>
-      <label className="check">
-        <input type="checkbox" name="mobSpecific" defaultChecked={type?.mobSpecific ?? false} /> Can be associated with specific mob
+      <label>
+        Link to Mob
+        <select name="mobLink" defaultValue={type ? mobLinkOf(type) : "none"}>
+          {MOB_LINKS.map((l) => (
+            <option key={l} value={l}>
+              {MOB_LINK_LABEL[l]}
+            </option>
+          ))}
+        </select>
       </label>
       <Submit className={type ? "secondary small" : undefined}>{type ? "Save" : "Add event type"}</Submit>
     </ActionForm>
@@ -327,8 +334,7 @@ function EventTypesSection({ types }: { types: EventType[] }) {
           <summary>
             <strong>{t.name}</strong>
             {!t.active ? <span className="badge">retired</span> : null}
-            {t.requiresMob ? <span className="badge">needs a mob</span> : null}
-            {t.mobSpecific ? <span className="badge">mob specific</span> : null}
+            {mobLinkOf(t) === "required" ? <span className="badge">mob required</span> : mobLinkOf(t) === "optional" ? <span className="badge">mob optional</span> : null}
             {t.description ? <span className="muted small"> · {t.description}</span> : null}
           </summary>
           <EventTypeForm type={t} />

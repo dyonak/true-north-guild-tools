@@ -146,7 +146,7 @@ async function popEventType(db: Tx) {
   if (found) return found;
   const [made] = await db
     .insert(eventTemplates)
-    .values({ name: POP_EVENT_TYPE, description: "A mob that just spawned, called with /pop and the batphone.", requiresMob: true })
+    .values({ name: POP_EVENT_TYPE, description: "A mob that just spawned, called with /pop and the batphone.", requiresMob: true, mobSpecific: true })
     .onConflictDoNothing()
     .returning();
   return made ?? (await db.select().from(eventTemplates).where(eq(eventTemplates.name, POP_EVENT_TYPE)))[0]!;

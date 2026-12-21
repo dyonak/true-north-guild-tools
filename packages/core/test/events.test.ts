@@ -401,7 +401,7 @@ describe("events", () => {
 
   it("retypes a batphone raid from its thread, for officers and whoever sent it", async () => {
     await db.insert(mobs).values({ name: "Vyzzar" });
-    await db.insert(eventTemplates).values([{ name: "Hourly Raid", description: "Long raid" }, { name: "Dungeon Crawl", description: "x", requiresMob: true }]);
+    await db.insert(eventTemplates).values([{ name: "Hourly Raid", description: "Long raid", mobSpecific: true }, { name: "Dungeon Crawl", description: "x", requiresMob: true }]);
     const pop = await popMob(db, a, guild, "Vyzzar", true);
     await expect(changeEventType(db, b, guild, pop.event!, "Hourly Raid")).rejects.toThrow(/officers or the event's creator/);
     await expect(changeEventType(db, a, guild, pop.event!, "Nope")).rejects.toThrow(/no event type called/);
