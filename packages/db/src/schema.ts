@@ -172,6 +172,13 @@ export const members = pgTable(
     departedAt: ts("departed_at"),
     notes: text("notes"),
     rolesSyncedAt: ts("roles_synced_at"),
+    /**
+     * Applicant welcome DM: pending (queued when we saw them get Applicant),
+     * sending, sent, failed (DMs closed), or skipped (switch off or too old).
+     * Null = never queued; a member is only ever welcomed once.
+     */
+    welcomeState: text("welcome_state"),
+    welcomeQueuedAt: ts("welcome_queued_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

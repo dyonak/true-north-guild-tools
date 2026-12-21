@@ -95,8 +95,15 @@ export async function syncMember(
     const status = rolesUnchanged ? existing.status : active ? "active" : "departed";
     const statusChanged = (existing?.status ?? "active") !== status;
 
+    // Someone we just saw become an Applicant gets the welcome DM (sent by the bot), once ever.
+    const welcome =
+      grantDate && source !== "import" && added.includes("applicant") && !newRoles.includes("member") && !existing?.welcomeState
+        ? { welcomeState: "pending", welcomeQueuedAt: now }
+        : {};
+
     const values = {
       ...profile,
+      ...welcome,
       roles: newRoles,
       status,
       inServer: true,
