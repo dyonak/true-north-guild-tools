@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ActionForm, type ActionState } from "./ActionForm";
 
 export interface TimerView {
   id: number;
@@ -13,7 +12,6 @@ export interface TimerView {
   closesAt: string | null;
   upAt: string | null;
   lastDeathAt: string | null;
-  trackingPerHour: number | null;
   trackers: { name: string; since: string }[];
 }
 
@@ -25,8 +23,6 @@ export interface BoardEventView {
   typeName: string | null;
   testMode: boolean;
 }
-
-type Action = (prev: ActionState, fd: FormData) => Promise<ActionState>;
 
 /** "5h 20m", "45m", "2d 3h"; matches the Discord board. */
 function span(ms: number) {
@@ -68,7 +64,7 @@ const LABEL: Record<TimerView["status"], string> = {
  * the page reloads its data every minute, and right away when a countdown
  * runs out (a window opening or closing changes the order).
  */
-export function TimersBoard({ timers, events, now: serverNow, trackingAction }: { timers: TimerView[]; events: BoardEventView[]; now: string; trackingAction: Action | null }) {
+export function TimersBoard({ timers, events, now: serverNow }: { timers: TimerView[]; events: BoardEventView[]; now: string }) {
   const router = useRouter();
   const [now, setNow] = useState(() => new Date(serverNow).getTime());
   const [mounted, setMounted] = useState(false);
@@ -134,17 +130,6 @@ export function TimersBoard({ timers, events, now: serverNow, trackingAction }: 
                   <div className="timer-sub small" suppressHydrationWarning>
                     👁️ Tracking: {t.trackers.map((x) => `${x.name} (${span(now - Date.parse(x.since))})`).join(", ")}
                   </div>
-                ) : null}
-                {t.windowed && trackingAction ? (
-                  <ActionForm action={trackingAction} className="timer-sub timer-tracking">
-                    <input type="hidden" name="mobId" value={t.id} />
-                    <label className="inline">
-                      Tracking DKP per hour{" "}
-                      <input name="tracking" type="number" min={0} max={100000} step={1} defaultValue={t.trackingPerHour ?? ""} placeholder="0" className="num-input" />
-                    </label>
-                    <button className="secondary small">Save</button>
-                    <span className="muted small">Paid per tracking session, rounded down.</span>
-                  </ActionForm>
                 ) : null}
               </li>
             ))}

@@ -1,6 +1,10 @@
 import { ChannelType, EmbedBuilder, type Message, type TextChannel } from "discord.js";
 import {
+  claimTrackingNotice,
   closeOverdueTracking,
+  featureEnabled,
+  pendingTrackingNotices,
+  trackingNoticeText,
   eventLines,
   fitLines,
   getTimerBoardState,
@@ -65,6 +69,7 @@ export class TimerBoardRunner {
     const settings = ctx.guild.settings;
     if ((settings.features.timers ?? "off") === "off") return;
     await ctx.run((db) => closeOverdueTracking(db, ctx.guild));
+    await this.sendTrackingNotices();
     const channelId = settings.channels.timers;
     if (!channelId) return;
     const board = await ctx.run((db) => loadTimerBoard(db));
@@ -89,6 +94,25 @@ export class TimerBoardRunner {
     if (!channel) return;
     const sent: Message = await channel.send({ embeds, allowedMentions: { parse: [] }, nonce: messageNonce("tb", state?.messageId ?? channelId), enforceNonce: true });
     await ctx.run((db) => saveTimerBoardState(db, { channelId, messageId: sent.id }));
+  }
+
+  /** DMs everyone whose tracking stopped, whatever stopped it. */
+  private async sendTrackingNotices() {
+    const { ctx } = this;
+    const pending = await ctx.run((db) => pendingTrackingNotices(db));
+    for (const n of pending) {
+      if (this.stopped) return;
+      if (!(await ctx.run((db) => claimTrackingNotice(db, n.id)))) continue;
+      try {
+        const actor = await ctx.actorFromRoster(n.memberId);
+        const content = trackingNoticeText(n, featureEnabled(ctx.guild.settings, "dkp", actor?.access));
+        const user = await ctx.client.users.fetch(n.memberId);
+        await user.send({ content, allowedMentions: { parse: [] }, nonce: messageNonce("tr", n.id), enforceNonce: true });
+      } catch (err) {
+        // Closed DMs and the like: the session is already marked, so it isn't retried every minute.
+        log.warn(`[${ctx.guild.slug}] tracking DM to ${n.memberId} failed: ${(err as Error).message}`);
+      }
+    }
   }
 
   private async channel(id: string): Promise<TextChannel | null> {

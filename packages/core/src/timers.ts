@@ -486,3 +486,64 @@ export async function saveTimerBoardState(db: Tx, state: TimerBoardState | null)
     .values({ key: TIMER_BOARD_KEY, value: state })
     .onConflictDoUpdate({ target: [settingsTable.guildId, settingsTable.key], set: { value: state, updatedAt: new Date() } });
 }
+
+// ---------------------------------------------------------------------------
+// "Your tracking stopped" DMs (sent by the bot for every closed session)
+// ---------------------------------------------------------------------------
+
+/** Closed sessions older than this are no longer worth a DM (e.g. after a long outage). */
+export const TRACKING_NOTICE_MAX_AGE_MS = 6 * 3_600_000;
+
+export interface TrackingNotice {
+  id: number;
+  memberId: string;
+  mobName: string;
+  reason: TrackingCloseReason;
+  ms: number;
+  amount: number | null;
+  characterName: string | null;
+}
+
+/** Closed sessions whose DM hasn't gone out yet. */
+export async function pendingTrackingNotices(db: Tx, now = new Date()): Promise<TrackingNotice[]> {
+  const rows = await db
+    .select({ s: trackingSessions, mobName: mobs.name, characterName: characters.name })
+    .from(trackingSessions)
+    .innerJoin(mobs, eq(mobs.id, trackingSessions.mobId))
+    .leftJoin(characters, eq(characters.id, trackingSessions.characterId))
+    .where(and(isNotNull(trackingSessions.signedOutAt), isNull(trackingSessions.notifiedAt), gte(trackingSessions.signedOutAt, new Date(now.getTime() - TRACKING_NOTICE_MAX_AGE_MS))))
+    .orderBy(asc(trackingSessions.signedOutAt));
+  return rows.map((r) => ({
+    id: r.s.id,
+    memberId: r.s.memberId,
+    mobName: r.mobName,
+    reason: (r.s.closedReason ?? "stopped") as TrackingCloseReason,
+    ms: r.s.signedOutAt!.getTime() - r.s.signedInAt.getTime(),
+    amount: r.s.dkpPaid,
+    characterName: r.characterName,
+  }));
+}
+
+/** Marks a session's DM as sent (before sending, so a restart can't send it twice). False if already taken. */
+export async function claimTrackingNotice(db: Tx, id: number): Promise<boolean> {
+  const r = await db
+    .update(trackingSessions)
+    .set({ notifiedAt: new Date() })
+    .where(and(eq(trackingSessions.id, id), isNull(trackingSessions.notifiedAt)))
+    .returning({ id: trackingSessions.id });
+  return r.length > 0;
+}
+
+const NOTICE_REASON: Record<TrackingCloseReason, string> = {
+  stopped: "you stopped it",
+  officer: "an officer stopped it",
+  popped: "the mob popped",
+  tod: "a time of death was recorded",
+  time_limit: `it reached the ${TRACKING_MAX_HOURS}-hour limit`,
+};
+
+/** The DM text. Points are mentioned only when the member can see them. */
+export function trackingNoticeText(n: TrackingNotice, showPoints: boolean) {
+  const points = showPoints && n.amount !== null ? ` You earned **${n.amount}** DKP${n.characterName ? ` on ${n.characterName}` : ""}.` : "";
+  return `👁️ Your tracking of **${n.mobName}** has stopped: ${NOTICE_REASON[n.reason]}. You tracked for ${formatSpan(n.ms)}.${points}`;
+}

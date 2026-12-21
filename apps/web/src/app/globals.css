@@ -330,9 +330,6 @@ table.values-grid th { text-align: left; white-space: nowrap; padding-right: 1re
 .timer-status.s-live { color: #fff; background: var(--ok); border-color: var(--ok); }
 .timer-name { font-weight: 600; }
 .timer-sub { margin: 0.35rem 0 0 10.25rem; color: var(--muted); }
-.timer-tracking { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.timer-tracking .msg { margin: 0; }
-.timer-tracking label.inline { flex-direction: row; align-items: center; gap: 0.5rem; }
 @media (max-width: 700px) {
   .timer-main { grid-template-columns: 1fr; gap: 0.2rem; }
   .timer-status { justify-self: start; }

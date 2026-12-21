@@ -908,6 +908,8 @@ export const trackingSessions = pgTable(
     characterId: integer("character_id").references(() => characters.id, { onDelete: "set null" }),
     /** Points paid for the session; null when points were off. */
     dkpPaid: integer("dkp_paid"),
+    /** The "your tracking stopped" DM: claimed when the bot starts sending, so a restart doesn't send it twice. */
+    notifiedAt: ts("notified_at"),
   },
   (t) => [
     memberFk("tracking_sessions_member_fk", t, t.memberId),

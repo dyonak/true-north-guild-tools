@@ -69,7 +69,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         command: "/track start",
         what: "Start tracking a mob's spawn window. Only mobs with a respawn variance are listed, and only while the window is open (or no time of death is known). You track one mob at a time.",
         example: "/track start mob:Lord Ga'Duuz",
-        note: "Tracking stops on its own when the mob pops, when a time of death is recorded, or after 12 hours.",
+        note: "Tracking stops on its own when the mob pops, when a time of death is recorded, or after 12 hours. The bot DMs you whenever it stops.",
         dkpNote: "Each session earns the mob's Tracking DKP per hour, rounded down.",
         timers: true,
       },

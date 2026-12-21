@@ -3,7 +3,10 @@ import { eq } from "drizzle-orm";
 import { auditLog, dkpLedger, events, members, mobs, trackingSessions, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
+  claimTrackingNotice,
   closeOverdueTracking,
+  pendingTrackingNotices,
+  trackingNoticeText,
   createCharacter,
   eventLines,
   fitLines,
@@ -177,6 +180,14 @@ describe("tracking", () => {
     expect(board.timers.find((t) => t.mob.name === "Zladen")).toMatchObject({ status: "upcoming" });
     const [s] = await db.select().from(trackingSessions);
     expect(s!.closedReason).toBe("popped");
+    // Every stop gets a DM, sent once.
+    const notices = await pendingTrackingNotices(db);
+    expect(notices).toHaveLength(1);
+    expect(trackingNoticeText(notices[0]!, false)).toContain("Your tracking of **Zladen** has stopped: the mob popped.");
+    expect(trackingNoticeText(notices[0]!, false)).not.toContain("DKP");
+    expect(await claimTrackingNotice(db, notices[0]!.id)).toBe(true);
+    expect(await claimTrackingNotice(db, notices[0]!.id)).toBe(false);
+    expect(await pendingTrackingNotices(db)).toHaveLength(0);
   });
 
   it("writes no points while points are off, and closes sessions past the limit", async () => {

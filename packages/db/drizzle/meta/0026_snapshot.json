@@ -1,5 +1,5 @@
 {
-  "id": "98b0a31c-16cd-4773-b897-c49ac4602119",
+  "id": "2dd9ff54-28f2-4415-9c25-c292da56ac02",
   "prevId": "f795c850-ad4e-4fc5-a873-656e8f6cc230",
   "version": "7",
   "dialect": "postgresql",
@@ -5202,6 +5202,12 @@
         "dkp_paid": {
           "name": "dkp_paid",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notified_at": {
+          "name": "notified_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         }
