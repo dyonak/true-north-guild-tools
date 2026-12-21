@@ -244,7 +244,7 @@ export async function applyItemScrape(db: Tx, job: ScrapeJob, page: WikiItemPage
     if (added.length) parts.push(`new general mob${added.length === 1 ? "" : "s"}: ${added.join(", ")}`);
     const actor: Actor = { discordId: job.requestedBy, name: job.requestedByName ?? "System", source: job.requestedBy ? "discord" : "system", access: null };
     await recordAudit(db, actor, {
-      type: "event",
+      type: "system",
       action: "item.scraped",
       summary: parts.join("; "),
       entityType: "item",

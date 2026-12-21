@@ -28,5 +28,7 @@ describe("formatAudit", () => {
     expect(fmt("web", "dkp")).toBe("🌐 <t:1700000000:f> 💲 **DKP** · Did a thing");
     expect(fmt("web", "roster")).toBe("🌐 <t:1700000000:f> 👤 **Roster** · Did a thing");
     expect(fmt("system", "admin")).toBe("⚙️ <t:1700000000:f> 🔑 **Admin** · Did a thing");
+    expect(fmt("discord", "timers")).toBe("🤖 <t:1700000000:f> ⏰ **Timers** · Did a thing");
+    expect(fmt("web", "system")).toBe("🌐 <t:1700000000:f> 🔧 **System** · Did a thing");
   });
 });

@@ -262,7 +262,7 @@ export async function applyItemRescan(db: Tx, actor: Actor, itemId: number, page
   await saveItemInfo(db, item.id, { info: page.info });
   const { added, linked } = await linkDroppers(db, item.id, page.drops);
   await recordAudit(db, actor, {
-    type: "event",
+    type: "system",
     action: "item.rescanned",
     summary: `${actor.name} rescanned ${item.name} from the wiki (${page.info.stats.length} stat${page.info.stats.length === 1 ? "" : "s"}, ${linked.length} dropper${linked.length === 1 ? "" : "s"}${added.length ? `, ${added.length} new general mob${added.length === 1 ? "" : "s"}` : ""})`,
     entityType: "item",

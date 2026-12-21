@@ -61,7 +61,7 @@ export async function recordLootItems(db: Tx, actor: Actor, mobName: string, loo
   }
   if (added.length) {
     await recordAudit(db, actor, {
-      type: "event",
+      type: "system",
       action: "item.added",
       summary: `${actor.name} added ${added.length} item${added.length === 1 ? "" : "s"} from ${mobName}'s loot: ${added.join(", ")}`,
       entityType: "item",

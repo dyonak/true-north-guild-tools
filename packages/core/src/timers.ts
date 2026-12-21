@@ -252,7 +252,7 @@ export async function startTracking(db: Tx, actor: Actor, guild: GuildLike, mobN
   if (!session) throw new UserError("You're already tracking a mob. Use /track stop first.");
   // Tracking is audited as DKP: start (the clock starts), stop (time and payout worked out), then the payment.
   await recordAudit(db, actor, {
-    type: "dkp",
+    type: "timers",
     action: "tracking.start",
     summary: `${actor.name} started tracking ${mob.name} (clock started)`,
     entityType: "tracking_session",
@@ -310,7 +310,7 @@ async function closeSession(db: Tx, actor: Actor, guild: GuildLike, sessionId: n
     const minutes = Math.max(0, Math.floor(ms / 60_000));
     const payoutText = amount === null ? "" : `: ${formatSpan(ms)} × ${s.perHour ?? 0}/hour = ${amount} DKP`;
     await recordAudit(tx, actor, {
-      type: "dkp",
+      type: "timers",
       action: "tracking.stop",
       summary: `${who} ${CLOSE_TEXT[reason]} ${s.mobName} after ${formatSpan(ms)}${reason === "officer" ? ` (${actor.name})` : ""}${payoutText}`,
       entityType: "tracking_session",
