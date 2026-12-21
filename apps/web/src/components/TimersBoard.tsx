@@ -77,6 +77,71 @@ function EditTimer({ mobId, mob, lastDeathAt, action }: { mobId: number; mob: st
   );
 }
 
+/**
+ * Start Tracking (gold) for mobs in window: a modal with what tracking means
+ * and how to call the spawn, then signs you in. Stop Tracking (red) signs you
+ * out right away.
+ */
+function TrackButton({ mob, tracking, start, stop }: { mob: string; tracking: boolean; start: Action; stop: Action }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [startState, startAction, starting] = useActionState(start, {});
+  const [stopState, stopAction, stopping] = useActionState(stop, {});
+  useEffect(() => {
+    if (startState.ok) dialog.current?.close();
+  }, [startState.at, startState.ok]);
+  if (tracking) {
+    return (
+      <form action={stopAction} className="track-form">
+        <button className="danger small" disabled={stopping}>
+          {stopping ? "Stopping…" : "Stop Tracking"}
+        </button>
+        {stopState.error ? <span className="msg error small">{stopState.error}</span> : null}
+      </form>
+    );
+  }
+  return (
+    <>
+      <button type="button" className="gold small" onClick={() => dialog.current?.showModal()}>
+        Start Tracking
+      </button>
+      <dialog ref={dialog} className="modal">
+        <form action={startAction}>
+          <input type="hidden" name="mob" value={mob} />
+          <h3 style={{ marginTop: 0 }}>Track {mob}</h3>
+          <p>
+            <strong>Be in place before you start.</strong> Only start tracking once you&apos;re at {mob}&apos;s spawn point with eyes on it. Tracking time
+            counts from now.
+          </p>
+          <p style={{ marginBottom: "0.25rem" }}>When it spawns:</p>
+          <ol className="track-steps">
+            <li>
+              In Discord, type <code>/pop mob:{mob} batphone:True</code>. That marks it up, sends the @everyone batphone, and opens the raid channel.
+            </li>
+            <li>Stay on it and post what you see in the raid channel until the raid arrives.</li>
+            <li>
+              When it dies, record it with <code>/tod mob:{mob}</code>.
+            </li>
+          </ol>
+          <p className="muted small">
+            Your tracking stops on its own when the mob pops, a time of death is recorded, or after 12 hours, and the bot DMs you. Stop it any time with
+            Stop Tracking or <code>/track stop</code>.
+          </p>
+          {startState.error ? <p className="msg error">{startState.error}</p> : null}
+          <div className="modal-actions">
+            <span className="spacer" />
+            <button type="button" className="secondary" onClick={() => dialog.current?.close()}>
+              Cancel
+            </button>
+            <button className="gold" disabled={starting}>
+              {starting ? "Starting…" : "I'm in place, start tracking"}
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
+}
+
 export interface BoardEventView {
   id: number;
   title: string;
@@ -126,7 +191,24 @@ const LABEL: Record<TimerView["status"], string> = {
  * the page reloads its data every minute, and right away when a countdown
  * runs out (a window opening or closing changes the order).
  */
-export function TimersBoard({ timers, events, now: serverNow, setTod }: { timers: TimerView[]; events: BoardEventView[]; now: string; setTod: Action }) {
+export function TimersBoard({
+  timers,
+  events,
+  now: serverNow,
+  setTod,
+  myTrackingMobId,
+  startTracking,
+  stopTracking,
+}: {
+  timers: TimerView[];
+  events: BoardEventView[];
+  now: string;
+  setTod: Action;
+  /** The mob the viewer is tracking now, if any. */
+  myTrackingMobId: number | null;
+  startTracking: Action;
+  stopTracking: Action;
+}) {
   const router = useRouter();
   const [now, setNow] = useState(() => new Date(serverNow).getTime());
   const [mounted, setMounted] = useState(false);
@@ -187,7 +269,14 @@ export function TimersBoard({ timers, events, now: serverNow, setTod }: { timers
                   <span className={`timer-status s-${t.status}`}>{LABEL[t.status]}</span>
                   <span className="timer-name">{t.name}</span>
                   <span className="timer-detail" suppressHydrationWarning>{detail(t)}</span>
-                  <EditTimer mobId={t.id} mob={t.name} lastDeathAt={t.lastDeathAt} action={setTod} />
+                  <span className="timer-actions">
+                    {myTrackingMobId === t.id ? (
+                      <TrackButton mob={t.name} tracking start={startTracking} stop={stopTracking} />
+                    ) : myTrackingMobId === null && t.status === "in_window" && t.windowed ? (
+                      <TrackButton mob={t.name} tracking={false} start={startTracking} stop={stopTracking} />
+                    ) : null}
+                    <EditTimer mobId={t.id} mob={t.name} lastDeathAt={t.lastDeathAt} action={setTod} />
+                  </span>
                 </div>
                 {t.trackers.length ? (
                   <div className="timer-sub small" suppressHydrationWarning>
