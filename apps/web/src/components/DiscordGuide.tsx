@@ -1,6 +1,6 @@
 import { commandGuideFor } from "@tn/core";
 
-/** The same guide /polarishelp shows in Discord, grouped General, Character, Event. */
+/** The same guide /polarishelp shows in Discord, grouped General, Timers & Tracking, Character, Event. Every section starts collapsed. */
 export function DiscordGuide({ showEvents = false, showDkp = false, showTimers = false }: { showEvents?: boolean; showDkp?: boolean; showTimers?: boolean }) {
   const sections = commandGuideFor(showEvents, showDkp, showTimers);
   return (
@@ -14,8 +14,10 @@ export function DiscordGuide({ showEvents = false, showDkp = false, showTimers =
         Type <code>/polarishelp</code> in Discord for this list there.
       </p>
       {sections.map((section) => (
-        <section key={section.title} className="guide-section">
-          <h3>{section.title}</h3>
+        <details key={section.id} className="fold guide-section">
+          <summary>
+            <h3>{section.title}</h3>
+          </summary>
           <table className="guide-table">
             <colgroup>
               <col style={{ width: "22%" }} />
@@ -48,7 +50,7 @@ export function DiscordGuide({ showEvents = false, showDkp = false, showTimers =
               ))}
             </tbody>
           </table>
-        </section>
+        </details>
       ))}
     </div>
   );

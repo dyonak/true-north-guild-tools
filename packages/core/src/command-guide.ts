@@ -2,7 +2,7 @@
  * The command guide, shared by the website's Discord guide and the bot's
  * /polarishelp. Keep it in sync with apps/bot/src/commands.
  */
-export type GuideCategoryId = "general" | "character" | "event";
+export type GuideCategoryId = "general" | "timers" | "character" | "event";
 
 export interface GuideCommand {
   /** What a member types, or the button's name for entries that aren't commands. */
@@ -53,6 +53,23 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         events: true,
       },
       {
+        command: "/batphone",
+        what: "Send any message to the batphone channel with an @everyone ping, signed with your name.",
+        example: "/batphone message:Train to Wyrm Lair in 10, bring fire resist",
+        events: true,
+      },
+      {
+        command: "/polarishelp",
+        what: "List the bot's commands. Pick a category to see what each command does, with an example.",
+        example: "/polarishelp category:Event",
+      },
+    ],
+  },
+  {
+    id: "timers",
+    title: "Timers & Tracking",
+    commands: [
+      {
         command: "/pop",
         what: "A mob just spawned. With batphone:True it sends an @everyone batphone and opens a Single Raid Event with its own channel; with batphone:False it only marks the mob as up.",
         example: "/pop mob:Lord Ga'Duuz batphone:True",
@@ -78,17 +95,6 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         what: "Stop tracking. Officers can pick someone who's tracking to stop theirs.",
         example: "/track stop",
         timers: true,
-      },
-      {
-        command: "/batphone",
-        what: "Send any message to the batphone channel with an @everyone ping, signed with your name.",
-        example: "/batphone message:Train to Wyrm Lair in 10, bring fire resist",
-        events: true,
-      },
-      {
-        command: "/polarishelp",
-        what: "List the bot's commands. Pick a category to see what each command does, with an example.",
-        example: "/polarishelp category:Event",
       },
     ],
   },
