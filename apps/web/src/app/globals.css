@@ -315,3 +315,5 @@ table.values-grid th { text-align: left; white-space: nowrap; padding-right: 1re
 .dkp-amount { font-variant-numeric: tabular-nums; text-align: right; }
 .dkp-neg { color: var(--danger, #e06c6c); }
 .big-number { font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mob-value { display: inline-flex; align-items: flex-start; gap: 0.15rem; }
+.default-mark { color: var(--accent-2); font-weight: 700; width: 0.6rem; display: inline-block; }

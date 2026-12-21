@@ -1,5 +1,5 @@
 {
-  "id": "847bd3df-ec3b-429d-b1e0-a7125c7c3b06",
+  "id": "5560b396-3519-43f7-9e3e-095778cfb8f7",
   "prevId": "07e9f456-d422-4d7e-ba8b-c3a676337888",
   "version": "7",
   "dialect": "postgresql",
@@ -2172,6 +2172,13 @@
           "notNull": true,
           "default": false
         },
+        "mob_specific": {
+          "name": "mob_specific",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "role_slots": {
           "name": "role_slots",
           "type": "jsonb",
@@ -4029,18 +4036,6 @@
         },
         "roles_synced_at": {
           "name": "roles_synced_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "welcome_state": {
-          "name": "welcome_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "welcome_queued_at": {
-          "name": "welcome_queued_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

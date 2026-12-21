@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
-import { computeAccess, dkpVisible, formatDateTime, memberDkp, durationSince, formatDate, levelLabel, listCatalog, listMembers, memberSummary, timeAgo } from "@tn/core";
+import { computeAccess, dkpVisible, formatDateTime, memberDkp, memberActivity, durationSince, formatDate, levelLabel, listCatalog, listMembers, memberSummary, timeAgo } from "@tn/core";
 import { roleHistory } from "@tn/db";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
@@ -16,16 +16,17 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
   const data = await scoped(async (db) => {
     const summary = await memberSummary(db, id);
     if (!summary) return null;
-    const [catalog, memberOptions, history, dkp] = await Promise.all([
+    const [catalog, memberOptions, history, dkp, activity] = await Promise.all([
       listCatalog(db),
       isOfficer ? listMembers(db, { includeDeparted: true }) : Promise.resolve([]),
       isOfficer ? db.select().from(roleHistory).where(eq(roleHistory.memberId, id)).orderBy(desc(roleHistory.id)).limit(50) : Promise.resolve([]),
       showDkp ? memberDkp(db, id) : Promise.resolve(null),
+      showDkp ? memberActivity(db, id) : Promise.resolve(null),
     ]);
-    return { summary, catalog, memberOptions, history, dkp };
+    return { summary, catalog, memberOptions, history, dkp, activity };
   });
   if (!data) notFound();
-  const { summary, catalog, memberOptions, history, dkp } = data;
+  const { summary, catalog, memberOptions, history, dkp, activity } = data;
   const pooled = viewer.guild.settings.dkp.spending === "pooled";
   const { member, characters, guildStart } = summary;
   const tz = viewer.guild.timezone;
@@ -156,6 +157,62 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
               )}
             </div>
           </div>
+          {activity ? (
+            <div className="grid">
+              <div className="panel">
+                <h3 style={{ marginTop: 0 }}>Attendance</h3>
+                <p>
+                  <span className="big-number">{activity.percent === null ? "—" : `${activity.percent}%`}</span>{" "}
+                  <span className="muted">
+                    of events in the last {activity.days} days{activity.total ? ` (${activity.attended} of ${activity.total})` : ""}
+                  </span>
+                </p>
+                <h4>Recent events</h4>
+                {activity.recentEvents.length ? (
+                  <table>
+                    <tbody>
+                      {activity.recentEvents.map((e) => (
+                        <tr key={e.id}>
+                          <td>{e.title}</td>
+                          <td className="muted small">{e.typeName ?? ""}</td>
+                          <td className="muted small">{formatDate(e.startAt, tz)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <p className="muted">No events attended yet.</p>
+                )}
+              </div>
+              <div className="panel">
+                <h3 style={{ marginTop: 0 }}>Recent items</h3>
+                {activity.recentLoot.length ? (
+                  <table>
+                    <tbody>
+                      {activity.recentLoot.map((l) => (
+                        <tr key={l.id}>
+                          <td>
+                            {l.url ? (
+                              <a href={l.url} target="_blank" rel="noopener noreferrer">
+                                {l.name}
+                              </a>
+                            ) : (
+                              l.name
+                            )}
+                          </td>
+                          <td>{l.characterName ?? "—"}</td>
+                          <td className="dkp-amount">{l.cost ?? ""}</td>
+                          <td className="muted small">{formatDate(l.createdAt, tz)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <p className="muted">No items won yet.</p>
+                )}
+              </div>
+            </div>
+          ) : null}
           <div className="panel">
             <h3 style={{ marginTop: 0 }}>Recent awards</h3>
             {dkp.awards.length ? (

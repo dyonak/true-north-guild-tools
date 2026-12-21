@@ -509,6 +509,8 @@ export const mobs = pgTable(
     /** Respawn timing, for mob timers later. */
     respawnMinutes: integer("respawn_minutes"),
     varianceMinutes: integer("variance_minutes").notNull().default(0),
+    /** DKP per hour for tracking this mob's spawn window (raid mobs with variance); null = 0. Paid per session, rounded down. */
+    trackingPerHour: integer("tracking_per_hour"),
     lastDeathAt: ts("last_death_at"),
     lastDeathBy: discordId("last_death_by"),
     isUp: boolean("is_up").notNull().default(false),
@@ -642,6 +644,8 @@ export const eventTemplates = pgTable(
     description: text("description"),
     /** Events of this type must name a mob (e.g. a triggered boss raid). */
     requiresMob: boolean("requires_mob").notNull().default(false),
+    /** Can be associated with a specific mob: the type shows under each raid mob in DKP Values > Mob Values. */
+    mobSpecific: boolean("mob_specific").notNull().default(false),
     /** Default role slots: [{ groupId, required, allowed }] (allowed null = no limit). */
     roleSlots: jsonb("role_slots").notNull().default([]),
     /** Optional limit on Going signups. */
@@ -993,6 +997,7 @@ export const payoutTypes = pgTable(
     trigger: text("trigger").$type<PayoutTrigger>().notNull(),
     /** voice = whoever is on that checkpoint or kill; attendees = everyone on any of the event's checkpoints. */
     recipients: text("recipients").$type<PayoutRecipients>().notNull().default("voice"),
+    /** Unused: amounts come from an event type and payout pair (and a raid mob's own values). */
     defaultAmount: integer("default_amount").notNull().default(0),
     sortOrder: integer("sort_order").notNull().default(0),
     active: boolean("active").notNull().default(true),
@@ -1002,7 +1007,7 @@ export const payoutTypes = pgTable(
   (t) => [uniqueIndex("payout_types_name_lower_uq").on(t.guildId, sql`lower(${t.name})`)],
 );
 
-/** The payout types that apply to an event type, with that event type's default amount (null = the payout type's default). */
+/** The payout types that apply to an event type, with the amount it pays (null = 0). */
 export const eventTypePayouts = pgTable(
   "event_type_payouts",
   {

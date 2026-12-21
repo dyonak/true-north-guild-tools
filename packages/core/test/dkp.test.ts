@@ -1,10 +1,13 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { auditLog, dkpLedger, eventTemplates, members, mobs, type Db } from "@tn/db";
+import { auditLog, dkpLedger, eventTemplates, members, mobPayoutValues, mobs, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
+  adjustDkp,
+  memberActivity,
   addEventLoot,
   allBalances,
+  archiveWithAwards,
   autoCloseEvent,
   awardManual,
   createCharacter,
@@ -27,6 +30,8 @@ import {
   saveEventTypePayouts,
   saveMobPayoutValues,
   savePayoutType,
+  saveMobTracking,
+  hasTrackingValue,
   setEventBonus,
   setSignup,
   setTickAttendance,
@@ -64,7 +69,7 @@ async function ledger() {
 async function values() {
   await ensureStarterPayoutTypes(db);
   const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
-  const [type] = await db.insert(eventTemplates).values({ name: "World Mob Raid" }).returning();
+  const [type] = await db.insert(eventTemplates).values({ name: "World Mob Raid", mobSpecific: true }).returning();
   ids.type = type!.id;
   await saveEventTypePayouts(db, officer, on, type!.id, [
     { payoutTypeId: p.Kill!, amount: 10 },
@@ -74,6 +79,18 @@ async function values() {
   ]);
   await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: type!.id, payoutTypeId: p.Kill!, amount: 25 }]);
   return p;
+}
+
+/** Runs fn as if the event were archived (points count only then), then puts its status back. */
+async function asArchived<T>(eventId: number, fn: () => Promise<T>): Promise<T> {
+  const { events } = await import("@tn/db");
+  const [ev] = await db.select({ status: events.status }).from(events).where(eq(events.id, eventId));
+  await db.update(events).set({ status: "archived" }).where(eq(events.id, eventId));
+  try {
+    return await fn();
+  } finally {
+    await db.update(events).set({ status: ev!.status }).where(eq(events.id, eventId));
+  }
 }
 
 async function liveEvent(over: Partial<EventInput> = {}) {
@@ -124,6 +141,41 @@ describe("values", () => {
     await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: ids.type!, payoutTypeId: p.Kill!, amount: 99 }]);
     const left = await db.execute(sql`select count(*)::int as n from mob_payout_values`);
     expect((left as unknown as { n: number }[])[0]!.n).toBe(0);
+    // Event types that aren't mob specific take no mob values, and their events pay the type's amount.
+    const [farm] = await db.insert(eventTemplates).values({ name: "Item Farming" }).returning();
+    await saveEventTypePayouts(db, officer, on, farm!.id, [{ payoutTypeId: p.Kill!, amount: 4 }]);
+    await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: farm!.id, payoutTypeId: p.Kill!, amount: 50 }]);
+    const left2 = await db.execute(sql`select count(*)::int as n from mob_payout_values`);
+    expect((left2 as unknown as { n: number }[])[0]!.n).toBe(0);
+  });
+});
+
+describe("mob values", () => {
+  it("follows the event type's amount unless the mob is given a different one", async () => {
+    const p = await values(); // Zladen's kill is 25, the type's is 10
+    const z = () => db.select().from(mobPayoutValues).where(eq(mobPayoutValues.mobId, ids.zladen!));
+    expect((await z()).map((r) => r.amount)).toEqual([25]);
+    // Saving the default (10) or blank puts it back on the event type's amount.
+    await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: ids.type!, payoutTypeId: p.Kill!, amount: 10 }, { eventTypeId: ids.type!, payoutTypeId: p.Hourly!, amount: 2 }]);
+    expect(await z()).toHaveLength(0);
+  });
+});
+
+describe("tracking value", () => {
+  it("is editable only on raid mobs with a variance, with an audit entry", async () => {
+    const [noVar] = await db.select().from(mobs).where(eq(mobs.id, ids.zladen!));
+    expect(hasTrackingValue(noVar!)).toBe(false);
+    await expect(saveMobTracking(db, officer, on, ids.zladen!, 6)).rejects.toThrow(/variance/);
+    await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
+    await expect(saveMobTracking(db, a, on, ids.zladen!, 6)).rejects.toThrow();
+    expect((await saveMobTracking(db, officer, on, ids.zladen!, 6)).changed).toBe(1);
+    expect((await saveMobTracking(db, officer, on, ids.zladen!, 6)).changed).toBe(0);
+    const [m] = await db.select().from(mobs).where(eq(mobs.id, ids.zladen!));
+    expect(m!.trackingPerHour).toBe(6);
+    const rows = await db.select().from(auditLog).where(eq(auditLog.action, "mob_tracking.changed"));
+    expect(rows.map((r) => r.summary)).toEqual(["Olive changed Zladen's value: Tracking 0 → 6 per hour"]);
+    await db.update(mobs).set({ varianceMinutes: 30 }).where(eq(mobs.id, ids.goblin!));
+    await expect(saveMobTracking(db, officer, on, ids.goblin!, 6)).rejects.toThrow(/variance/);
   });
 });
 
@@ -162,7 +214,7 @@ describe("event awards", () => {
     await setTickAttendance(db, b, on, ev.id, B, ticks.map((t) => t.id));
     await setTickAttendance(db, a, on, ev.id, A, [kill.tick.id]);
     await settleEvent(db, on, ev.id);
-    const bal = await allBalances(db);
+    const bal = await asArchived(ev.id, () => allBalances(db));
     expect(bal.byCharacter.get(ids.annMain!)!.balance).toBe(25);
     expect(bal.byCharacter.get(ids.bo!)!.balance).toBe(26);
     expect((await ledger()).filter((r) => r.amount < 0)).toHaveLength(1);
@@ -176,10 +228,10 @@ describe("event awards", () => {
     await autoCloseEvent(db, ev.id);
     await settleEvent(db, on, ev.id);
     // On time 1×2, No kill 3×2.
-    expect((await allBalances(db)).byMember.get(A)!.balance).toBe(8);
+    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)!.balance).toBe(8);
     await setEventBonus(db, officer, on, ev.id, "flat", 5);
     await settleEvent(db, on, ev.id);
-    expect((await allBalances(db)).byMember.get(A)!.balance).toBe(1 + 3 + 5);
+    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)!.balance).toBe(1 + 3 + 5);
     await expect(setEventBonus(db, a, on, ev.id, "flat", 5)).rejects.toThrow(/officers or the event's creator/);
   });
 
@@ -192,11 +244,11 @@ describe("event awards", () => {
     const [k] = await pendingKills(db, ev.id);
     await recordKillVoice(db, k!.id, [A, B], false);
     await settleEvent(db, on, ev.id);
-    expect((await allBalances(db)).byMember.get(B)!.balance).toBe(25);
+    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(B)!.balance).toBe(25);
     await expect(removeKill(db, a, on, k!.id)).rejects.toThrow(/officers/);
     await removeKill(db, officer, on, k!.id);
     await settleEvent(db, on, ev.id);
-    expect((await allBalances(db)).byMember.get(B)?.balance ?? 0).toBe(0);
+    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(B)?.balance ?? 0).toBe(0);
     // First item at a mob event with no kill records one.
     const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru");
     expect(loot.killRecorded).toBe(true);
@@ -225,21 +277,58 @@ describe("items, hand awards and balances", () => {
     const ev = await liveEvent();
     await awardManual(db, officer, on, ev.id, { payoutTypeId: null, amount: 40, memberIds: [A] });
     const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Annalt", undefined, 15);
-    const bal = await allBalances(db);
+    const bal = await asArchived(ev.id, () => allBalances(db));
     expect(bal.byMember.get(A)).toEqual({ earned: 40, spent: 15, balance: 25 });
     expect(spendable(on.settings, bal, A, ids.annLow!)).toBe(25);
     expect(spendable(perChar.settings, bal, A, ids.annLow!)).toBe(-15);
     expect(spendable(perChar.settings, bal, A, ids.annMain!)).toBe(40);
-    const page = await memberDkp(db, A);
+    const page = await asArchived(ev.id, () => memberDkp(db, A));
     expect(page.purchases[0]).toMatchObject({ label: "Robe", amount: -15, characterName: "Annalt" });
     expect(page.awards[0]).toMatchObject({ amount: 40, label: "Award" });
     await removeEventLoot(db, officer, on, loot.loot.id);
-    expect((await allBalances(db)).byMember.get(A)).toEqual({ earned: 40, spent: 0, balance: 40 });
+    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)).toEqual({ earned: 40, spent: 0, balance: 40 });
     const manual = (await eventDkp(db, (await getEvent(db, ev.id))!)).manual[0]!;
     await reverseManual(db, officer, on, manual.id);
     await expect(reverseManual(db, officer, on, manual.id)).rejects.toThrow(/already/);
-    expect((await allBalances(db)).byMember.get(A)!.balance).toBe(0);
+    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)!.balance).toBe(0);
     await expect(awardManual(db, a, on, ev.id, { payoutTypeId: null, amount: 5, memberIds: [A] })).rejects.toThrow(/officers/);
+  });
+
+  it("counts points only once the event is archived, with one audit entry per change", async () => {
+    await values();
+    const audits = async (action: string) => (await db.select().from(auditLog).where(eq(auditLog.action, action))).length;
+    // Four event type values and one mob value: one entry each.
+    expect(await audits("event_type_payouts.changed")).toBe(4);
+    expect(await audits("mob_payouts.changed")).toBe(1);
+    const ev = await liveEvent();
+    await setSignup(db, b, on, ev.id, "going", ids.bo!);
+    await recordTick(db, ev.id, 0, [A, B], 2);
+    await awardManual(db, officer, on, ev.id, { payoutTypeId: null, amount: 5, memberIds: "attendees" });
+    expect(await audits("dkp.manual")).toBe(2);
+    await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru", undefined, 3);
+    // Nothing counts yet: not the hand award, the item, or the On time award.
+    let bal = await allBalances(db);
+    expect(bal.byMember.get(A)).toBeUndefined();
+    expect(bal.byMember.get(B)).toBeUndefined();
+    expect((await memberDkp(db, B)).purchases).toHaveLength(0);
+    expect(await ledger()).toHaveLength(3); // the hand awards and the item, no automatic awards yet
+    // The event page shows what it comes to so far.
+    const page = await eventDkp(db, (await getEvent(db, ev.id))!);
+    expect(page.pending).toBe(true);
+    expect(page.totals.map((t) => [t.characterName, t.total, t.spent])).toEqual([
+      ["Annmain", 6, 0],
+      ["Bodru", 6, 3],
+    ]);
+    await autoCloseEvent(db, ev.id);
+    expect((await archiveWithAwards(db, on, ev.id))!.written).toBe(2);
+    expect((await getEvent(db, ev.id))!.status).toBe("archived");
+    expect(await audits("dkp.award")).toBe(2);
+    bal = await allBalances(db);
+    expect(bal.byMember.get(A)!.balance).toBe(6);
+    expect(bal.byMember.get(B)).toEqual({ earned: 6, spent: 3, balance: 3 });
+    const after = await eventDkp(db, (await getEvent(db, ev.id))!);
+    expect(after.pending).toBe(false);
+    expect(after.totals.find((t) => t.characterName === "Bodru")).toMatchObject({ total: 6, spent: 3 });
   });
 
   it("takes an event's points back when it's deleted, and the ledger stays append-only", async () => {
@@ -256,5 +345,32 @@ describe("items, hand awards and balances", () => {
     const [row] = await ledger();
     await expect(db.update(dkpLedger).set({ amount: 999 }).where(eq(dkpLedger.id, row!.id))).rejects.toThrow();
     await expect(db.delete(dkpLedger).where(eq(dkpLedger.id, row!.id))).rejects.toThrow();
+  });
+
+  it("lets officers adjust a character's or member's points with a reason", async () => {
+    await expect(adjustDkp(db, a, on, "Annmain", 5, "nice")).rejects.toThrow(/officers/);
+    await expect(adjustDkp(db, officer, off, "Annmain", 5, "nice")).rejects.toThrow(/turned on/);
+    await expect(adjustDkp(db, officer, on, "Annmain", 5, "  ")).rejects.toThrow(/reason/);
+    await expect(adjustDkp(db, officer, on, "Nobody", 5, "x")).rejects.toThrow(/no character or member/);
+    const r = await adjustDkp(db, officer, on, "Annalt", -10, "Left early");
+    expect(r).toMatchObject({ characterId: ids.annLow, amount: -10, balance: -10 });
+    // A member's name goes to their highest-level character.
+    const m = await adjustDkp(db, officer, on, "Ann", 30, "Officer bonus");
+    expect(m.characterId).toBe(ids.annMain);
+    expect(m.balance).toBe(20);
+    const audit = await db.select().from(auditLog).where(eq(auditLog.action, "dkp.adjust"));
+    expect(audit[0]!.summary).toContain("Left early");
+  });
+
+  it("works out 30-day attendance, recent events and recent items", async () => {
+    await values();
+    const ev1 = await liveEvent({ title: "One" });
+    await recordTick(db, ev1.id, 0, [A], 1);
+    await addEventLoot(db, officer, on, ev1.id, "Robe", "Annalt", undefined, 3);
+    await liveEvent({ title: "Two" });
+    const act = await memberActivity(db, A);
+    expect(act).toMatchObject({ total: 2, attended: 1, percent: 50 });
+    expect(act.recentEvents.map((e) => e.title)).toEqual(["One"]);
+    expect(act.recentLoot[0]).toMatchObject({ name: "Robe", characterName: "Annalt", cost: 3 });
   });
 });

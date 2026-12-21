@@ -395,7 +395,10 @@ export default async function EventPage({ params, searchParams }: { params: Prom
           </div>
 
           <div className="panel">
-            <h3 style={{ marginTop: 0 }}>Awarded</h3>
+            <h3 style={{ marginTop: 0 }}>{dkp.pending ? "Pending" : "Awarded"}</h3>
+            {dkp.pending && ev.status !== "scheduled" ? (
+              <p className="muted small">Nothing here counts toward anyone&apos;s total until the event is archived. Automatic awards are worked out from attendance and kills as they stand now and written when the event is archived; hand awards and item costs start counting then too.</p>
+            ) : null}
             {dkp.totals.length ? (
               <table>
                 <thead>
@@ -418,7 +421,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                 </tbody>
               </table>
             ) : (
-              <p className="muted">Nothing awarded yet. Awards are worked out from attendance and kills within a minute of each change.</p>
+              <p className="muted">{dkp.pending ? "Nothing yet. Awards are worked out from attendance and kills, and count once the event is archived." : "Nothing was awarded."}</p>
             )}
             {ev.status !== "scheduled" ? (
               <ActionForm action={manualAwardAction} resetOnSuccess>

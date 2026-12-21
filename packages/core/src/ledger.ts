@@ -2,8 +2,9 @@
  * Low-level helpers for the points ledger (dkp_ledger). The ledger is
  * append-only: a correction is always a new row, never an edit.
  */
-import { and, eq, sql, type SQL } from "drizzle-orm";
-import { dkpLedger, type Tx } from "@tn/db";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { characters, dkpLedger, members, type Tx } from "@tn/db";
+import { recordAudit, type Actor } from "./audit";
 
 export type LedgerRow = typeof dkpLedger.$inferSelect;
 export type LedgerInsert = typeof dkpLedger.$inferInsert;
@@ -11,7 +12,7 @@ export type LedgerInsert = typeof dkpLedger.$inferInsert;
 /**
  * Writes rows that cancel the net of every ledger row matching `where`, one
  * row per member, character, payout type, checkpoint and item, so totals by
- * any of those come back to zero. Returns how many rows it wrote.
+ * any of those come back to zero. Returns the rows it wrote.
  */
 export async function reverseNet(tx: Tx, where: SQL, extra: { note: string; createdBy: string | null; label?: string }) {
   const groups = await tx
@@ -43,21 +44,29 @@ export async function reverseNet(tx: Tx, where: SQL, extra: { note: string; crea
       note: extra.note,
       createdBy: extra.createdBy,
     }));
-  if (rows.length) await tx.insert(dkpLedger).values(rows);
-  return rows.length;
+  return rows.length ? tx.insert(dkpLedger).values(rows).returning() : [];
 }
 
 /** Rows that are spending: item costs, and refunds of them (which point at the cost they cancel). */
 export const isSpend = sql`(${dkpLedger.reason} = 'item_purchase' or (${dkpLedger.reason} = 'reversal' and exists (select 1 from dkp_ledger p where p.id = ${dkpLedger.reversesId} and p.reason = 'item_purchase')))`;
 
-/** Refunds item costs not refunded yet, each with a row pointing at the cost it cancels. Returns how many. */
+/**
+ * Rows that count toward balances: points from archived events, and points
+ * given outside an event (/dkp adjust). An event's awards, hand awards and
+ * item costs start counting when it is archived.
+ */
+export const isCounted = sql`(${dkpLedger.eventId} is null or exists (select 1 from events ce where ce.id = ${dkpLedger.eventId} and ce.status = 'archived'))`;
+
+/** Refunds item costs not refunded yet, each with a row pointing at the cost it cancels. Returns the rows written. */
 export async function refundPurchases(tx: Tx, where: SQL, extra: { note: string; createdBy: string | null }) {
   const open = await tx
     .select()
     .from(dkpLedger)
     .where(and(where, eq(dkpLedger.reason, "item_purchase"), sql`not exists (select 1 from dkp_ledger r where r.reverses_id = ${dkpLedger.id})`));
-  if (open.length) {
-    await tx.insert(dkpLedger).values(
+  if (!open.length) return [];
+  return tx
+    .insert(dkpLedger)
+    .values(
       open.map((p) => ({
         memberId: p.memberId,
         characterId: p.characterId,
@@ -70,15 +79,42 @@ export async function refundPurchases(tx: Tx, where: SQL, extra: { note: string;
         note: extra.note,
         createdBy: extra.createdBy,
       })),
-    );
-  }
-  return open.length;
+    )
+    .returning();
 }
 
-/** Cancels everything an event awarded or charged (used when the event is deleted). */
-export async function reverseEventLedger(tx: Tx, eventId: number, title: string, createdBy: string | null) {
+/** Cancels everything an event awarded or charged (used when the event is deleted), one audit entry per row. */
+export async function reverseEventLedger(tx: Tx, eventId: number, title: string, actor: Actor) {
   const note = `${title} was deleted`;
-  const refunds = await refundPurchases(tx, eq(dkpLedger.eventId, eventId), { note, createdBy });
-  const rest = await reverseNet(tx, and(eq(dkpLedger.eventId, eventId), sql`not ${isSpend}`)!, { note, createdBy });
-  return refunds + rest;
+  const refunds = await refundPurchases(tx, eq(dkpLedger.eventId, eventId), { note, createdBy: actor.discordId });
+  const rest = await reverseNet(tx, and(eq(dkpLedger.eventId, eventId), sql`not ${isSpend}`)!, { note, createdBy: actor.discordId });
+  await auditLedgerRows(tx, actor, [...refunds, ...rest], { action: "dkp.reversed", context: title });
+  return refunds.length + rest.length;
+}
+
+/** Looks up display names for audit lines: the character's name, else the member's. */
+export async function ledgerNames(tx: Tx, rows: Pick<LedgerRow, "memberId" | "characterId">[]) {
+  const memberIds = [...new Set(rows.map((r) => r.memberId))];
+  const characterIds = [...new Set(rows.map((r) => r.characterId).filter((c): c is number => c !== null))];
+  const ms = memberIds.length ? await tx.select({ id: members.discordId, name: members.displayName }).from(members).where(inArray(members.discordId, memberIds)) : [];
+  const cs = characterIds.length ? await tx.select({ id: characters.id, name: characters.name }).from(characters).where(inArray(characters.id, characterIds)) : [];
+  const m = new Map(ms.map((r) => [r.id, r.name]));
+  const c = new Map(cs.map((r) => [r.id, r.name]));
+  return (r: Pick<LedgerRow, "memberId" | "characterId">) => (r.characterId !== null && c.get(r.characterId)) || m.get(r.memberId) || r.memberId;
+}
+
+/** One audit entry (type dkp) per ledger row: "<context>: +5 to Thorn (On time) · note". */
+export async function auditLedgerRows(tx: Tx, actor: Actor, rows: LedgerRow[], opts: { action: string; context: string }) {
+  if (!rows.length) return;
+  const name = await ledgerNames(tx, rows);
+  for (const r of rows) {
+    await recordAudit(tx, actor, {
+      type: "dkp",
+      action: opts.action,
+      summary: `${opts.context}: ${r.amount > 0 ? `+${r.amount} to` : `${r.amount} from`} ${name(r)} (${r.label ?? "points"})${r.note ? ` · ${r.note}` : ""}`,
+      entityType: "dkp_ledger",
+      entityId: r.id,
+      after: { eventId: r.eventId, memberId: r.memberId, characterId: r.characterId, amount: r.amount, reason: r.reason, label: r.label, payoutTypeId: r.payoutTypeId, tickId: r.tickId, lootId: r.lootId, reversesId: r.reversesId },
+    });
+  }
 }
