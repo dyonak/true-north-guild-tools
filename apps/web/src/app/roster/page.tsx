@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { allBalances, cleanOriginalOwner, dkpVisible, listCatalog, searchRoster } from "@tn/core";
+import { allAttendance, allBalances, cleanOriginalOwner, dkpVisible, listCatalog, searchRoster } from "@tn/core";
 import { RosterTable } from "@/components/RosterTable";
 import { scoped } from "@/lib/site";
 import { requireMember } from "@/lib/viewer";
@@ -24,7 +24,7 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
     minSkill: num(sp.minSkill),
     includeDeparted: s(sp.departed) === "1",
   };
-  const [catalog, rows, balances] = await scoped((db) => Promise.all([listCatalog(db), searchRoster(db, filters), dkpMode ? allBalances(db) : null]));
+  const [catalog, rows, balances, attendance] = await scoped((db) => Promise.all([listCatalog(db), searchRoster(db, filters), dkpMode ? allBalances(db) : null, dkpMode === "pooled" ? allAttendance(db) : null]));
   const skillName = filters.skillId ? catalog.skills.find((x) => x.id === filters.skillId)?.name : undefined;
 
   return (
@@ -82,6 +82,8 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
           initialQuery={s(sp.q)}
           truncated={rows.length === 1000}
           dkpMode={dkpMode}
+          attendanceEvents={attendance?.total}
+          filtered={!!(filters.classId || filters.raceId || filters.minLevel || filters.maxLevel || filters.skillId)}
           rows={rows.map((r) => {
             const owner = cleanOriginalOwner(r.originalOwner);
             const isCurrentPlayer =
@@ -98,6 +100,12 @@ export default async function Roster({ searchParams }: { searchParams: Promise<S
               memberUsername: r.memberUsername,
               memberDeparted: r.memberStatus === "departed",
               originalOwner: isCurrentPlayer ? null : owner,
+              ...(attendance
+                ? {
+                    attended: attendance.byMember.get(r.memberId)?.attended ?? 0,
+                    attendance: attendance.byMember.get(r.memberId)?.percent ?? (attendance.total ? 0 : null),
+                  }
+                : {}),
               ...(balances
                 ? (() => {
                     const dkp = balances.byCharacter.get(r.id)?.balance ?? 0;

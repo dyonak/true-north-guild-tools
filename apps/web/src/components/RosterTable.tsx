@@ -22,9 +22,14 @@ export interface RosterRow {
   memberDkp?: number | null;
   /** What the DKP column shows and sorts by: the member's total (pooled) or the character's own. */
   dkpShown?: number | null;
+  /** The member's 30-day attendance: percent (null when no events were held) and events attended. Pooled only. */
+  attendance?: number | null;
+  attended?: number;
 }
 
-type Key = "memberName" | "name" | "level" | "className" | "raceName" | "skillValue" | "dkpShown";
+type Key = "memberName" | "name" | "level" | "className" | "raceName" | "skillValue" | "dkpShown" | "attendance";
+
+const NUMERIC = new Set<Key>(["level", "skillValue", "dkpShown", "attendance"]);
 
 /** Quotes a CSV cell when needed, and defuses values a spreadsheet would run as a formula. */
 function csvCell(v: string | number | null): string {
@@ -41,6 +46,8 @@ const EXPAND_ALL_KEY = "roster.expandAll";
  * opens to list every character. The search box filters it as you type and
  * opens a member when it matches an alt; column headers sort it (click again
  * to reverse); Export CSV downloads every character in the shown groups.
+ * With pooled points the collapsed row is the member (points and attendance)
+ * and the character columns appear only while some member is open.
  * The search box belongs to the filter form (by id), so pressing Filter keeps it.
  */
 export function RosterTable({
@@ -50,9 +57,15 @@ export function RosterTable({
   formId,
   truncated = false,
   dkpMode = null,
+  attendanceEvents = 0,
+  filtered = false,
 }: {
-  /** Show the DKP column: pooled = the member's total on their row; character = each character's own. */
+  /** Show the DKP column: pooled = one line per member with their total; character = each character's own. */
   dkpMode?: "pooled" | "character" | null;
+  /** How many events the attendance percentages are out of. */
+  attendanceEvents?: number;
+  /** True when the page is filtered by something about the characters. */
+  filtered?: boolean;
   rows: RosterRow[];
   skillName?: string;
   initialQuery?: string;
@@ -65,9 +78,14 @@ export function RosterTable({
   // Members opened or closed by hand, as exceptions to the Expand All switch.
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
 
+  const pooled = dkpMode === "pooled";
+  // A character filter opens every member line, so the matches are in view.
+  const openForFilter = pooled && filtered;
+
   useEffect(() => {
-    if (localStorage.getItem(EXPAND_ALL_KEY) === "1") setExpandAll(true);
-  }, []);
+    setExpandAll(openForFilter || localStorage.getItem(EXPAND_ALL_KEY) === "1");
+    setFlipped(new Set());
+  }, [openForFilter]);
 
   function onExpandAll(on: boolean) {
     setExpandAll(on);
@@ -99,18 +117,19 @@ export function RosterTable({
       const x = a[key];
       const y = b[key];
       // Blanks always go last, whichever way the column is sorted.
-      if (x === null && y === null) return 0;
-      if (x === null) return 1;
-      if (y === null) return -1;
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
       const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { sensitivity: "base" });
       return c * dir || a.name.localeCompare(b.name);
     });
   }, [rows, sort]);
 
   const groups = useMemo(
-    () => groupRoster(sorted, query, (id) => expandAll !== flipped.has(id)),
-    [sorted, query, expandAll, flipped],
+    () => groupRoster(sorted, query, (id) => expandAll !== flipped.has(id), pooled),
+    [sorted, query, expandAll, flipped, pooled],
   );
+  const anyOpen = groups.some((g) => g.open);
   const q = query.trim().toLowerCase();
   // What a search matched, for the count and the CSV: every character of a
   // member matched by player name, else the matching characters.
@@ -128,12 +147,14 @@ export function RosterTable({
     const header = ["Player", "Discord handle", "Character", "Original owner", "Level", "Class", "Race"];
     if (skillName) header.push(skillName);
     if (dkpMode) header.push("Character DKP", "Member DKP");
+    if (pooled) header.push("30 Day RA %");
     header.push("Departed");
     const lines = [header.map(csvCell).join(",")];
     for (const r of matched) {
       const cells: (string | number | null)[] = [r.memberName, r.memberUsername, r.name, r.originalOwner, r.level, r.className, r.raceName];
       if (skillName) cells.push(r.skillValue);
       if (dkpMode) cells.push(r.dkp ?? 0, r.memberDkp ?? 0);
+      if (pooled) cells.push(r.attendance ?? null);
       cells.push(r.memberDeparted ? "yes" : "");
       lines.push(cells.map(csvCell).join(","));
     }
@@ -148,14 +169,14 @@ export function RosterTable({
     URL.revokeObjectURL(a.href);
   }
 
-  function Th({ k, children }: { k: Key; children: React.ReactNode }) {
+  function Th({ k, className, title, children }: { k: Key; className?: string; title?: string; children: React.ReactNode }) {
     const active = sort?.key === k;
     return (
-      <th aria-sort={active ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}>
+      <th className={className} title={title} aria-sort={active ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}>
         <button
           type="button"
           className="sort"
-          onClick={() => setSort(active ? { key: k, dir: sort!.dir === 1 ? -1 : 1 } : { key: k, dir: k === "level" || k === "skillValue" || k === "dkpShown" ? -1 : 1 })}
+          onClick={() => setSort(active ? { key: k, dir: sort!.dir === 1 ? -1 : 1 } : { key: k, dir: NUMERIC.has(k) ? -1 : 1 })}
         >
           {children}
           <span className="arrow">{active ? (sort!.dir === 1 ? "▲" : "▼") : "↕"}</span>
@@ -163,6 +184,85 @@ export function RosterTable({
       </th>
     );
   }
+
+  const characterHeads = (
+    <>
+      <Th k="name">Character</Th>
+      <Th k="level">Level</Th>
+      <Th k="className">Class</Th>
+      <Th k="raceName">Race</Th>
+      {skillName ? <Th k="skillValue">{skillName}</Th> : null}
+    </>
+  );
+  const characterCells = (r: RosterRow) => (
+    <>
+      <td>
+        {r.name}
+        {r.originalOwner ? <span className="muted small"> · orig. {r.originalOwner}</span> : null}
+      </td>
+      <td>{r.level ?? "—"}</td>
+      <td>{r.className ?? "—"}</td>
+      <td>{r.raceName ?? "—"}</td>
+      {skillName ? <td>{r.skillValue ?? "—"}</td> : null}
+    </>
+  );
+
+  /** One line per member, with their characters on lines of their own below it. */
+  const memberTable = (
+    <table className="member-lines">
+      <thead>
+        <tr>
+          <Th k="memberName" className="ml-player">Player</Th>
+          <Th k="dkpShown" className="ml-num">DKP</Th>
+          <Th k="attendance" className="ml-num" title={`Share of the guild's ${attendanceEvents} event${attendanceEvents === 1 ? "" : "s"} in the last 30 days that they attended`}>
+            30 Day RA %
+          </Th>
+          {anyOpen ? characterHeads : <td />}
+        </tr>
+      </thead>
+      <tbody>
+        {groups.map((g) => {
+          const m = g.lead;
+          const full = g.shown.length === g.chars.length;
+          return (
+            <Fragment key={g.memberId}>
+              <tr className={`group-head expandable${g.open ? " open" : ""}`} onClick={() => toggle(g.memberId)}>
+                <td>
+                  <button
+                    type="button"
+                    className="expander"
+                    aria-expanded={full}
+                    aria-label={`${full ? "Hide" : "Show all"} ${m.memberName}'s characters`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggle(g.memberId);
+                    }}
+                  >
+                    {full ? "▾" : "▸"}
+                  </button>
+                  <Link href={`/members/${m.memberId}`} onClick={(e) => e.stopPropagation()}>
+                    {m.memberName}
+                  </Link>
+                  {m.memberDeparted ? <span className="badge departed">departed</span> : null}
+                </td>
+                <td className={`dkp-amount${(m.memberDkp ?? 0) < 0 ? " dkp-neg" : ""}`}>{m.memberDkp ?? 0}</td>
+                <td className="dkp-amount" title={m.attendance == null ? "No events in the last 30 days" : `${m.attended ?? 0} of ${attendanceEvents} events`}>
+                  {m.attendance == null ? "—" : `${m.attendance}%`}
+                </td>
+                <td colSpan={anyOpen ? (skillName ? 5 : 4) : 1} />
+              </tr>
+              {g.shown.map((r) => (
+                <tr key={r.id} className="group-alt">
+                  <td colSpan={3} />
+                  {characterCells(r)}
+                </tr>
+              ))}
+            </Fragment>
+          );
+        })}
+      </tbody>
+    </table>
+  );
 
   return (
     <>
@@ -196,15 +296,11 @@ export function RosterTable({
         </button>
       </div>
       <div className="panel" style={{ padding: 0, overflowX: "auto" }}>
-    <table>
+    {pooled ? memberTable : <table>
       <thead>
         <tr>
           <Th k="memberName">Player</Th>
-          <Th k="name">Character</Th>
-          <Th k="level">Level</Th>
-          <Th k="className">Class</Th>
-          <Th k="raceName">Race</Th>
-          {skillName ? <Th k="skillValue">{skillName}</Th> : null}
+          {characterHeads}
           {dkpMode ? <Th k="dkpShown">DKP</Th> : null}
         </tr>
       </thead>
@@ -253,17 +349,10 @@ export function RosterTable({
                         </>
                       ) : null}
                     </td>
-                    <td>
-                      {r.name}
-                      {r.originalOwner ? <span className="muted small"> · orig. {r.originalOwner}</span> : null}
-                    </td>
-                    <td>{r.level ?? "—"}</td>
-                    <td>{r.className ?? "—"}</td>
-                    <td>{r.raceName ?? "—"}</td>
-                    {skillName ? <td>{r.skillValue ?? "—"}</td> : null}
+                    {characterCells(r)}
                     {dkpMode ? (
-                      <td className={`dkp-amount${(r.dkpShown ?? 0) < 0 ? " dkp-neg" : ""}`} title={dkpMode === "pooled" ? `${r.memberName}'s total across their characters (this character: ${r.dkp ?? 0})` : undefined}>
-                        {dkpMode === "pooled" && !head ? <span className="muted small">{r.dkp ?? 0}</span> : (r.dkpShown ?? 0)}
+                      <td className={`dkp-amount${(r.dkpShown ?? 0) < 0 ? " dkp-neg" : ""}`}>
+                        {r.dkpShown ?? 0}
                       </td>
                     ) : null}
                   </tr>
@@ -273,7 +362,7 @@ export function RosterTable({
           );
         })}
       </tbody>
-    </table>
+    </table>}
         {!groups.length ? <p className="muted center" style={{ padding: "2rem 1rem" }}>No characters match.</p> : null}
       </div>
     </>

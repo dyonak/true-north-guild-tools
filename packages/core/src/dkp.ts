@@ -1226,14 +1226,37 @@ export async function adjustDkp(db: Tx, actor: Actor, guild: GuildLike, name: st
 
 export const ATTENDANCE_DAYS = 30;
 
+/** Events that count toward attendance: held ones, leaving out test events. */
+const isHeld = () => and(inArray(events.status, ["live", "closed", "archived"]), eq(events.testMode, false));
+const attendanceSince = (now: Date) => new Date(now.getTime() - ATTENDANCE_DAYS * 86_400_000);
+const attendancePercent = (attended: number, total: number) => (total ? Math.round((attended / total) * 100) : null);
+
+/**
+ * Everyone's share of the guild's events in the last 30 days, by the same
+ * rules as memberActivity. Members missing from `byMember` attended none.
+ */
+export async function allAttendance(db: Tx, now = new Date()) {
+  const recent = and(isHeld(), gte(events.startAt, attendanceSince(now)), lte(events.startAt, now));
+  const [{ total } = { total: 0 }] = await db.select({ total: sql<number>`count(*)::int` }).from(events).where(recent);
+  const rows = await db
+    .select({ memberId: tickAttendance.memberId, attended: sql<number>`count(distinct ${events.id})::int` })
+    .from(tickAttendance)
+    .innerJoin(eventTicks, eq(eventTicks.id, tickAttendance.tickId))
+    .innerJoin(events, eq(events.id, eventTicks.eventId))
+    .where(recent)
+    .groupBy(tickAttendance.memberId);
+  const byMember = new Map(rows.map((r) => [r.memberId, { attended: r.attended, percent: attendancePercent(r.attended, total) }]));
+  return { days: ATTENDANCE_DAYS, total, byMember };
+}
+
 /**
  * A member's recent activity: share of the guild's events in the last 30 days
  * they were on attendance for (any checkpoint or kill), their 5 most recent
  * events, and their 5 most recent items won. Test events don't count.
  */
 export async function memberActivity(db: Tx, memberId: string, now = new Date(), recent = 5) {
-  const since = new Date(now.getTime() - ATTENDANCE_DAYS * 86_400_000);
-  const held = and(inArray(events.status, ["live", "closed", "archived"]), eq(events.testMode, false));
+  const since = attendanceSince(now);
+  const held = isHeld();
   const attendedSql = sql<boolean>`exists (select 1 from ${tickAttendance} ta join ${eventTicks} t on t.id = ta.tick_id where t.event_id = ${events.id} and ta.member_id = ${memberId})`;
   const [{ total, attended } = { total: 0, attended: 0 }] = await db
     .select({ total: sql<number>`count(*)::int`, attended: sql<number>`count(*) filter (where ${attendedSql})::int` })
@@ -1253,5 +1276,5 @@ export async function memberActivity(db: Tx, memberId: string, now = new Date(),
     .where(and(eq(eventLoot.memberId, memberId), eq(events.testMode, false)))
     .orderBy(desc(eventLoot.createdAt), desc(eventLoot.id))
     .limit(recent);
-  return { days: ATTENDANCE_DAYS, total, attended, percent: total ? Math.round((attended / total) * 100) : null, recentEvents, recentLoot };
+  return { days: ATTENDANCE_DAYS, total, attended, percent: attendancePercent(attended, total), recentEvents, recentLoot };
 }

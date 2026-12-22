@@ -6,6 +6,7 @@ import {
   adjustDkp,
   memberActivity,
   addEventLoot,
+  allAttendance,
   allBalances,
   archiveWithAwards,
   autoCloseEvent,
@@ -464,6 +465,12 @@ describe("items, hand awards and balances", () => {
     await liveEvent({ title: "Two" });
     const act = await memberActivity(db, A);
     expect(act).toMatchObject({ total: 2, attended: 1, percent: 50 });
+    // The roster's figures for everyone match each member's own.
+    const all = await allAttendance(db);
+    expect(all.total).toBe(2);
+    expect(all.byMember.get(A)).toEqual({ attended: 1, percent: 50 });
+    const other = await memberActivity(db, B);
+    expect(all.byMember.get(B)?.percent ?? 0).toBe(other.percent);
     expect(act.recentEvents.map((e) => e.title)).toEqual(["One"]);
     expect(act.recentLoot[0]).toMatchObject({ name: "Robe", characterName: "Annalt", cost: 3 });
   });
