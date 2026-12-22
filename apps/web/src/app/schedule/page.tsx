@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ne, sql } from "drizzle-orm";
-import { canCreateEvents, featureEnabled, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, projectedOccurrences, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
+import { canCreateEvents, featureEnabled, canAddLoot, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, projectedOccurrences, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
 import { eventSignups } from "@tn/db";
 import { WeekCalendar, type CalendarItem } from "@/components/WeekCalendar";
 import { TimersSection } from "@/components/TimersSection";
@@ -72,6 +72,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         allowed: r.allowed,
       })),
       editHref: canEditEvent(viewer.access, viewer.discordId, e) && e.status !== "archived" ? `/schedule/${e.id}` : undefined,
+      itemsHref: e.status === "live" && canAddLoot(viewer.access, viewer.discordId, e) ? `/schedule/${e.id}` : undefined,
     })),
     // Coming weeks of repeating events: shown here only; each is made for real when the week before starts.
     ...upcoming

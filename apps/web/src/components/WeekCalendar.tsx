@@ -22,6 +22,8 @@ export interface CalendarItem {
   href: string | null;
   /** Shown to the event's creator and officers. */
   editHref?: string;
+  /** The event's page, for people who can add items there but not edit the event. */
+  itemsHref?: string;
   status?: string;
   test?: boolean;
   repeats?: boolean;
@@ -331,6 +333,10 @@ function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () =>
           {it.editHref ? (
             <a className="button secondary" href={it.editHref}>
               Edit
+            </a>
+          ) : it.itemsHref ? (
+            <a className="button secondary" href={it.itemsHref}>
+              Add items
             </a>
           ) : null}
           {it.href ? (

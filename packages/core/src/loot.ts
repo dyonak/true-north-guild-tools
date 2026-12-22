@@ -1,5 +1,6 @@
 import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
+import type { Access } from "./access";
 import { characters, eventLoot, events, items, members, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
@@ -98,9 +99,18 @@ export async function resolveLootItem(db: Tx, raw: string, wiki?: WikiLookup): P
   return { itemId: null, name: text.replace(/\s+/g, " ").slice(0, 120), url: null };
 }
 
-function requireLootEditor(guild: GuildLike, actor: Actor, ev: EventRow) {
+/** Who may add items to an event: any applicant or above. Test events stay with the people who can edit them. */
+export function canAddLoot(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy" | "testMode">) {
+  return canEditEvent(access, actorId, ev) || (!!access?.isGuildMember && !ev.testMode);
+}
+
+/** Who may take an item back: officers, the event's creator, or whoever added it. */
+export function canRemoveLoot(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy">, loot: Pick<LootRow, "addedBy">) {
+  return canEditEvent(access, actorId, ev) || (!!access?.isGuildMember && !!actorId && loot.addedBy === actorId);
+}
+
+function requireLootOpen(guild: GuildLike, actor: Actor, ev: EventRow) {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
-  if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can record loot.");
   if (ev.status === "scheduled") throw new UserError("Loot can be recorded once the event has started.");
   if (ev.status !== "live") throw new UserError("This event is closed, so its loot is locked.");
 }
@@ -121,9 +131,12 @@ export async function suggestRosterCharacters(db: Tx, text: string, limit = 25) 
 export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, eventId: number, raw: string, characterName: string, wiki?: WikiLookup, cost?: number | null) {
   const [ev] = await db.select().from(events).where(eq(events.id, eventId));
   if (!ev) throw new UserError("Event not found.");
-  requireLootEditor(guild, actor, ev);
+  if (!canAddLoot(actor.access, actor.discordId, ev)) throw new PermissionError("Only guild applicants and members can record loot.");
+  requireLootOpen(guild, actor, ev);
   if (cost != null) {
     if (!featureEnabled(guild.settings, "dkp", actor.access)) throw new UserError("Item costs can't be recorded yet. Leave cost empty.");
+    // A cost is charged to the winner, so it stays with the people who run the event.
+    if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can set an item's cost. Leave cost empty.");
     if (!Number.isInteger(cost) || cost < 0 || cost > MAX_AMOUNT) throw new UserError(`The cost must be a whole number from 0 to ${MAX_AMOUNT}.`);
   }
   const who = characterName.trim();
@@ -164,7 +177,8 @@ export async function removeEventLoot(db: Tx, actor: Actor, guild: GuildLike, lo
   const [loot] = await db.select().from(eventLoot).where(eq(eventLoot.id, lootId));
   if (!loot) throw new UserError("That loot entry no longer exists.");
   const [ev] = await db.select().from(events).where(eq(events.id, loot.eventId));
-  requireLootEditor(guild, actor, ev!);
+  if (!canRemoveLoot(actor.access, actor.discordId, ev!, loot)) throw new PermissionError("Only officers, the event's creator, or whoever added the item can remove it.");
+  requireLootOpen(guild, actor, ev!);
   await refundItem(db, actor, loot, ev!.title);
   await db.delete(eventLoot).where(eq(eventLoot.id, lootId));
   await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, loot.eventId));

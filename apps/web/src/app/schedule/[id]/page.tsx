@@ -1,14 +1,15 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canEditEvent, dkpVisible, eventDkp, listPayoutTypes, TRIGGER_LABEL, amountFor, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, canEditEvent, dkpVisible, eventDkp, listPayoutTypes, TRIGGER_LABEL, amountFor, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, signupLabel, signupsByRole, STATUS_LABEL } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
 import { LocalTime } from "@/components/LocalTime";
 import { discordChannelUrl, discordServerInfo } from "@/lib/discord-server";
+import { EventItems } from "../EventItems";
 import { scoped } from "@/lib/site";
-import { requireEventCreator } from "@/lib/viewer";
+import { requireEvents } from "@/lib/viewer";
 import { attendanceAction, bonusAction, eventOpAction, killAction, manualAwardAction, reverseManualAction, signupOfficerAction, updateEventAction } from "../actions";
 
 function Op({ id, op, label, confirm, className = "secondary" }: { id: number; op: string; label: string; confirm?: string; className?: string }) {
@@ -22,14 +23,31 @@ function Op({ id, op, label, confirm, className = "secondary" }: { id: number; o
 }
 
 export default async function EventPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ created?: string }> }) {
-  const viewer = await requireEventCreator();
+  const viewer = await requireEvents();
   const { guild, access } = viewer;
   const { id } = await params;
   const sp = await searchParams;
   const view = await scoped((db) => eventView(db, Number(id)));
   if (!view) notFound();
   const ev = view.event;
-  if (!canEditEvent(access, viewer.discordId, ev)) redirect("/schedule");
+  if (!canEditEvent(access, viewer.discordId, ev)) {
+    // Everyone else who can add items gets the event's items only.
+    if (!canAddLoot(access, viewer.discordId, ev) || ev.status === "cancelled") redirect("/schedule");
+    return (
+      <>
+        <p className="small">
+          <Link href="/schedule">← Schedule</Link>
+        </p>
+        <h1>
+          {ev.title} <span className="badge">{STATUS_LABEL[ev.status]}</span>
+        </h1>
+        <p>
+          <LocalTime iso={ev.startAt.toISOString()} />
+        </p>
+        <EventItems event={ev} loot={view.loot} viewer={viewer} />
+      </>
+    );
+  }
   const [types, mobs, groups, catalog, roster, discord] = await Promise.all([
     scoped((db) => listEventTypes(db, { includeInactive: true })),
     scoped((db) => listMobs(db, { includeInactive: true })),
@@ -173,44 +191,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         {isOfficer ? <p className="muted small">Place gives someone a spot even past a full role or the cap.</p> : null}
       </div>
 
-      <h2>Items</h2>
-      <div className="panel">
-        {view.loot.length ? (
-          <table>
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th>Won by</th>
-                <th>Recorded</th>
-              </tr>
-            </thead>
-            <tbody>
-              {view.loot.map((l) => (
-                <tr key={l.id}>
-                  <td>
-                    {l.url ? (
-                      <a href={l.url} target="_blank" rel="noreferrer">
-                        {l.name}
-                      </a>
-                    ) : (
-                      l.name
-                    )}
-                  </td>
-                  <td>{l.characterName ?? "—"}</td>
-                  <td className="muted small">{formatDateTime(l.createdAt, guild.timezone)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p className="muted">No items recorded.</p>
-        )}
-        <p className="muted small">
-          {ev.status === "closed" || ev.status === "archived"
-            ? "The event is closed, so its items are locked."
-            : "Officers and the event's creator record items in the event's Discord channel with /event item add while it's active."}
-        </p>
-      </div>
+      <EventItems event={ev} loot={view.loot} viewer={viewer} />
 
       <h2>Attendance</h2>
       <div className="panel">

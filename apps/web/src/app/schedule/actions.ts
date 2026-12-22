@@ -2,9 +2,14 @@
 
 import { redirect } from "next/navigation";
 import {
+  addEventLoot,
   awardManual,
   checkpointLabel,
   getEvent,
+  itemByUrl,
+  pastedWikiLink,
+  readWikiItem,
+  removeEventLoot,
   recordKill,
   removeKill,
   reverseManual,
@@ -182,5 +187,30 @@ export async function reverseManualAction(_: ActionState, fd: FormData): Promise
     const v = await requireEvents();
     await scoped((db) => reverseManual(db, v.actor, v.guild, Number(str(fd, "ledgerId"))));
     return "Taken back.";
+  }, ["/schedule"]);
+}
+
+/** Add an item that dropped and who won it. Any applicant or above. */
+export async function addItemAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireEvents();
+    const raw = str(fd, "item") ?? "";
+    const rawCost = str(fd, "cost");
+    const cost = rawCost ? Number(rawCost) : null;
+    // A new wiki link: read the page (name and stats) before the database work, which shouldn't wait on the wiki.
+    const link = pastedWikiLink(raw);
+    const wiki = link && !(await scoped((db) => itemByUrl(db, link))) ? await readWikiItem(link) : undefined;
+    const r = await scoped((db) => addEventLoot(db, v.actor, v.guild, Number(str(fd, "eventId")), raw, str(fd, "character") ?? "", wiki, cost));
+    const note = r.added ? " It's new to the item list." : r.known ? "" : " It isn't in the item list, so it was kept as typed.";
+    return `${r.loot.name} added for ${r.loot.characterName}.${note}`;
+  }, ["/schedule"]);
+}
+
+/** Take back an item added by mistake. */
+export async function removeItemAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireEvents();
+    const r = await scoped((db) => removeEventLoot(db, v.actor, v.guild, Number(str(fd, "lootId"))));
+    return `${r.loot.name} removed.`;
   }, ["/schedule"]);
 }

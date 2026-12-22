@@ -171,10 +171,10 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/event item add",
-        what: "Record an item that dropped and the character who won it. Use it in the event's discussion thread (or channel) while the event is active; it doesn't work anywhere else. Officers and the event's creator only.",
+        what: "Record an item that dropped and the character who won it. Use it in the event's discussion thread (or channel) while the event is active; it doesn't work anywhere else. Anyone from applicant up can add items, here or on the event's page on the site.",
         example: "/event item add item:Robe of Shifting Sand character:Thorin",
         note: "Paste a wiki link instead of a name to add a new item to the item list. Items lock when the event closes.",
-        dkpNote: "Add cost: with the winning bid to charge it to the character (spent from their own points or their member's pool, as Settings says).",
+        dkpNote: "Officers and the event's creator can add cost: with the winning bid to charge it to the character (spent from their own points or their member's pool, as Settings says).",
         events: true,
       },
       {
@@ -201,7 +201,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/event item delete",
-        what: "Delete an item recorded by mistake, while the event is still active. The list shows each item with who won it, so two of the same drop can be told apart. Officers and the event's creator only.",
+        what: "Delete an item recorded by mistake, while the event is still active. The list shows each item with who won it, so two of the same drop can be told apart. Officers and the event's creator can delete any item; everyone else can delete the ones they added.",
         example: "/event item delete item:Robe of Shifting Sand → Thorin",
         note: "If the event has no items yet, the list says so and nothing is deleted.",
         events: true,
