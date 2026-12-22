@@ -228,4 +228,19 @@ describe("tracking", () => {
     expect(eventLines(board)[0]).toContain("**Raid night**");
     await db.delete(events).where(eq(events.title, "Raid night"));
   });
+
+  it("board drops a raid once it's stopped, but keeps running and paused ones", async () => {
+    const started = new Date(Date.now() - 2 * H);
+    const rows = await db
+      .insert(events)
+      .values([
+        { title: "Running raid", startAt: started, status: "live" },
+        { title: "Paused raid", startAt: started, status: "live", checksPausedAt: new Date() },
+        { title: "Stopped raid", startAt: started, status: "live", endedAt: new Date() },
+      ])
+      .returning();
+    const board = await loadTimerBoard(db);
+    expect(board.events.map((e) => e.title).sort()).toEqual(["Paused raid", "Running raid"]);
+    await db.delete(events).where(inArray(events.id, rows.map((r) => r.id)));
+  });
 });
