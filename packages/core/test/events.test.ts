@@ -13,6 +13,7 @@ import {
   recordTod,
   recordBatphone,
   addEventLoot,
+  itemWins,
   customRolesOf,
   listEventLoot,
   noShowMemberIds,
@@ -48,7 +49,7 @@ import {
   startEvent,
   type EventInput,
 } from "../src/index";
-import { actorFor, setupDb, teardownDb, testSettings } from "./helpers";
+import { actorFor, guildDb, setupDb, teardownDb, testSettings } from "./helpers";
 
 const OFFICER = "300000000000000001";
 const RECRUITER = "300000000000000002";
@@ -304,6 +305,16 @@ describe("events", () => {
     const typed = await addEventLoot(db, officer, guild, ev.id, "Mystery  Gem", "Cywiz");
     expect(typed.loot).toMatchObject({ itemId: null, name: "Mystery Gem" });
     await removeEventLoot(db, officer, guild, typed.loot.id);
+    // The item's page lists its winners, newest first; other guilds and test events don't show.
+    const robe = known.loot.itemId!;
+    expect((await itemWins(db, robe)).map((w) => [w.characterName, w.memberId, w.eventTitle])).toEqual([
+      ["Bodru", B, ev.title],
+      ["Annclr", A, ev.title],
+    ]);
+    expect(await itemWins(await guildDb(2), robe)).toEqual([]);
+    await db.update(events).set({ testMode: true }).where(eq(events.id, ev.id));
+    expect(await itemWins(db, robe)).toEqual([]);
+    await db.update(events).set({ testMode: false }).where(eq(events.id, ev.id));
     expect((await listEventLoot(db, ev.id)).map((l) => l.name)).toEqual(["Robe of Shifting Sand", "Robe of Shifting Sand", "Dusty Dragon Scale"]);
     expect((await eventView(db, ev.id))!.loot).toHaveLength(3);
     await autoCloseEvent(db, ev.id);

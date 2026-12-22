@@ -1,10 +1,10 @@
 /**
  * The Items tab and item pages: the whole item list in a compact shape for
  * searching, filtering and sorting in the browser, one item's droppers with
- * their zones, and the in-game chat link.
+ * their zones and who has won it, and the in-game chat link.
  */
-import { and, asc, eq, sql } from "drizzle-orm";
-import { items, mobItems, mobs, zones, type Tx } from "@tn/db";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { eventLoot, events, items, members, mobItems, mobs, zones, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { saveItemInfo, type Item } from "./items";
@@ -190,6 +190,39 @@ export async function itemDrops(db: Tx, item: Pick<Item, "id" | "dropSources">):
 /** "Thrallmaster Zladen (Fallen Pass)", or just the name when the zone isn't known. */
 export function formatDrop(d: Pick<ItemDrop, "name" | "zone">) {
   return d.zone ? `${d.name} (${d.zone})` : d.name;
+}
+
+export interface ItemWin {
+  id: number;
+  characterName: string | null;
+  /** The winner's member, while they're still on the roster. */
+  memberId: string | null;
+  memberName: string | null;
+  eventTitle: string;
+  cost: number | null;
+  wonAt: Date;
+}
+
+/**
+ * Who has won an item at this guild's events, newest first. Test events are
+ * left out, and so are items typed in by a name the item list didn't have.
+ */
+export async function itemWins(db: Tx, itemId: number): Promise<ItemWin[]> {
+  return db
+    .select({
+      id: eventLoot.id,
+      characterName: eventLoot.characterName,
+      memberId: members.discordId,
+      memberName: members.displayName,
+      eventTitle: events.title,
+      cost: eventLoot.cost,
+      wonAt: eventLoot.createdAt,
+    })
+    .from(eventLoot)
+    .innerJoin(events, eq(events.id, eventLoot.eventId))
+    .leftJoin(members, eq(members.discordId, eventLoot.memberId))
+    .where(and(eq(eventLoot.itemId, itemId), eq(events.testMode, false)))
+    .orderBy(desc(eventLoot.createdAt), desc(eventLoot.id));
 }
 
 const LINK_ID_RE = /^[0-9a-f]{24}$/i;

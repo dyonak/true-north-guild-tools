@@ -207,8 +207,7 @@ details.fold > .fold-body { padding: 0.25rem 0 1rem; }
 .item-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; justify-content: space-between; }
 .item-top h1 { margin: 0; }
 .item-grid { display: grid; grid-template-columns: minmax(0, 560px) minmax(0, 1fr); gap: 1rem; align-items: start; margin-top: 1rem; }
-.item-history:not(:empty) { margin-top: 1rem; }
-.item-grid + .item-history + details { margin-top: 1rem; }
+.item-history { margin-top: 1rem; }
 @media (max-width: 800px) { .item-grid { grid-template-columns: 1fr; } }
 .drops-list { list-style: none; padding: 0; margin: 0; }
 .drops-list li { padding: 0.3rem 0; border-bottom: 1px solid var(--border); display: flex; gap: 0.4rem; align-items: center; }

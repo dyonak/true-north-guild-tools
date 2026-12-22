@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { gameLink, getItem, itemDrops, itemSiteLinks } from "@tn/core";
+import { dkpVisible, formatDate, gameLink, getItem, itemDrops, itemSiteLinks, itemWins } from "@tn/core";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { CopyGameLink } from "@/components/CopyGameLink";
 import { ItemCard } from "@/components/ItemLink";
@@ -15,6 +15,8 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
   const item = await scoped((db) => getItem(db, Number(id)));
   if (!item) notFound();
   const drops = await scoped((db) => itemDrops(db, item));
+  const wins = await scoped((db) => itemWins(db, item.id));
+  const showCost = dkpVisible(viewer.guild, viewer.access);
   const link = item.gameLinkId ? gameLink(item.name, item.gameLinkId) : null;
 
   return (
@@ -75,9 +77,41 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
         </div>
       </div>
 
-      {/* Reserved for this item's award history once that's announced. */}
-      <div className="item-history" />
-
+      <div className="panel item-history">
+        <h2 style={{ marginTop: 0 }}>Win history</h2>
+        {wins.length ? (
+          <table>
+            <thead>
+              <tr>
+                <th>Won by</th>
+                <th>Event</th>
+                {showCost ? <th>Cost</th> : null}
+                <th>Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {wins.map((w) => (
+                <tr key={w.id}>
+                  <td>
+                    {w.characterName ?? "—"}
+                    {w.memberId ? (
+                      <span className="small">
+                        {" "}
+                        <Link href={`/members/${w.memberId}`}>{w.memberName}</Link>
+                      </span>
+                    ) : null}
+                  </td>
+                  <td>{w.eventTitle}</td>
+                  {showCost ? <td className="dkp-amount">{w.cost ?? "—"}</td> : null}
+                  <td className="muted small">{formatDate(w.wonAt, viewer.guild.timezone)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="muted">No wins recorded yet.</p>
+        )}
+      </div>
     </>
   );
 }
