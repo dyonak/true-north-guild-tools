@@ -560,9 +560,12 @@ export async function recordKillVoice(db: Tx, tickId: number, voiceMemberIds: st
 // Working out an event's awards
 // ---------------------------------------------------------------------------
 
-/** Rows settleEvent compares against: automatic awards and their corrections, not hand awards or items. */
+/** Automatic awards and their corrections, not hand awards or items. */
+export const isAutomatic = and(inArray(dkpLedger.reason, ["payout", "reversal"]), isNull(dkpLedger.reversesId), isNull(dkpLedger.lootId))!;
+
+/** Rows settleEvent compares against: an event's automatic awards. */
 function autoRows(eventId: number) {
-  return and(eq(dkpLedger.eventId, eventId), inArray(dkpLedger.reason, ["payout", "reversal"]), isNull(dkpLedger.reversesId), isNull(dkpLedger.lootId))!;
+  return and(eq(dkpLedger.eventId, eventId), isAutomatic)!;
 }
 
 export interface Award {
@@ -577,15 +580,16 @@ export interface Award {
 /**
  * The automatic awards an event's checkpoints, kills and bonuses come to right
  * now, one per payout, checkpoint and member. Writes nothing: the event page
- * shows these as pending until the event is archived.
+ * shows these as pending until the event is archived. With `memberId`, only
+ * that member's.
  */
-export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot): Promise<Award[]> {
+export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot, memberId?: string): Promise<Award[]> {
   const ticks = await db.select().from(eventTicks).where(eq(eventTicks.eventId, ev.id)).orderBy(asc(eventTicks.idx));
   const att = ticks.length
     ? await db
         .select({ tickId: tickAttendance.tickId, memberId: tickAttendance.memberId })
         .from(tickAttendance)
-        .where(inArray(tickAttendance.tickId, ticks.map((t) => t.id)))
+        .where(and(inArray(tickAttendance.tickId, ticks.map((t) => t.id)), memberId ? eq(tickAttendance.memberId, memberId) : undefined))
     : [];
   const byTick = new Map<number, string[]>();
   for (const a of att) byTick.set(a.tickId, [...(byTick.get(a.tickId) ?? []), a.memberId]);
@@ -1036,71 +1040,13 @@ export function spendable(settings: Partial<Pick<GuildSettings, "dkp">>, balance
   return balances.byMember.get(memberId)?.balance ?? 0;
 }
 
-export interface LedgerEntryView {
-  id: number;
-  amount: number;
-  reason: string;
-  label: string | null;
-  note: string | null;
-  characterName: string | null;
-  eventId: number | null;
-  eventTitle: string | null;
-  createdAt: Date;
-}
-
-async function entries(db: Tx, where: ReturnType<typeof and>, limit: number): Promise<LedgerEntryView[]> {
-  return db
-    .select({
-      id: dkpLedger.id,
-      amount: dkpLedger.amount,
-      reason: dkpLedger.reason,
-      label: dkpLedger.label,
-      note: dkpLedger.note,
-      characterName: characters.name,
-      eventId: dkpLedger.eventId,
-      eventTitle: events.title,
-      createdAt: dkpLedger.createdAt,
-    })
-    .from(dkpLedger)
-    .leftJoin(characters, eq(characters.id, dkpLedger.characterId))
-    .leftJoin(events, eq(events.id, dkpLedger.eventId))
-    .where(where)
-    .orderBy(desc(dkpLedger.createdAt), desc(dkpLedger.id))
-    .limit(limit);
-}
-
-/** A member's points for their page: totals, each character, recent awards and recent item purchases (archived events only). */
-export async function memberDkp(db: Tx, memberId: string, { recent = 20 } = {}) {
+/** A member's points: their total and each character's (archived events only). Their transactions are memberTransactions. */
+export async function memberDkp(db: Tx, memberId: string) {
   const balances = await allBalances(db);
   const chars = await db.select({ id: characters.id, name: characters.name }).from(characters).where(eq(characters.memberId, memberId)).orderBy(asc(characters.name));
-  const [awards, purchases] = await Promise.all([
-    entries(db, and(eq(dkpLedger.memberId, memberId), sql`not ${isSpend}`, isCounted), recent),
-    db
-      .select({
-        id: dkpLedger.id,
-        amount: dkpLedger.amount,
-        reason: dkpLedger.reason,
-        label: dkpLedger.label,
-        characterName: characters.name,
-        eventId: dkpLedger.eventId,
-        eventTitle: events.title,
-        itemId: eventLoot.itemId,
-        url: eventLoot.url,
-        createdAt: dkpLedger.createdAt,
-      })
-      .from(dkpLedger)
-      .leftJoin(characters, eq(characters.id, dkpLedger.characterId))
-      .leftJoin(events, eq(events.id, dkpLedger.eventId))
-      .leftJoin(eventLoot, eq(eventLoot.id, dkpLedger.lootId))
-      .where(and(eq(dkpLedger.memberId, memberId), isSpend, isCounted))
-      .orderBy(desc(dkpLedger.createdAt), desc(dkpLedger.id))
-      .limit(recent),
-  ]);
   return {
     total: balances.byMember.get(memberId) ?? { ...ZERO },
     characters: chars.map((c) => ({ ...c, ...(balances.byCharacter.get(c.id) ?? ZERO) })),
-    awards,
-    purchases,
   };
 }
 

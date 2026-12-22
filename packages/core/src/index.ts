@@ -25,6 +25,7 @@ export * from "./item-import";
 export * from "./item-catalog";
 export * from "./dkp";
 export * from "./dkp-guide";
+export * from "./dkp-history";
 export * from "./dkp-guide-text";
 export * from "./guide-markdown";
 export * from "./ledger";
