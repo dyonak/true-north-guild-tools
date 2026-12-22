@@ -189,7 +189,7 @@ interface Part {
   title: string;
   /** Its editable wording; parts without one are only a live table. */
   block?: GuideBlock;
-  /** A pale yellow warning box between the heading and the text. */
+  /** A warning box between the heading and the text. */
   warning?: GuideBlock;
   /** The live table under the wording. */
   live?: ReactNode;
