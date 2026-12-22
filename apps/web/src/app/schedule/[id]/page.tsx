@@ -35,6 +35,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   if (!canEditEvent(access, viewer.discordId, ev)) {
     // Everyone else gets the event's RSVPs, attendance and items.
     if (!canAddLoot(access, viewer.discordId, ev) || ev.status === "cancelled") redirect("/schedule");
+    const facts = [view.typeName, view.mobName ? `Mob: ${view.mobName}` : null, ev.minLevel ? `Minimum level: ${ev.minLevel}` : null].filter(Boolean);
     return (
       <>
         <p className="small">
@@ -52,6 +53,8 @@ export default async function EventPage({ params, searchParams }: { params: Prom
             </>
           ) : null}
         </p>
+        {facts.length ? <p>{facts.join(" · ")}</p> : null}
+        {ev.description ? <p className="event-description">{ev.description}</p> : null}
         <MemberAttendance view={view} viewer={viewer} />
         <EventItems event={ev} loot={view.loot} viewer={viewer} memberView />
       </>
