@@ -9,6 +9,7 @@ import {
   allAttendance,
   allBalances,
   archiveWithAwards,
+  attendanceWorth,
   autoCloseEvent,
   awardManual,
   createCharacter,
@@ -16,6 +17,7 @@ import {
   deleteEvent,
   ensureStarterPayoutTypes,
   eventDkp,
+  eventView,
   getEvent,
   listPayoutTypes,
   memberDkp,
@@ -228,6 +230,67 @@ describe("event awards", () => {
     expect(bal.byCharacter.get(ids.annMain!)!.balance).toBe(25);
     expect(bal.byCharacter.get(ids.bo!)!.balance).toBe(26);
     expect((await ledger()).filter((r) => r.amount < 0)).toHaveLength(1);
+  });
+
+  /** Each member's total from the attendance grid's numbers, the way the event page adds them up. */
+  async function gridTotals(eventId: number) {
+    const view = (await eventView(db, eventId))!;
+    const w = (await attendanceWorth(db, view.event))!;
+    const out: Record<string, number> = { ...w.hand };
+    for (const t of view.ticks) for (const p of t.attendees) out[p.memberId] = (out[p.memberId] ?? 0) + w.ticks[t.id]!;
+    for (const id of new Set(view.ticks.flatMap((t) => t.attendees.map((p) => p.memberId)))) out[id] = out[id]! + w.everyone.reduce((n, e) => n + e.amount, 0);
+    return Object.fromEntries(Object.entries(out).filter(([, n]) => n));
+  }
+  async function pageTotals(eventId: number) {
+    const out: Record<string, number> = {};
+    for (const t of (await eventDkp(db, (await getEvent(db, eventId))!)).totals) out[t.memberId] = (out[t.memberId] ?? 0) + t.total;
+    return Object.fromEntries(Object.entries(out).filter(([, n]) => n));
+  }
+
+  it("attendance grid values add up to the event's awards, before and after archiving", async () => {
+    await values();
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A, B], 2);
+    const h1 = await recordTick(db, ev.id, 1, [B], 1);
+    const kill = await recordKill(db, officer, on, ev);
+    await recordKillVoice(db, kill.tick.id, [A], false);
+    await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 1.5 });
+    await setCheckBonus(db, officer, on, ev.id, "1", { kind: "flat", value: 5 });
+    await awardManual(db, officer, on, ev.id, { payoutTypeId: null, amount: 4, memberIds: [B] });
+    const w = (await attendanceWorth(db, (await getEvent(db, ev.id))!))!;
+    expect(w.ticks[h1!.tick.id]).toBe(2 + 5);
+    expect(w.ticks[kill.tick.id]).toBe(38);
+    expect(await gridTotals(ev.id)).toEqual({ [A]: 2 + 38, [B]: 2 + 7 + 4 });
+    expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+    await archiveWithAwards(db, on, ev.id);
+    expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+  });
+
+  it("attendance grid includes No kill once closed, and has no values when none were paid", async () => {
+    await values();
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A], 1);
+    expect(await gridTotals(ev.id)).toEqual({ [A]: 1 });
+    await autoCloseEvent(db, ev.id);
+    expect(await gridTotals(ev.id)).toEqual({ [A]: 1 + 3 });
+    expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+    await archiveWithAwards(db, off, ev.id);
+    expect(await attendanceWorth(db, (await getEvent(db, ev.id))!)).toBeNull();
+  });
+
+  it("a single checkpoint can be changed without touching ones the page didn't show", async () => {
+    await values();
+    const ev = await liveEvent();
+    const t0 = await recordTick(db, ev.id, 0, [], 0);
+    await recordTick(db, ev.id, 1, [A], 1);
+    const mine = async () => (await eventView(db, ev.id))!.ticks.filter((t) => t.attendees.some((p) => p.memberId === A)).map((t) => t.idx);
+    await setTickAttendance(db, a, on, ev.id, A, [t0!.tick.id], [t0!.tick.id]);
+    expect(await mine()).toEqual([0, 1]);
+    await setTickAttendance(db, a, on, ev.id, A, [], [t0!.tick.id]);
+    expect(await mine()).toEqual([1]);
+    await expect(setTickAttendance(db, a, on, ev.id, A, [999999], [999999])).rejects.toThrow(/no longer/);
+    await archiveWithAwards(db, on, ev.id);
+    await expect(setTickAttendance(db, a, on, ev.id, A, [t0!.tick.id], [t0!.tick.id])).rejects.toThrow(/over/);
   });
 
   it("pays No kill at close only when nothing died, untouched by check bonuses", async () => {

@@ -426,3 +426,11 @@ dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
 .view-as-bar button { background: #10161d; color: #fff; }
 .view-as-bar ~ main .guide-index { top: 4rem; max-height: calc(100vh - 5rem); }
 .view-as-bar ~ main .guide-body [id] { scroll-margin-top: 4rem; }
+/* Event page attendance grid: names and totals stay in view while the checkpoints scroll. */
+.attendance-wrap { overflow-x: auto; }
+.attendance th, .attendance td { text-align: center; }
+.attendance th:first-child, .attendance td:first-child { text-align: left; position: sticky; left: 0; z-index: 1; background: var(--panel); white-space: nowrap; }
+.attendance th.total, .attendance td.total { text-align: right; position: sticky; right: 0; z-index: 1; background: var(--panel); font-weight: 600; font-variant-numeric: tabular-nums; }
+.attendance .worth { display: block; color: var(--accent-2); font-weight: 400; white-space: nowrap; }
+.attendance tr.mine td, .attendance tr.mine:hover td { background: var(--panel-2); }
+.attendance input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0; cursor: pointer; vertical-align: middle; }

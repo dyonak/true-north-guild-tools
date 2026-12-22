@@ -137,6 +137,16 @@ export async function attendanceAction(_: ActionState, fd: FormData): Promise<Ac
   }, ["/schedule"]);
 }
 
+/** The attendance grid: someone adds themselves to one checkpoint, or takes themselves off it. */
+export async function ownAttendanceAction(eventId: number, tickId: number, on: boolean): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireEvents();
+    if (!Number.isInteger(eventId) || !Number.isInteger(tickId)) throw new UserError("Pick a checkpoint.");
+    await scoped((db) => setTickAttendance(db, v.actor, v.guild, eventId, v.discordId, on ? [tickId] : [], [tickId]));
+    return "Attendance saved.";
+  }, ["/schedule"]);
+}
+
 /** Record a kill (op add, with an optional mob name) or take one back (op remove, with the kill's id). */
 export async function killAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
