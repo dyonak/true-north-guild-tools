@@ -3,6 +3,7 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  DiscordAPIError,
   EmbedBuilder,
   GuildScheduledEventEntityType,
   GuildScheduledEventPrivacyLevel,
@@ -46,6 +47,7 @@ import {
   KILL_VOICE_GRACE_MINUTES,
   purgeDeletedEvent,
   markPanelDirty,
+  clearReminderMessage,
   markReminderSent,
   markSynopsisPosted,
   releaseInterestNudge,
@@ -235,8 +237,8 @@ export function messageNonce(kind: string, ...parts: (number | string)[]): strin
 }
 
 async function post(channel: GuildTextBasedChannel | null, content: string, userIds: string[] = [], nonce?: string) {
-  if (!channel) return;
-  await channel.send({ content, allowedMentions: { users: userIds }, ...(nonce ? { nonce, enforceNonce: true } : {}) });
+  if (!channel) return null;
+  return channel.send({ content, allowedMentions: { users: userIds }, ...(nonce ? { nonce, enforceNonce: true } : {}) });
 }
 
 /** Marker in an event channel's topic, so a channel made just before a restart is found again instead of made twice. */
@@ -341,6 +343,7 @@ export class EventRunner {
       const seen = new Date();
       if (step.kind === "channel") await this.createChannel(ev);
       else if (step.kind === "reminder") await this.remind(ev);
+      else if (step.kind === "clear_reminder") await this.clearReminder(ev);
       else if (step.kind === "start") await this.start(ev);
       else if (step.kind === "tick") await this.takeTick(ev, step.idx, step.missed);
       else if (step.kind === "archive") await this.archive(ev);
@@ -494,10 +497,29 @@ export class EventRunner {
   private async remind(ev: EventRow) {
     const ids = await this.ctx.run((db) => reminderMemberIds(db, ev.id));
     const channel = await this.channelOf(ev);
+    let messageId: string | null = null;
     if (ids.length) {
-      await post(channel, `⏰ **${ev.title}** starts <t:${unix(ev.startAt)}:R>. ${ids.map((id) => `<@${id}>`).join(" ")}`, ids, messageNonce("r", ev.id));
+      // The times are in the nonce so a reminder for a changed time isn't taken for a repeat of the old one.
+      const nonce = messageNonce("r", ev.id, unix(ev.startAt), ev.reminderMinutes ?? "d");
+      const msg = await post(channel, `⏰ **${ev.title}** starts <t:${unix(ev.startAt)}:R>. ${ids.map((id) => `<@${id}>`).join(" ")}`, ids, nonce);
+      messageId = msg?.id ?? null;
     }
-    await this.ctx.run((db) => markReminderSent(db, ev.id));
+    await this.ctx.run((db) => markReminderSent(db, ev.id, messageId));
+  }
+
+  /** Deletes the start reminder once the event begins (or its time changed), so nobody takes it for an attendance check. */
+  private async clearReminder(ev: EventRow) {
+    const channel = await this.channelOf(ev);
+    if (channel && ev.reminderMessageId) {
+      try {
+        await channel.messages.delete(ev.reminderMessageId);
+      } catch (err) {
+        // Discord refused (already deleted, no permission): trying again won't help. Anything else is retried next pass.
+        if (!(err instanceof DiscordAPIError)) throw err;
+        if (err.code !== 10008) log.warn(`[${this.ctx.guild.slug}] event ${ev.id}: couldn't delete the start reminder: ${err.message}`); // 10008 = Unknown Message
+      }
+    }
+    await this.ctx.run((db) => clearReminderMessage(db, ev.id));
   }
 
   /** Three hours before the automatic close: officers and the creator get a heads-up in the channel. */

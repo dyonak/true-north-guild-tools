@@ -642,6 +642,21 @@ describe("event timing", () => {
     expect(nextEventStep(base, settings, 0, at("2026-12-20T00:50:00Z"))).toEqual({ kind: "reminder" });
   });
 
+  it("removes the start reminder once the event starts, or when its time changed", () => {
+    const sent = { ...base, reminderSentAt: at("2026-12-20T00:45:00Z"), reminderMessageId: "9" } as typeof base;
+    expect(nextEventStep(sent, settings, 0, at("2026-12-20T00:59:00Z"))).toBeNull();
+    expect(nextEventStep(sent, settings, 0, at("2026-12-20T01:00:00Z"))).toEqual({ kind: "start" });
+    const live = { ...sent, status: "live" } as typeof base;
+    // Attendance first, so a failed delete can't hold it up.
+    expect(nextEventStep(live, settings, 0, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "tick", idx: 0, missed: false });
+    expect(nextEventStep(live, settings, 1, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "clear_reminder" });
+    expect(nextEventStep({ ...live, reminderMessageId: null }, settings, 1, at("2026-12-20T01:00:10Z"))).toBeNull();
+    // Moved to a later time: the old reminder goes, then a new one is sent when due.
+    const moved = { ...sent, reminderSentAt: null, startAt: at("2026-12-20T03:00:00Z") };
+    expect(nextEventStep(moved, settings, 0, at("2026-12-20T00:50:00Z"))).toEqual({ kind: "clear_reminder" });
+    expect(nextEventStep({ ...moved, reminderMessageId: null }, settings, 0, at("2026-12-20T02:45:00Z"))).toEqual({ kind: "reminder" });
+  });
+
   it("creates the channel, reminds, starts, ticks hourly, and archives on time", () => {
     expect(nextEventStep({ ...base, channelId: null }, settings, 0, at("2026-12-19T00:00:00Z"))).toEqual({ kind: "channel" });
     expect(nextEventStep(base, settings, 0, at("2026-12-20T00:44:00Z"))).toBeNull();

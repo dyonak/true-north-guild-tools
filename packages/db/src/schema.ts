@@ -746,6 +746,8 @@ export const events = pgTable("events", {
   outcome: eventOutcomeEnum("outcome"),
   lastActivityAt: ts("last_activity_at"),
   reminderSentAt: ts("reminder_sent_at"),
+  /** The start reminder in the event channel, until the bot deletes it when the event starts. */
+  reminderMessageId: discordId("reminder_message_id"),
   /** For a weekly event: next week's event has been created. */
   nextCreatedAt: ts("next_created_at"),
   closedAt: ts("closed_at"),
