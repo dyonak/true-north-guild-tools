@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventView } from "@tn/core";
 import type { BotContext } from "../src/context";
-import { channelName, levelNote, messageNonce, renderPanel } from "../src/events";
+import { channelName, isPanelOf, levelNote, messageNonce, renderPanel } from "../src/events";
 import { auditNonce } from "../src/audit-feed";
 
 const start = new Date("2026-12-21T02:00:00Z"); // Sun Dec 20, 8 PM Chicago
@@ -31,28 +31,37 @@ function view(over: Partial<EventView["event"]> = {}): EventView {
 
 const ctx = { guild: { timezone: "America/Chicago", settings: { channels: { raidVoice: null }, events: { archiveDays: 14 } } } } as unknown as BotContext;
 
+const buttonLabels = (panel: ReturnType<typeof renderPanel>) => panel.components.flatMap((row) => row.toJSON().components.map((b) => (b as { label?: string }).label));
+
 describe("event channel and panel", () => {
   it("names the channel by the guild's local date", () => {
     expect(channelName({ title: "Sunday Raid!", startAt: start }, "America/Chicago")).toBe("dec-20-sunday-raid");
     expect(channelName({ title: "!!!", startAt: start }, "UTC")).toBe("dec-21-event");
   });
 
-  it("shows roles, waitlist and tentative, with signup buttons while open", () => {
-    const panel = renderPanel(view(), ctx);
+  it("shows roles, waitlist and tentative, with signup buttons until the start", () => {
+    const panel = renderPanel(view(), ctx, new Date(start.getTime() - 60_000));
     const fields = panel.embeds[0]!.toJSON().fields!;
     const names = fields.map((f) => f.name);
     expect(names).toContain("Tank 1/3 · need 1");
     expect(names).toContain("Waitlist 1");
     expect(names).toContain("Tentative 1");
     expect(names).toContain("Discussion");
-    const buttons = panel.components[0]!.toJSON().components as { disabled?: boolean }[];
-    expect(buttons.every((b) => !b.disabled)).toBe(true);
+    expect(buttonLabels(panel)).toEqual(["Going", "Tentative", "Can't make it", "My attendance"]);
   });
 
-  it("disables signups once closed", () => {
-    const panel = renderPanel(view({ status: "closed" }), ctx);
-    const buttons = panel.components[0]!.toJSON().components as { disabled?: boolean }[];
-    expect(buttons.every((b) => b.disabled)).toBe(true);
+  it("drops the signup buttons once the event begins, keeping My attendance", () => {
+    for (const status of ["live", "closed"] as const) expect(buttonLabels(renderPanel(view({ status }), ctx, start))).toEqual(["My attendance"]);
+    // The start time has come but the bot hasn't marked it live yet.
+    expect(buttonLabels(renderPanel(view(), ctx, start))).toEqual(["My attendance"]);
+  });
+
+  it("recognises its own panel before and after the start", () => {
+    for (const now of [new Date(start.getTime() - 60_000), start]) {
+      const rows = renderPanel(view(), ctx, now).components.map((c) => c.toJSON());
+      expect(isPanelOf(rows, 7)).toBe(true);
+      expect(isPanelOf(rows, 77)).toBe(false);
+    }
   });
 });
 

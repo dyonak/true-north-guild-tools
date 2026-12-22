@@ -38,6 +38,7 @@ import {
   settleEvent,
   spendable,
   startEvent,
+  type Actor,
   type EventInput,
 } from "../src/index";
 import { actorFor, setupDb, teardownDb, testSettings } from "./helpers";
@@ -93,8 +94,10 @@ async function asArchived<T>(eventId: number, fn: () => Promise<T>): Promise<T> 
   }
 }
 
-async function liveEvent(over: Partial<EventInput> = {}) {
+/** A running event. `signups` answer Going before it starts, since signups close at the start. */
+async function liveEvent(over: Partial<EventInput> = {}, signups: [Actor, number][] = []) {
   const ev = await createEvent(db, officer, on, input({ typeId: ids.type ?? null, mobId: ids.zladen, ...over }));
+  for (const [who, characterId] of signups) await setSignup(db, who, on, ev.id, "going", characterId);
   await db.update((await import("@tn/db")).events).set({ startAt: new Date(Date.now() - 60_000) }).where(eq((await import("@tn/db")).events.id, ev.id));
   await startEvent(db, ev.id, TZ);
   return (await getEvent(db, ev.id))!;
@@ -186,8 +189,7 @@ describe("tracking value", () => {
 describe("event awards", () => {
   it("pays On time, hourly and kills to the character attending, and only the difference when attendance changes", async () => {
     await values();
-    const ev = await liveEvent();
-    await setSignup(db, b, on, ev.id, "going", ids.bo!);
+    const ev = await liveEvent({}, [[b, ids.bo!]]);
     await recordTick(db, ev.id, 0, [A, B], 2);
     await settleEvent(db, on, ev.id);
     // Ann has no signup: her highest-level character gets it.
@@ -392,8 +394,7 @@ describe("items, hand awards and balances", () => {
     // Four event type values and one mob value: one entry each.
     expect(await audits("event_type_payouts.changed")).toBe(4);
     expect(await audits("mob_payouts.changed")).toBe(1);
-    const ev = await liveEvent();
-    await setSignup(db, b, on, ev.id, "going", ids.bo!);
+    const ev = await liveEvent({}, [[b, ids.bo!]]);
     await recordTick(db, ev.id, 0, [A, B], 2);
     await awardManual(db, officer, on, ev.id, { payoutTypeId: null, amount: 5, memberIds: "attendees" });
     expect(await audits("dkp.manual")).toBe(2);

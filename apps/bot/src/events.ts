@@ -59,6 +59,7 @@ import {
   signupCharacters,
   signupLabel,
   signupsByRole,
+  signupsOpen,
   startEvent,
   STATUS_LABEL,
   toZonedInputs,
@@ -110,7 +111,12 @@ export function todInstructions(mob: string) {
 // The pinned panel
 // ---------------------------------------------------------------------------
 
-export function renderPanel(view: EventView, ctx: BotContext) {
+/** Whether a message's components are this event's panel buttons (the signup ones are gone once it starts). */
+export function isPanelOf(components: unknown, eventId: number) {
+  return new RegExp(`"ev:(signup:${eventId}:|att:${eventId}")`).test(JSON.stringify(components));
+}
+
+export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) {
   const ev = view.event;
   const by = signupsByRole(view);
   const voice = ev.voiceChannelId ?? ctx.guild.settings.channels.raidVoice;
@@ -157,16 +163,17 @@ export function renderPanel(view: EventView, ctx: BotContext) {
   if (ev.seriesId && view.seriesActive) footer.push("repeats weekly");
   embed.setFooter({ text: footer.join(" · ") });
 
-  const signupsOpen = ev.status === "scheduled" || ev.status === "live";
-  const row1 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(ID.signup(ev.id, "going")).setLabel("Going").setStyle(ButtonStyle.Success).setDisabled(!signupsOpen),
-    new ButtonBuilder().setCustomId(ID.signup(ev.id, "tentative")).setLabel("Tentative").setStyle(ButtonStyle.Secondary).setDisabled(!signupsOpen),
-    new ButtonBuilder().setCustomId(ID.signup(ev.id, "declined")).setLabel("Can't make it").setStyle(ButtonStyle.Danger).setDisabled(!signupsOpen),
-  );
-  const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
+  const attendanceRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(ID.attendance(ev.id)).setLabel("My attendance").setStyle(ButtonStyle.Primary).setDisabled(!view.ticks.length),
   );
-  return { embeds: [embed], components: [row1, row2], allowedMentions: { parse: [] as never[] } };
+  // Once the event has begun there's nothing left to answer: only attendance stays.
+  const signupRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(ID.signup(ev.id, "going")).setLabel("Going").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(ID.signup(ev.id, "tentative")).setLabel("Tentative").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(ID.signup(ev.id, "declined")).setLabel("Can't make it").setStyle(ButtonStyle.Danger),
+  );
+  const components = signupsOpen(ev, now) ? [signupRow, attendanceRow] : [attendanceRow];
+  return { embeds: [embed], components, allowedMentions: { parse: [] as never[] } };
 }
 
 // ---------------------------------------------------------------------------
@@ -358,7 +365,7 @@ export class EventRunner {
         thread = await channel.threads.create({ name, autoArchiveDuration: 10080, reason: "Event discussion" });
         await this.ctx.run((db) => setEventDiscord(db, ev.id, { threadId: thread!.id }));
         await thread.send({
-          content: `Chat about **${ev.title}** here. Sign up with the buttons in <#${channel.id}>.`,
+          content: `Chat about **${ev.title}** here.${signupsOpen(ev) ? ` Sign up with the buttons in <#${channel.id}>.` : ""}`,
           allowedMentions: { parse: [] },
           nonce: messageNonce("t", ev.id, thread.id),
           enforceNonce: true,
@@ -387,7 +394,7 @@ export class EventRunner {
       // Its panel and thread, if any, aren't known: look for a panel the bot already pinned there.
       const pins = await existing.messages.fetchPinned().catch(() => null);
       const me = this.ctx.client.user?.id;
-      const panel = pins?.find((m) => m.author.id === me && m.components.some((row) => JSON.stringify(row.toJSON()).includes(`ev:signup:${ev.id}:`)));
+      const panel = pins?.find((m) => m.author.id === me && isPanelOf(m.components.map((row) => row.toJSON()), ev.id));
       await this.ctx.run((db) => setEventDiscord(db, ev.id, { channelId: existing.id, panelMessageId: panel?.id ?? null, threadId: null }));
       return existing;
     }
@@ -395,7 +402,7 @@ export class EventRunner {
       name: channelName(ev, this.ctx.guild.timezone),
       type: ChannelType.GuildText,
       parent,
-      topic: `Sign up with the buttons in the pinned message. (${marker})`,
+      topic: `${signupsOpen(ev) ? "Sign up with the buttons in the pinned message before the event starts." : "Event details are in the pinned message."} (${marker})`,
       reason: `Event ${ev.id}: ${ev.title}`,
     });
     // Save it before anything else can fail, so the next pass never makes a second one.
@@ -587,7 +594,7 @@ export class EventRunner {
     const link = ev.channelId ? `https://discord.com/channels/${serverId}/${ev.channelId}` : null;
     const guild = await this.ctx.discordGuild();
     const channel = ev.channelId ? await fetchText(guild, ev.channelId) : null;
-    const lines = [ev.description?.trim() || null, link ? `Sign up and chat in the event channel: ${link}` : null, "Clicking Interested does not sign you up."];
+    const lines = [ev.description?.trim() || null, link ? `${signupsOpen(ev) ? "Sign up and chat" : "Chat"} in the event channel: ${link}` : null, "Clicking Interested does not sign you up."];
     const image = ev.imageId ? await this.ctx.run((db) => getEventImage(db, ev.imageId!)) : null;
     return {
       name: ev.title.slice(0, 100),
@@ -595,7 +602,7 @@ export class EventRunner {
       // Discord needs an end time for events outside a voice channel.
       scheduledEndTime: new Date(ev.startAt.getTime() + DISCORD_EVENT_HOURS * 3_600_000),
       description: clip(lines.filter(Boolean).join("\n\n"), 1000),
-      entityMetadata: { location: (channel ? `Sign up in #${channel.name}` : "Sign up in the event channel").slice(0, 100) },
+      entityMetadata: { location: (signupsOpen(ev) ? `Sign up in ${channel ? `#${channel.name}` : "the event channel"}` : channel ? `#${channel.name}` : "The event channel").slice(0, 100) },
       image: image ? image.bytes : null,
     };
   }
@@ -665,7 +672,7 @@ export class EventRunner {
   async onInterested(discordEventId: string, user: User) {
     if (user.bot) return;
     const ev = await this.ctx.run((db) => findEventByDiscordEvent(db, discordEventId));
-    if (!ev || !ev.channelId || (ev.status !== "scheduled" && ev.status !== "live")) return;
+    if (!ev || !ev.channelId || !signupsOpen(ev)) return; // nothing to sign up for once it has begun
     const status = await this.ctx.run((db) => memberSignupStatus(db, ev.id, user.id));
     if (status === "going" || status === "tentative") return;
     // One DM per person per event, remembered in the database so a restart (or
@@ -713,6 +720,8 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
   };
 
   if (interaction.isButton() && action === "signup") {
+    // A panel that hasn't been redrawn yet can still show the buttons for a moment after the start.
+    if (!signupsOpen(ev)) throw new UserError("Signups are closed: this event has already started.");
     const status = extra as SignupStatus;
     if (status === "declined") {
       await interaction.deferReply(ephemeral);
