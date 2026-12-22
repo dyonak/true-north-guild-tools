@@ -232,6 +232,13 @@
       "when": 1797972985602,
       "tag": "0032_event_deleted_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797981170633,
+      "tag": "0033_welcome_test",
+      "breakpoints": true
     }
   ]
 }

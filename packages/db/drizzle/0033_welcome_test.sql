@@ -1,0 +1,1 @@
+ALTER TABLE "members" ADD COLUMN "welcome_test_at" timestamp with time zone;

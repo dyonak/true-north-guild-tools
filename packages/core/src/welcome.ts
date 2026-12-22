@@ -1,7 +1,8 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
 import { members, type Tx } from "@tn/db";
-import { recordAudit, SYSTEM_ACTOR } from "./audit";
+import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
+import { PermissionError, UserError } from "./errors";
 
 /** The built-in welcome. {name}, {guild} and {site} are filled in when it is sent. */
 export const DEFAULT_WELCOME_MESSAGE = `👋 **Welcome to {guild}, {name}!** Thanks for applying. Next, please add your characters to the guild roster so officers can see who you play.
@@ -78,6 +79,54 @@ export async function finishWelcome(db: Tx, discordId: string, name: string, out
     type: "roster",
     action: `member.welcome_${outcome}`,
     summary: `${name} ${OUTCOME_SUMMARY[outcome]}${reason ? ` (${reason})` : ""}`,
+    entityType: "member",
+    entityId: discordId,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// "Send me a test" in Settings: the bot DMs the person who pressed it, the same
+// way it welcomes a real applicant, so problems show up before an applicant hits them.
+// ---------------------------------------------------------------------------
+
+export async function requestWelcomeTest(db: Tx, actor: Actor) {
+  if (!actor.access?.canManageSystem) throw new PermissionError("Only Guild Leaders and Guild Admins can test the welcome.");
+  if (!actor.discordId) throw new UserError("Log in with Discord to test the welcome.");
+  const rows = await db
+    .update(members)
+    .set({ welcomeTestAt: new Date() })
+    .where(eq(members.discordId, actor.discordId))
+    .returning({ id: members.discordId });
+  if (!rows.length) throw new UserError("You aren't on this guild's roster, so the bot can't find you to send a test.");
+  await recordAudit(db, actor, {
+    type: "admin",
+    action: "welcome.test_requested",
+    summary: `${actor.name} asked for a test of the applicant welcome`,
+    entityType: "member",
+    entityId: actor.discordId,
+  });
+}
+
+/** Tests waiting for the bot. */
+export async function pendingWelcomeTests(db: Tx) {
+  return db
+    .select({ discordId: members.discordId, displayName: members.displayName, requestedAt: members.welcomeTestAt })
+    .from(members)
+    .where(isNotNull(members.welcomeTestAt));
+}
+
+const TEST_SUMMARY = {
+  sent: "was sent a test of the applicant welcome DM",
+  failed: "couldn't be sent a test of the applicant welcome DM",
+} as const;
+
+/** Clears a test request and audits how it went. */
+export async function finishWelcomeTest(db: Tx, discordId: string, name: string, outcome: "sent" | "failed", reason?: string) {
+  await db.update(members).set({ welcomeTestAt: null }).where(eq(members.discordId, discordId));
+  await recordAudit(db, SYSTEM_ACTOR, {
+    type: "admin",
+    action: `welcome.test_${outcome}`,
+    summary: `${name} ${TEST_SUMMARY[outcome]}${reason ? ` (${reason})` : ""}`,
     entityType: "member",
     entityId: discordId,
   });
