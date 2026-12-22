@@ -52,26 +52,32 @@ export async function claimWelcome(db: Tx, discordId: string): Promise<boolean> 
   return rows.length > 0;
 }
 
-export type WelcomeOutcome = "sent" | "failed" | "skipped" | "retry";
+/**
+ * sent = DM delivered; posted = DMs closed, so it went to the fallback channel;
+ * failed = DMs closed and no fallback channel; skipped = not sent (see reason);
+ * retry = Discord refused for another reason, try again next pass.
+ */
+export type WelcomeOutcome = "sent" | "posted" | "failed" | "skipped" | "retry";
 
 const OUTCOME_SUMMARY = {
   sent: "was sent the applicant welcome DM",
-  failed: "couldn't be sent the applicant welcome DM (their DMs are closed)",
+  posted: "has DMs closed, so the applicant welcome was posted in the welcome channel instead",
+  failed: "couldn't be sent the applicant welcome DM (their DMs are closed and no fallback channel is set in Settings)",
+  skipped: "wasn't sent the applicant welcome",
 } as const;
 
 /** Records how a welcome ended. "retry" puts it back in the queue for the next pass. */
-export async function finishWelcome(db: Tx, discordId: string, name: string, outcome: WelcomeOutcome) {
+export async function finishWelcome(db: Tx, discordId: string, name: string, outcome: WelcomeOutcome, reason?: string) {
   if (outcome === "retry") {
     await db.update(members).set({ welcomeState: "pending" }).where(and(eq(members.discordId, discordId), eq(members.welcomeState, "sending")));
     return;
   }
-  await db.update(members).set({ welcomeState: outcome }).where(eq(members.discordId, discordId));
-  // Skipped ones (switch off, or too old) aren't worth an audit line each.
-  if (outcome === "skipped") return;
+  await db.update(members).set({ welcomeState: outcome === "posted" ? "sent" : outcome }).where(eq(members.discordId, discordId));
+  // Every outcome is audited, so a missing welcome always has an explanation in the audit log.
   await recordAudit(db, SYSTEM_ACTOR, {
     type: "roster",
     action: `member.welcome_${outcome}`,
-    summary: `${name} ${OUTCOME_SUMMARY[outcome]}`,
+    summary: `${name} ${OUTCOME_SUMMARY[outcome]}${reason ? ` (${reason})` : ""}`,
     entityType: "member",
     entityId: discordId,
   });

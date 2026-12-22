@@ -23,6 +23,8 @@ const channelsSchema = z
     eventTestCategory: optionalSnowflake,
     /** Text channel that receives each archived event's synopsis. Created in the event category when unset. */
     eventArchive: optionalSnowflake,
+    /** Where the applicant welcome is posted (with a ping) when the applicant's DMs are closed. Unset = audit log note only. */
+    welcomeFallback: optionalSnowflake,
     /** Unused since event synopses go to eventArchive; kept so old settings still parse. */
     archiveCategory: optionalSnowflake,
   })

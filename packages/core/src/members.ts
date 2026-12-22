@@ -4,6 +4,7 @@ import { APP_ROLES } from "@tn/config";
 import { members, roleHistory, type Tx } from "@tn/db";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
+import { WELCOME_MAX_AGE_MS } from "./welcome";
 
 export type RoleChangeSource = "login" | "live" | "daily_sync" | "import" | "officer";
 export type RoleMap = Map<string, AppRole>;
@@ -96,8 +97,12 @@ export async function syncMember(
     const statusChanged = (existing?.status ?? "active") !== status;
 
     // Someone we just saw become an Applicant gets the welcome DM (sent by the bot), once ever.
+    // A newcomer first seen by a sync or login (the bot was restarting when the role
+    // was given) counts too when they joined the server recently.
+    const joined = snapshot.discordJoinedAt?.getTime();
+    const recentNewcomer = !existing && joined !== undefined && now.getTime() - joined < WELCOME_MAX_AGE_MS;
     const welcome =
-      grantDate && source !== "import" && added.includes("applicant") && !newRoles.includes("member") && !existing?.welcomeState
+      (grantDate || recentNewcomer) && source !== "import" && added.includes("applicant") && !newRoles.includes("member") && !existing?.welcomeState
         ? { welcomeState: "pending", welcomeQueuedAt: now }
         : {};
 

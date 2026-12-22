@@ -14,8 +14,8 @@ const roleMap = resolveRoleMap(testSettings, [
 const ALICE = "300000000000000001";
 const BOB = "300000000000000002";
 
-function sync(db: Db, id: string, name: string, roleIds: string[], source: "daily_sync" | "live" | "login" = "live") {
-  return syncMember(db, { discordId: id, username: name.toLowerCase(), displayName: name, roleIds }, roleMap, source);
+function sync(db: Db, id: string, name: string, roleIds: string[], source: "daily_sync" | "live" | "login" = "live", discordJoinedAt?: Date) {
+  return syncMember(db, { discordId: id, username: name.toLowerCase(), displayName: name, roleIds, discordJoinedAt }, roleMap, source);
 }
 async function state(db: Db, id: string) {
   const [m] = await db.select().from(members).where(eq(members.discordId, id));
@@ -46,6 +46,25 @@ describe("applicant welcome", () => {
     expect(await state(db, ALICE)).toBeNull();
     await sync(db, BOB, "Bob", [ROLE_IDS.applicant, ROLE_IDS.member], "live");
     expect(await state(db, BOB)).toBeNull();
+  });
+
+  it("queues a newcomer the sync finds with Applicant when they joined the server recently", async () => {
+    await sync(db, ALICE, "Alice", [ROLE_IDS.applicant], "daily_sync", new Date(Date.now() - 60 * 60_000));
+    expect(await state(db, ALICE)).toBe("pending");
+    await sync(db, BOB, "Bob", [ROLE_IDS.applicant], "daily_sync", new Date(Date.now() - 30 * 24 * 60 * 60_000));
+    expect(await state(db, BOB)).toBeNull();
+  });
+
+  it("audits skipped and posted welcomes with the reason", async () => {
+    await sync(db, ALICE, "Alice", [ROLE_IDS.applicant], "live");
+    await finishWelcome(db, ALICE, "Alice", "skipped", "the welcome is turned off in Settings");
+    await sync(db, BOB, "Bob", [ROLE_IDS.applicant], "live");
+    await finishWelcome(db, BOB, "Bob", "posted");
+    expect(await state(db, BOB)).toBe("sent");
+    const [skip] = await db.select().from(auditLog).where(eq(auditLog.action, "member.welcome_skipped"));
+    expect(skip!.summary).toContain("turned off in Settings");
+    const [posted] = await db.select().from(auditLog).where(eq(auditLog.action, "member.welcome_posted"));
+    expect(posted!.summary).toContain("DMs closed");
   });
 
   it("queues a grant the daily sync catches for a known member (bot was offline)", async () => {
