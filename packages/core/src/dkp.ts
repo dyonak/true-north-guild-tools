@@ -815,6 +815,52 @@ function checkPays(snap: PayoutSnapshot, trigger: PayoutTrigger, mobId: number |
   return { base, pays };
 }
 
+export interface AttendanceWorth {
+  /** Checkpoint id → what being on it pays, bonuses included. */
+  ticks: Record<number, number>;
+  /** Paid once to everyone who is on any checkpoint (No kill). */
+  everyone: { label: string; amount: number }[];
+  /** Member id → awards given by hand at this event. */
+  hand: Record<string, number>;
+}
+
+/**
+ * What each checkpoint of an event pays, for the attendance grid. Adds up to
+ * the same totals as computeAwards. Null when the event has no points: none
+ * were set, or it was archived without any being written.
+ */
+export async function attendanceWorth(db: Tx, ev: EventRow): Promise<AttendanceWorth | null> {
+  const snap = snapshotOf(ev) ?? (ev.status === "archived" ? null : await currentValues(db, ev.templateId));
+  if (!snap) return null;
+  if (ev.status === "archived") {
+    const [written] = await db.select({ id: dkpLedger.id }).from(dkpLedger).where(eq(dkpLedger.eventId, ev.id)).limit(1);
+    if (!written) return null;
+  }
+  const ticks = await listTicks(db, ev.id);
+  const todPays = !!ev.todAt && (ev.todSource === "tod" || ev.todSource === "item");
+  const worth: AttendanceWorth = { ticks: {}, everyone: [], hand: {} };
+  for (const t of ticks) {
+    const trigger = triggerOf(t.idx);
+    const bonus = bonusFor(ev, t.idx);
+    worth.ticks[t.id] = trigger === "tod" && !todPays ? (bonus?.kind === "flat" ? bonus.value : 0) : checkPays(snap, trigger, t.kind === "kill" ? t.mobId : ev.mobId, bonus).pays;
+  }
+  const over = ev.status === "closed" || ev.status === "archived";
+  for (const p of snap.payouts) {
+    let amount = 0;
+    if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) amount = amountFor(snap, p, ev.mobId);
+    // A time of death from before it had its own checkpoint.
+    if (p.trigger === "tod" && todPays && !ticks.some((t) => t.kind === "tod")) amount = multiplied(amountFor(snap, p, ev.mobId), bonusFor(ev, TOD_IDX));
+    if (amount) worth.everyone.push({ label: p.name, amount });
+  }
+  const hand = await db
+    .select({ memberId: dkpLedger.memberId, total: sql<number>`coalesce(sum(${dkpLedger.amount}), 0)::int` })
+    .from(dkpLedger)
+    .where(and(eq(dkpLedger.eventId, ev.id), sql`not (${autoRows(ev.id)})`, sql`not ${isSpend}`))
+    .groupBy(dkpLedger.memberId);
+  for (const h of hand) if (h.total) worth.hand[h.memberId] = h.total;
+  return worth;
+}
+
 /** Officers and up, for the check bonuses (the event's creator isn't enough). */
 export function canSetBonus(guild: GuildLike, access: Access | null | undefined) {
   return canEditDkpValues(guild, access);

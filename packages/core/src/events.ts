@@ -796,16 +796,18 @@ export function timedTickCount(ticks: { kind: string }[]) {
 
 /**
  * Sets which checkpoints a member attended. Members change their own until the
- * event is archived; officers change anyone's.
+ * event is archived; officers change anyone's. With `only`, just those
+ * checkpoints change and the rest stay as they are, so a page loaded before
+ * the latest check can't take someone off it.
  */
-export async function setTickAttendance(db: Tx, actor: Actor, guild: GuildLike, eventId: number, memberId: string, tickIds: number[]) {
+export async function setTickAttendance(db: Tx, actor: Actor, guild: GuildLike, eventId: number, memberId: string, tickIds: number[], only?: number[]) {
   requireFeature(guild, actor.access);
   const self = actor.discordId === memberId;
   if (!self && !actor.access?.isOfficer) throw new PermissionError("Only officers can change other people's attendance.");
   if (self && !actor.access?.isGuildMember) throw new PermissionError("Only guild members can record attendance.");
   const ev = await requireOpenEvent(db, eventId);
-  const ticks = await listTicks(db, eventId);
-  if (!ticks.length) throw new UserError("No attendance has been taken yet.");
+  const ticks = (await listTicks(db, eventId)).filter((t) => !only || only.includes(t.id));
+  if (!ticks.length) throw new UserError(only ? "That checkpoint is no longer on this event." : "No attendance has been taken yet.");
   const wanted = new Set(tickIds.filter((id) => ticks.some((t) => t.id === id)));
   return db.transaction(async (tx) => {
     const current = await tx

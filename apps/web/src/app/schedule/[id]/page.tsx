@@ -7,7 +7,9 @@ import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
 import { LocalTime } from "@/components/LocalTime";
 import { discordChannelUrl, discordServerInfo } from "@/lib/discord-server";
+import { LiveRefresh } from "@/components/LiveRefresh";
 import { EventItems } from "../EventItems";
+import { MemberAttendance } from "../MemberAttendance";
 import { scoped } from "@/lib/site";
 import { requireEvents } from "@/lib/viewer";
 import { attendanceAction, bonusAction, eventOpAction, killAction, manualAwardAction, reverseManualAction, signupOfficerAction, updateEventAction } from "../actions";
@@ -31,7 +33,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   if (!view) notFound();
   const ev = view.event;
   if (!canEditEvent(access, viewer.discordId, ev)) {
-    // Everyone else who can add items gets the event's items only.
+    // Everyone else gets the event's attendance and items.
     if (!canAddLoot(access, viewer.discordId, ev) || ev.status === "cancelled") redirect("/schedule");
     return (
       <>
@@ -43,8 +45,15 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         </h1>
         <p>
           <LocalTime iso={ev.startAt.toISOString()} />
+          {ev.status === "live" || ev.status === "closed" ? (
+            <>
+              {" · "}
+              <LiveRefresh seconds={30} title="This page updates every 30 seconds" />
+            </>
+          ) : null}
         </p>
-        <EventItems event={ev} loot={view.loot} viewer={viewer} />
+        <MemberAttendance view={view} viewer={viewer} />
+        <EventItems event={ev} loot={view.loot} viewer={viewer} memberView />
       </>
     );
   }

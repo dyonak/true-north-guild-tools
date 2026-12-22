@@ -57,7 +57,7 @@ export const GUIDE_BLOCKS = {
   attendance: {
     title: "Attendance",
     text: `- Attendance comes from the voice channel, not from your signup. Clicking Going doesn't earn DKP on its own.
-- Missed a check you were there for? Click **My attendance** on the event's panel in Discord and tick it. You can do this until the event is archived.
+- Missed a check you were there for? Click **My attendance** on the event's panel in Discord and tick it, or tick it on the event's page here. You can do this until the event is archived.
 - DKP goes to the character you signed up with. For non-RSVP, immediate events (e.g. batphone events), your highest-level character is used.`,
   },
   bonuses: {
