@@ -443,3 +443,15 @@ dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
 .rsvp-rest { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 0.75rem; }
 .rsvp-rest .rsvp-names { display: flex; flex-wrap: wrap; gap: 0.15rem 1.25rem; }
 .event-description { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 48rem; }
+.check-cell { position: relative; display: inline-block; }
+.hand-icon { position: absolute; left: calc(100% + 5px); top: 50%; transform: translateY(-50%); color: var(--accent); }
+.icon-button { background: none; color: var(--muted); padding: 0.2rem; margin-left: 0.25rem; display: inline-flex; vertical-align: middle; }
+.icon-button:hover { background: var(--panel-2); color: var(--text); }
+.icon-button.trash, .icon-button.trash:hover { color: var(--danger); }
+.add-attendee { max-width: 24rem; margin-top: 0.75rem; }
+.people-picker { margin-bottom: 0.75rem; }
+.people-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.25rem 1rem; max-height: 13rem; overflow-y: auto; margin-top: 0.6rem; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: 6px; }
+.people-list label.check { align-self: start; }
+dialog.signup-modal { width: min(34rem, 94vw); }
+dialog.signup-modal .modal-actions { flex-wrap: wrap; }
+dialog.signup-modal button { white-space: nowrap; }

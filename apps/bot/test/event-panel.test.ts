@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EventView } from "@tn/core";
 import type { BotContext } from "../src/context";
-import { channelName, isPanelOf, levelNote, messageNonce, renderPanel } from "../src/events";
+import { channelName } from "@tn/core";
+import { isPanelOf, levelNote, messageNonce, renderPanel } from "../src/events";
 import { auditNonce } from "../src/audit-feed";
 
 const start = new Date("2026-12-21T02:00:00Z"); // Sun Dec 20, 8 PM Chicago
@@ -10,7 +11,7 @@ function view(over: Partial<EventView["event"]> = {}): EventView {
   return {
     event: {
       id: 7, title: "Sunday Raid", startAt: start, status: "scheduled", description: null, voiceChannelId: null,
-      signupCap: null, seriesId: null, threadId: "123456789012345678", endedAt: null, checksPausedAt: null, checksPausedMs: 0, ...over,
+      signupCap: null, seriesId: null, threadId: "123456789012345678", endedAt: null, checksPausedAt: null, checksPausedMs: 0, deletedChecks: [], ...over,
     } as EventView["event"],
     groups: [
       { id: 1, name: "Tank", sortOrder: 0, isDefault: false, active: true },

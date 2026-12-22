@@ -194,7 +194,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         command: "/event kill",
         what: "Record a kill at the event; the bot notes who is in voice at that moment. An event can have several kills, of its own mob or any raid mob. Officers and the event's creator, in the event's thread or channel while it's active.",
         example: "/event kill mob:Thrallmaster Zladen",
-        note: "Kills come only from /event kill (or the event page); /tod and items don't record one. Missed the voice check? Use My attendance.",
+        note: "Kills come only from /event kill (or the event page); /tod and items don't record one. It works only where a kill pays DKP: the event's type and mob need a Kill value. Missed the voice check? Use My attendance.",
         events: true,
       },
       {
