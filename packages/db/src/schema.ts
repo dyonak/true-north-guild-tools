@@ -179,6 +179,8 @@ export const members = pgTable(
      */
     welcomeState: text("welcome_state"),
     welcomeQueuedAt: ts("welcome_queued_at"),
+    /** Set when this member pressed "Send me a test" in Settings; the bot DMs them the welcome and clears it. */
+    welcomeTestAt: ts("welcome_test_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

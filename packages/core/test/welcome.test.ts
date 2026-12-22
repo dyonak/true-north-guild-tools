@@ -2,8 +2,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { guildSettingsSchema } from "@tn/config";
 import { auditLog, members, type Db } from "@tn/db";
-import { claimWelcome, DEFAULT_WELCOME_MESSAGE, finishWelcome, pendingWelcomes, renderWelcome, resolveRoleMap, syncMember } from "../src/index";
-import { ROLE_IDS, setupDb, teardownDb, testSettings } from "./helpers";
+import { claimWelcome, DEFAULT_WELCOME_MESSAGE, finishWelcome, finishWelcomeTest, pendingWelcomes, pendingWelcomeTests, PermissionError, renderWelcome, requestWelcomeTest, resolveRoleMap, syncMember, UserError } from "../src/index";
+import { actorFor, ROLE_IDS, setupDb, teardownDb, testSettings } from "./helpers";
 
 const roleMap = resolveRoleMap(testSettings, [
   { id: ROLE_IDS.applicant, name: "Applicant" },
@@ -96,5 +96,19 @@ describe("applicant welcome", () => {
     const custom = guildSettingsSchema.parse({ ...testSettings, welcome: { enabled: true, message: "Hi {name}, see {site}/roster" } });
     expect(renderWelcome(custom, { name: "Kaela", guild: "TN", site: "https://x.test" })).toBe("Hi Kaela, see https://x.test/roster");
     expect(DEFAULT_WELCOME_MESSAGE.length).toBeLessThan(1800);
+  });
+
+  it("queues a test for a Guild Admin, clears it when done, and audits both", async () => {
+    const ADMIN = "900000000000000002";
+    await sync(db, ADMIN, "Dee", [ROLE_IDS.member, ROLE_IDS.officer], "daily_sync");
+    await expect(requestWelcomeTest(db, actorFor(ALICE, ["member"], "Alice"))).rejects.toThrow(PermissionError);
+    await expect(requestWelcomeTest(db, actorFor("900000000000000001", ["member"], "Lee"))).rejects.toThrow(UserError); // not on the roster
+    await requestWelcomeTest(db, actorFor(ADMIN, ["member", "officer"], "Dee"));
+    expect((await pendingWelcomeTests(db)).map((t) => t.discordId)).toEqual([ADMIN]);
+    expect(await state(db, ADMIN)).toBeNull(); // a test never touches the real welcome
+    await finishWelcomeTest(db, ADMIN, "Dee", "failed", "your DMs from server members are closed");
+    expect(await pendingWelcomeTests(db)).toEqual([]);
+    const [a] = await db.select().from(auditLog).where(eq(auditLog.action, "welcome.test_failed"));
+    expect(a!.summary).toContain("DMs from server members are closed");
   });
 });

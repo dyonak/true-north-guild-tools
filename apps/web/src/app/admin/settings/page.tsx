@@ -4,10 +4,11 @@ import Link from "next/link";
 import { currentItemImport, DEFAULT_WELCOME_MESSAGE, FEATURE_LEVEL_LABEL, gameLinkCounts, IMPORT_PAGE_SIZE } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
+import { WelcomeTestButton } from "@/components/WelcomeTestButton";
 import { discordServerInfo, type DiscordChannel, type DiscordRole } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
 import { requireSystemAdmin } from "@/lib/viewer";
-import { itemImportAction, saveSettingsAction } from "./actions";
+import { itemImportAction, saveSettingsAction, welcomeTestAction } from "./actions";
 
 const ROLE_LABELS = { applicant: "Applicant", member: "Member", recruiter: "Recruiter", officer: "Officer" } as const;
 
@@ -240,16 +241,24 @@ export default async function SettingsPage() {
           <label className="check">
             <input type="checkbox" name="welcome.enabled" defaultChecked={s.welcome.enabled} /> Send the welcome DM to new applicants
           </label>
-          <label>
-            Message (Discord formatting works; clear it to go back to the built-in message)
-            <textarea name="welcome.message" rows={16} maxLength={WELCOME_MESSAGE_MAX} defaultValue={s.welcome.message || DEFAULT_WELCOME_MESSAGE} />
-          </label>
+          <details>
+            <summary>Message{s.welcome.message ? " (custom)" : " (built-in)"}: open to read or edit</summary>
+            <label>
+              Discord formatting works; clear it to go back to the built-in message
+              <textarea name="welcome.message" rows={16} maxLength={WELCOME_MESSAGE_MAX} defaultValue={s.welcome.message || DEFAULT_WELCOME_MESSAGE} />
+            </label>
+          </details>
           <div className="row">
             <label>
               If their DMs are closed, post it here instead (with a ping)
               <ChannelPicker name="channel.welcomeFallback" value={s.channels.welcomeFallback} channels={discord?.channels ?? null} types={TEXT} />
             </label>
           </div>
+          <p className="small muted">
+            Test: the bot DMs you the saved welcome exactly the way it welcomes a new applicant (save changes first and allow a
+            minute for the bot to pick them up). The result also shows in the Audit log.
+          </p>
+          <WelcomeTestButton action={welcomeTestAction} />
         </div>
 
         <div className="panel">

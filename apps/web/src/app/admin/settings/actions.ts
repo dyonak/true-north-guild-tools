@@ -1,7 +1,7 @@
 "use server";
 
 import { FEATURES, WELCOME_MESSAGE_MAX, type FeatureLevel, type GuildSettings } from "@tn/config";
-import { DEFAULT_WELCOME_MESSAGE, isFeatureLevel, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
+import { DEFAULT_WELCOME_MESSAGE, isFeatureLevel, requestWelcomeTest, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
 import { platformDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { clearRoleCache } from "@/lib/discord";
@@ -88,5 +88,14 @@ export async function itemImportAction(_: ActionState, fd: FormData): Promise<Ac
     }
     await scoped((db) => startItemImport(db, v.actor));
     return "Started. The bot reads the wiki's item list slowly, about one page of 50 items every 10 to 15 seconds; reload to see progress.";
+  }, ["/"]);
+}
+
+/** The welcome panel's Test button (called directly, not as a form: it sits inside the Settings form). */
+export async function welcomeTestAction(): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireSystemAdmin();
+    await scoped((db) => requestWelcomeTest(db, v.actor));
+    return "Test queued. The bot DMs you the saved welcome within about 20 seconds; the Audit log says whether it worked.";
   }, ["/"]);
 }
