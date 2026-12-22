@@ -1,5 +1,5 @@
 import { claimWelcome, finishWelcome, pendingWelcomes, renderWelcome, WELCOME_MAX_AGE_MS } from "@tn/core";
-import { guildSiteUrl } from "@tn/db";
+import { guildSiteUrl, platformDb } from "@tn/db";
 import type { BotContext } from "./context";
 import { messageNonce } from "./events";
 import { log } from "./log";
@@ -45,13 +45,16 @@ export class WelcomeRunner {
         continue;
       }
       if (!(await ctx.run((db) => claimWelcome(db, m.discordId)))) continue;
-      site ??= await ctx.run((db) => guildSiteUrl(db, ctx.guild, ctx.config));
-      const content = renderWelcome(settings, { name: m.displayName, guild: ctx.guild.name, site });
       let outcome: "sent" | "posted" | "failed" | "retry";
       let reason: string | undefined;
       try {
+        // guild_domains is a platform table (no row-level security), so read it on the platform connection.
+        site ??= await guildSiteUrl(platformDb(), ctx.guild, ctx.config);
+        const content = renderWelcome(settings, { name: m.displayName, guild: ctx.guild.name, site });
         outcome = await this.deliver(m.discordId, content);
       } catch (err) {
+        // Anything that goes wrong after the claim puts the welcome back in the queue,
+        // so it is tried again (and audited as skipped if it still fails after 2 days).
         reason = (err as Error).message;
         outcome = "retry";
         log.warn(`[${ctx.guild.slug}] welcome to ${m.discordId} failed, will retry: ${reason}`);
