@@ -4,11 +4,13 @@ import { getViewer } from "@/lib/viewer";
 import { getSite } from "@/lib/site";
 import { getAccount } from "@/lib/account";
 import { endSession } from "@/lib/session";
+import { clearViewAs } from "@/lib/view-as";
 import { redirect } from "next/navigation";
 import { loadConfig } from "@tn/config";
 import { isMultiGuild } from "@tn/db";
-import { featureEnabled } from "@tn/core";
+import { featureEnabled, VIEW_AS_LABEL } from "@tn/core";
 import { NavLink } from "@/components/NavLink";
+import { ViewAsBar, ViewAsMenu } from "@/components/ViewAs";
 import { adminHome } from "@/components/AdminTabs";
 import { signOut } from "@/auth";
 import "./globals.css";
@@ -79,6 +81,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en">
       <body>
+        {viewer?.viewingAs ? <ViewAsBar label={VIEW_AS_LABEL[viewer.viewingAs]} /> : null}
         <header className="top">
           <Link href="/" className="brand">{site.guild.name}</Link>
           <nav>
@@ -103,9 +106,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <span>
                 {viewer.name} · {viewer.label}
               </span>
+              {viewer.viewAsOptions.length ? (
+                <ViewAsMenu options={viewer.viewAsOptions.map((r) => ({ value: r, label: VIEW_AS_LABEL[r] }))} current={viewer.viewingAs} />
+              ) : null}
               <form
                 action={async () => {
                   "use server";
+                  await clearViewAs();
                   // With many guilds, this site's session was set by the login handoff;
                   // clear it here. The DKPHall site login stays until you log out there.
                   if (isMultiGuild(loadConfig())) {
