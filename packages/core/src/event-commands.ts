@@ -4,8 +4,9 @@ import { events, eventTemplates, mobs, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import { canEditEvent, type EventRow } from "./events";
+import { canEditEvent, listTicks, nextCheck, timedTickCount, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
+import { formatSpan } from "./timers";
 
 type GuildLike = { settings: Pick<GuildSettings, "features"> };
 
@@ -23,6 +24,61 @@ export async function suggestEventTypes(db: Tx, text: string, limit = 25) {
     .limit(limit);
 }
 
+/** Officers, the event's creator, and whoever sent the batphone that opened it. */
+function canRunEvent(actor: Actor, ev: EventRow) {
+  return canEditEvent(actor.access, actor.discordId, ev) || (ev.batphone && !!actor.discordId && ev.createdBy === actor.discordId);
+}
+
+/** Refuses anyone who can't pause or end the event, and events that aren't running. */
+export function requireRaidControl(actor: Actor, guild: GuildLike, ev: EventRow) {
+  if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
+  if (!canRunEvent(actor, ev)) throw new PermissionError("Only officers or the event's creator can pause, resume or end it.");
+  if (ev.status === "scheduled") throw new UserError("This event hasn't started yet.");
+  if (ev.status !== "live") throw new UserError("This event is already closed.");
+  if (ev.endedAt) throw new UserError("This raid was already ended.");
+}
+
+/**
+ * Pauses, resumes or ends a running event's hourly checks. While paused its
+ * clock stands still: pause 21 minutes in, resume any time later, and the next
+ * check comes 39 minutes after that. Ending stops the checks for good; items
+ * and attendance fixes stay open until the event closes as usual.
+ */
+export async function controlRaid(db: Tx, actor: Actor, guild: GuildLike, eventId: number, op: "pause" | "resume" | "end", now = new Date()) {
+  return db.transaction(async (tx) => {
+    // Locked, so two people pressing at once can't count a pause twice.
+    const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
+    if (!ev) throw new UserError("That event no longer exists.");
+    requireRaidControl(actor, guild, ev);
+    const tickCount = timedTickCount(await listTicks(tx, eventId));
+    if (op === "pause" && ev.checksPausedAt) throw new UserError("This raid is already paused.");
+    if (op === "pause" && !nextCheck(ev, tickCount, now)) throw new UserError("All of this raid's hourly checks are already taken.");
+    if (op === "resume" && !ev.checksPausedAt) throw new UserError("This raid isn't paused.");
+    const pausedFor = ev.checksPausedAt ? Math.max(0, now.getTime() - ev.checksPausedAt.getTime()) : 0;
+    const [row] = await tx
+      .update(events)
+      .set({
+        checksPausedAt: op === "pause" ? now : null,
+        checksPausedMs: ev.checksPausedMs + pausedFor,
+        ...(op === "end" ? { endedAt: now } : {}),
+        panelDirtyAt: now,
+        lastActivityAt: now,
+        updatedAt: now,
+      })
+      .where(eq(events.id, eventId))
+      .returning();
+    const word = { pause: "paused", resume: "resumed", end: "ended" }[op];
+    await recordAudit(tx, actor, {
+      type: "event",
+      action: `event.${word}`,
+      summary: `${actor.name} ${word} ${ev.title}${pausedFor ? ` after a ${formatSpan(pausedFor)} pause` : ""}${op === "end" ? "; no more hourly attendance" : ""}`,
+      entityType: "event",
+      entityId: eventId,
+    });
+    return { event: row!, next: nextCheck(row!, tickCount, now), pausedFor };
+  });
+}
+
 /**
  * /event type: changes the type of the event whose channel or thread this is.
  * Officers and the event's creator; whoever sent a batphone can retype the
@@ -30,8 +86,7 @@ export async function suggestEventTypes(db: Tx, text: string, limit = 25) {
  */
 export async function changeEventType(db: Tx, actor: Actor, guild: GuildLike, ev: EventRow, typeName: string) {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
-  const ownBatphone = ev.batphone && !!actor.discordId && ev.createdBy === actor.discordId;
-  if (!canEditEvent(actor.access, actor.discordId, ev) && !ownBatphone) throw new PermissionError("Only officers or the event's creator can change its type.");
+  if (!canRunEvent(actor, ev)) throw new PermissionError("Only officers or the event's creator can change its type.");
   if (ev.status !== "scheduled" && ev.status !== "live") throw new UserError("Only events that haven't closed can change type.");
   const [type] = await db
     .select()

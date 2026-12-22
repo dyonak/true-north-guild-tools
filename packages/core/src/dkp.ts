@@ -43,7 +43,7 @@ import {
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
-import { canEditEvent, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, TICK_MINUTES, TOD_IDX, type EventRow } from "./events";
+import { canEditEvent, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, TOD_IDX, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
@@ -790,8 +790,8 @@ export async function bonusChecks(db: Tx, ev: EventRow): Promise<BonusCheck[]> {
     bonus: own(t.idx),
   }));
   if (ev.status === "scheduled" || ev.status === "live") {
-    for (let idx = ticks.filter((t) => t.kind === "tick").length; idx <= MAX_TICKS; idx++) {
-      out.push({ key: String(idx), idx, label: checkpointLabel({ idx }), at: new Date(ev.startAt.getTime() + idx * TICK_MINUTES * 60_000), people: null, mobId: ev.mobId, bonus: own(idx) });
+    for (let idx = ticks.filter((t) => t.kind === "tick").length; idx <= MAX_TICKS && !ev.endedAt; idx++) {
+      out.push({ key: String(idx), idx, label: checkpointLabel({ idx }), at: checkDueAt(ev, idx), people: null, mobId: ev.mobId, bonus: own(idx) });
     }
   }
   return out;

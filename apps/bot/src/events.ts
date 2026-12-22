@@ -60,6 +60,9 @@ import {
   signupLabel,
   signupsByRole,
   signupsOpen,
+  controlRaid,
+  nextCheck,
+  requireRaidControl,
   startEvent,
   STATUS_LABEL,
   toZonedInputs,
@@ -79,6 +82,10 @@ const ID = {
   pick: (id: number, s: SignupStatus) => `ev:pick:${id}:${s}`,
   attendance: (id: number) => `ev:att:${id}`,
   ticks: (id: number) => `ev:ticks:${id}`,
+  pause: (id: number) => `ev:pause:${id}`,
+  resume: (id: number) => `ev:resume:${id}`,
+  stop: (id: number) => `ev:stop:${id}`,
+  stopConfirmed: (id: number) => `ev:stopyes:${id}`,
 };
 
 const STATUS_WORD: Record<SignupStatus, string> = { going: "Going", tentative: "Tentative", declined: "Can't make it" };
@@ -111,6 +118,20 @@ export function todInstructions(mob: string) {
 // The pinned panel
 // ---------------------------------------------------------------------------
 
+/** "39 minutes": how long until a check, rounded up so it never says 0. */
+function untilCheck(at: Date, now: Date) {
+  const m = Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 60_000));
+  return `${m} minute${m === 1 ? "" : "s"}`;
+}
+
+/** What everyone reads in the channel when a raid is paused, resumed or ended. */
+export function raidControlMessage(op: "pause" | "resume" | "end", r: Pick<Awaited<ReturnType<typeof controlRaid>>, "event" | "next">, by: string, now = new Date()) {
+  const { event: ev, next } = r;
+  if (op === "end") return `⏹️ **${ev.title}** was ended by ${by}. No more hourly attendance. Items and **My attendance** stay open until it closes <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>.`;
+  if (op === "pause") return `⏸️ **${ev.title}** was paused by ${by}.${next ? ` ${next.label} attendance is taken ${untilCheck(next.at, now)} after it resumes.` : ""}`;
+  return `▶️ **${ev.title}** was resumed by ${by}.${next ? ` ${next.label} attendance is in ${untilCheck(next.at, now)}, <t:${unix(next.at)}:t>.` : ""}`;
+}
+
 /** Whether a message's components are this event's panel buttons (the signup ones are gone once it starts). */
 export function isPanelOf(components: unknown, eventId: number) {
   return new RegExp(`"ev:(signup:${eventId}:|att:${eventId}")`).test(JSON.stringify(components));
@@ -125,8 +146,11 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
   if (voice) lines.push(`🔊 <#${voice}>`);
   if (ev.minLevel) lines.push(`⭐ Level ${ev.minLevel}+`);
   if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
-  else if (ev.status === "live") lines.push(`**Active** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/event item add\` in the discussion thread.`);
+  else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/event item add\` in the discussion thread.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
+  const next = nextCheck(ev, timedTickCount(view.ticks), now);
+  if (next && ev.checksPausedAt) lines.push(`⏸️ Paused <t:${unix(ev.checksPausedAt)}:R>. ${next.label} attendance is taken ${untilCheck(next.at, now)} after the raid resumes.`);
+  else if (next && next.idx > 0) lines.push(`⏱️ ${next.label} attendance <t:${unix(next.at)}:t>`);
   if (ev.mobId && view.mobTimed) {
     lines.push(
       ev.todAt
@@ -172,7 +196,15 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
     new ButtonBuilder().setCustomId(ID.signup(ev.id, "tentative")).setLabel("Tentative").setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(ID.signup(ev.id, "declined")).setLabel("Can't make it").setStyle(ButtonStyle.Danger),
   );
-  const components = signupsOpen(ev, now) ? [signupRow, attendanceRow] : [attendanceRow];
+  // While the raid runs, its controls take the signup buttons' place. Everyone sees them (Discord can't hide a button); only officers and the creator can use them.
+  const controlRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    ev.checksPausedAt
+      ? new ButtonBuilder().setCustomId(ID.resume(ev.id)).setLabel("Resume Raid").setStyle(ButtonStyle.Success)
+      : new ButtonBuilder().setCustomId(ID.pause(ev.id)).setLabel("Pause Event").setStyle(ButtonStyle.Secondary),
+    // A batphone raid's channel says "Stop Raid", so nobody takes it for the hourly raid's button.
+    new ButtonBuilder().setCustomId(ID.stop(ev.id)).setLabel(ev.batphone ? "Stop Raid" : "Stop Hourly Raid").setStyle(ButtonStyle.Danger),
+  );
+  const components = signupsOpen(ev, now) ? [signupRow, attendanceRow] : next ? [controlRow, attendanceRow] : [attendanceRow];
   return { embeds: [embed], components, allowedMentions: { parse: [] as never[] } };
 }
 
@@ -768,6 +800,28 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     await interaction.editReply({ content: signupMessage(ev.title, r.status, r.characterName, r.groupName, r.waitlisted), components: [] });
     await sendLevelNote(ctx, interaction, r);
     await announcePromotions(ctx, ev, r.promoted);
+    return redraw();
+  }
+
+  if (interaction.isButton() && action === "stop") {
+    // Can't be undone, so ask first.
+    requireRaidControl(actor, ctx.guild, ev);
+    await interaction.reply({
+      ...ephemeral,
+      content: `Stop **${ev.title}** for good? No more hourly attendance is taken, and it can't be restarted. To take a break, use Pause Event instead.`,
+      components: [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(ID.stopConfirmed(eventId)).setLabel("Yes, stop it").setStyle(ButtonStyle.Danger))],
+    });
+    return;
+  }
+
+  if (interaction.isButton() && (action === "pause" || action === "resume" || action === "stopyes")) {
+    const op = action === "stopyes" ? "end" : action;
+    const r = await ctx.run((db) => controlRaid(db, actor, ctx.guild, eventId, op));
+    const message = { content: raidControlMessage(op, r, actor.name), allowedMentions: { parse: [] as never[] } };
+    if (op === "end") {
+      await interaction.update({ content: "Stopped.", components: [] });
+      await interaction.followUp(message);
+    } else await interaction.reply(message);
     return redraw();
   }
 

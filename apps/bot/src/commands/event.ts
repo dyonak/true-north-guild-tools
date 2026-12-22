@@ -1,7 +1,8 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type GuildMember } from "discord.js";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, changeEventType, checkpointLabel, EVENT_LIST_HOURS, eventForChannel, featureInTesting, getEvent, MAX_AMOUNT, MAX_MULTIPLIER, recordKill, sameBonus, setCheckBonus, suggestEventTypes, suggestMobs, upcomingList, UserError } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, changeEventType, checkpointLabel, controlRaid, EVENT_LIST_HOURS, eventForChannel, featureInTesting, getEvent, MAX_AMOUNT, MAX_MULTIPLIER, recordKill, sameBonus, setCheckBonus, suggestEventTypes, suggestMobs, upcomingList, UserError } from "@tn/core";
 import type { CheckBonus } from "@tn/db";
 import type { BotContext } from "../context";
+import { raidControlMessage } from "../events";
 import { autocompleteEventItem, handleEventItem } from "./item";
 
 export const eventCommand = new SlashCommandBuilder()
@@ -63,6 +64,7 @@ export const eventCommand = new SlashCommandBuilder()
           .addStringOption((o) => o.setName("check").setDescription("The bonus to remove").setRequired(true).setAutocomplete(true)),
       ),
   )
+  .addSubcommand((s) => s.setName("end").setDescription("Stop this event's hourly attendance checks for good (items stay open until it closes)"))
   .addSubcommand((s) => s.setName("list").setDescription(`Events and mob spawn windows in the next ${EVENT_LIST_HOURS} hours`));
 
 const t = (d: Date, style = "t") => `<t:${Math.floor(d.getTime() / 1000)}:${style}>`;
@@ -85,7 +87,7 @@ function fit(lines: string[], max = 1024) {
 
 export function eventListEmbed(r: Awaited<ReturnType<typeof upcomingList>>, now = new Date()) {
   const evLines = r.events.map((e) => {
-    const when = e.status === "live" ? "🔴 Live now" : `${t(e.startAt, "t")} (${t(e.startAt, "R")})`;
+    const when = e.status === "live" ? (e.endedAt ? "⏹️ Ended" : e.checksPausedAt ? "⏸️ Paused" : "🔴 Live now") : `${t(e.startAt, "t")} (${t(e.startAt, "R")})`;
     const bits = [e.typeName, e.mobName && e.mobName !== e.title ? e.mobName : null].filter(Boolean).join(" · ");
     return `${when} **${e.title}**${bits ? ` · ${bits}` : ""}${e.channelId ? ` <#${e.channelId}>` : ""}`;
   });
@@ -193,6 +195,12 @@ export async function handleEvent(ctx: BotContext, interaction: ChatInputCommand
     const r = await ctx.run((db) => recordKill(db, actor, ctx.guild, ev, interaction.options.getString("mob")));
     await interaction.reply({ content: `☠️ ${checkpointLabel(r.tick, r.mobName)} recorded at **${ev.title}** by ${actor.name}. Reading who is in voice…`, allowedMentions: { parse: [] } });
     await onChange?.(ev.id, true);
+    return;
+  }
+  if (sub === "end") {
+    const r = await ctx.run((db) => controlRaid(db, actor, ctx.guild, ev.id, "end"));
+    await interaction.reply({ content: raidControlMessage("end", r, actor.name), allowedMentions: { parse: [] } });
+    await onChange?.(ev.id);
     return;
   }
   const r = await ctx.run((db) => changeEventType(db, actor, ctx.guild, ev, interaction.options.getString("type", true)));

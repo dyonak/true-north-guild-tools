@@ -80,6 +80,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       </p>
       <h1>
         {ev.title} <span className="badge">{STATUS_LABEL[ev.status]}</span>
+        {ev.status === "live" && (ev.endedAt || ev.checksPausedAt) ? <span className="badge">{ev.endedAt ? "raid ended" : "paused"}</span> : null}
         {ev.testMode ? <span className="badge">test</span> : null}
         {ev.seriesId && view.seriesActive ? <span className="badge">weekly</span> : null}
       </h1>
@@ -195,6 +196,8 @@ export default async function EventPage({ params, searchParams }: { params: Prom
 
       <h2>Attendance</h2>
       <div className="panel">
+        {ev.status === "live" && ev.endedAt ? <p className="muted small">The raid was ended, so no more hourly attendance is taken.</p> : null}
+        {ev.status === "live" && ev.checksPausedAt ? <p className="muted small">Paused: the hourly attendance clock stands still until someone presses Resume Raid in Discord.</p> : null}
         {!view.ticks.length ? (
           <p className="muted">Attendance is taken from voice when the event starts, then every hour.</p>
         ) : (
