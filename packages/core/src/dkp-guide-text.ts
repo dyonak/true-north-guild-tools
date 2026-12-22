@@ -75,6 +75,10 @@ export const GUIDE_BLOCKS = {
 - When the guild moves from a single tracker to “socking” a spawn, the tracker should log out with **Stop Tracking** or \`/track stop\`. That responsibility is now shared among everyone socking.`,
   },
   spending: { title: "Spending DKP", text: "" },
+  overbidding: {
+    title: "Overbidding is not allowed",
+    text: "It is your responsibility to know your current DKP and never bid more than that amount minus any pending purchases. Members can face consequences for this at officer discretion.",
+  },
   bidding: {
     title: "Bidding on an item",
     text: `- Bids must be for at least 1 DKP.
