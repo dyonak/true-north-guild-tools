@@ -1,13 +1,15 @@
+import { historyPageOf } from "@/components/DkpTransactions";
 import { MemberView } from "@/components/MemberView";
 import { requireMember } from "@/lib/viewer";
 
-export default async function MyCharacters() {
+export default async function MyCharacters({ searchParams }: { searchParams: Promise<{ dkp?: string | string[] }> }) {
   const viewer = await requireMember();
   return (
     <MemberView
       viewer={viewer}
       id={viewer.discordId}
       title="My characters"
+      historyPage={historyPageOf((await searchParams).dkp)}
       missing={() => (
         <>
           <h1>My characters</h1>

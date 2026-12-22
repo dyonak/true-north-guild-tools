@@ -115,7 +115,7 @@ export async function whoEmbed(ctx: BotContext, discordId: string) {
     );
   // Once DKP is out for everyone: totals, 30-day attendance, recent events and items.
   if (ctx.guild.settings.features.dkp === "everyone") {
-    const [dkp, act] = await Promise.all([ctx.run((db) => memberDkp(db, discordId, { recent: 1 })), ctx.run((db) => memberActivity(db, discordId))]);
+    const [dkp, act] = await Promise.all([ctx.run((db) => memberDkp(db, discordId)), ctx.run((db) => memberActivity(db, discordId))]);
     const pooled = (ctx.guild.settings.dkp?.spending ?? "pooled") === "pooled";
     const perChar = dkp.characters.filter((c) => c.earned || c.spent).map((c) => `${c.name}: ${c.balance}`);
     const d = (t: Date) => `<t:${Math.floor(t.getTime() / 1000)}:d>`;

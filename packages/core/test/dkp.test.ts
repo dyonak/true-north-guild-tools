@@ -19,6 +19,7 @@ import {
   getEvent,
   listPayoutTypes,
   memberDkp,
+  memberTransactions,
   pendingKills,
   purgeDeletedEvent,
   recordKill,
@@ -39,7 +40,9 @@ import {
   settleEvent,
   spendable,
   startEvent,
+  TRANSACTIONS_PER_PAGE,
   type Actor,
+  type Transaction,
   type EventInput,
 } from "../src/index";
 import { actorFor, setupDb, teardownDb, testSettings } from "./helpers";
@@ -377,9 +380,11 @@ describe("items, hand awards and balances", () => {
     expect(spendable(on.settings, bal, A, ids.annLow!)).toBe(25);
     expect(spendable(perChar.settings, bal, A, ids.annLow!)).toBe(-15);
     expect(spendable(perChar.settings, bal, A, ids.annMain!)).toBe(40);
-    const page = await asArchived(ev.id, () => memberDkp(db, A));
-    expect(page.purchases[0]).toMatchObject({ label: "Robe", amount: -15, characterName: "Annalt" });
-    expect(page.awards[0]).toMatchObject({ amount: 40, label: "Award" });
+    const page = await asArchived(ev.id, () => memberTransactions(db, on.settings, A));
+    expect(page.rows.map((r) => [r.source, r.type, r.amount, r.characterName, r.pendingUntil])).toEqual([
+      ["item_purchase", "Robe", -15, "Annalt", null],
+      ["officer", "Award", 40, "Annmain", null],
+    ]);
     await removeEventLoot(db, officer, on, loot.loot.id);
     expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)).toEqual({ earned: 40, spent: 0, balance: 40 });
     const manual = (await eventDkp(db, (await getEvent(db, ev.id))!)).manual[0]!;
@@ -404,7 +409,7 @@ describe("items, hand awards and balances", () => {
     let bal = await allBalances(db);
     expect(bal.byMember.get(A)).toBeUndefined();
     expect(bal.byMember.get(B)).toBeUndefined();
-    expect((await memberDkp(db, B)).purchases).toHaveLength(0);
+    expect((await memberDkp(db, B)).total.balance).toBe(0);
     expect(await ledger()).toHaveLength(3); // the hand awards and the item, no automatic awards yet
     // The event page shows what it comes to so far.
     const page = await eventDkp(db, (await getEvent(db, ev.id))!);
@@ -455,6 +460,63 @@ describe("items, hand awards and balances", () => {
     expect(m.balance).toBe(20);
     const audit = await db.select().from(auditLog).where(eq(auditLog.action, "dkp.adjust"));
     expect(audit[0]!.summary).toContain("Left early");
+  });
+
+  it("lists every transaction, pending ones included, and keeps them the same once archived", async () => {
+    await values();
+    const ev = await liveEvent({}, [[a, ids.annLow!]]);
+    await recordTick(db, ev.id, 0, [A, B], 2);
+    await recordTick(db, ev.id, 1, [A], 1);
+    await setCheckBonus(db, officer, on, ev.id, "0", { kind: "flat", value: 4 });
+    await setCheckBonus(db, officer, on, ev.id, "1", { kind: "multiplier", value: 2 });
+    await addEventLoot(db, officer, on, ev.id, "Robe", "Annalt", undefined, 3);
+    await adjustDkp(db, officer, on, "Annalt", -10, "Left early");
+    // Closed, so No kill is known too.
+    await autoCloseEvent(db, ev.id);
+    const shape = (rows: Transaction[]) => rows.map((r) => [r.type, r.source, r.multiplier, r.amount, r.characterName, r.event?.id ?? null]).sort((x, y) => String(x).localeCompare(String(y)));
+    const before = await memberTransactions(db, on.settings, A);
+    expect(shape(before.rows)).toEqual(
+      shape([
+        { type: "On time", source: "attendance", multiplier: null, amount: 1, characterName: "Annalt", event: { id: ev.id } },
+        { type: "On time", source: "bonus", multiplier: null, amount: 4, characterName: "Annalt", event: { id: ev.id } },
+        { type: "Hourly: Hour 1", source: "attendance", multiplier: 2, amount: 4, characterName: "Annalt", event: { id: ev.id } },
+        { type: "No kill", source: "attendance", multiplier: null, amount: 3, characterName: "Annalt", event: { id: ev.id } },
+        { type: "Robe", source: "item_purchase", multiplier: null, amount: -3, characterName: "Annalt", event: { id: ev.id } },
+        { type: "Adjustment", source: "officer", multiplier: null, amount: -10, characterName: "Annalt", event: null },
+      ] as unknown as Transaction[]),
+    );
+    // Only the adjustment counts already; the rest waits for the event's archive.
+    const archiveAt = ev.startAt.getTime() + on.settings.events.archiveDays * 86_400_000;
+    for (const r of before.rows) expect(r.pendingUntil?.getTime() ?? null).toBe(r.event ? archiveAt : null);
+    expect((await memberTransactions(db, on.settings, B)).rows.map((r) => r.type)).toEqual(["On time", "On time", "No kill"]);
+
+    const when = (rows: Transaction[]) => rows.map((r) => `${r.at.toISOString()} ${r.type} ${r.source}`).sort();
+    await archiveWithAwards(db, on, ev.id);
+    const after = await memberTransactions(db, on.settings, A);
+    expect(shape(after.rows)).toEqual(shape(before.rows));
+    expect(when(after.rows)).toEqual(when(before.rows));
+    expect(after.rows.every((r) => r.pendingUntil === null)).toBe(true);
+    expect(after.rows.reduce((n, r) => n + r.amount, 0)).toBe((await memberDkp(db, A)).total.balance);
+  });
+
+  it("shows at least two weeks of transactions, and pages through all of them", async () => {
+    const day = 86_400_000;
+    const now = new Date();
+    const add = (n: number, daysAgo: number) =>
+      db.insert(dkpLedger).values(Array.from({ length: n }, (_, i) => ({ memberId: A, amount: i + 1, reason: "manual" as const, label: "Adjustment", createdAt: new Date(now.getTime() - daysAgo * day - i * 1000) })));
+    await add(3, 20);
+    // A quiet fortnight still shows the latest few.
+    expect((await memberTransactions(db, on.settings, A, { now })).rows).toHaveLength(3);
+    await add(60, 13);
+    const recent = await memberTransactions(db, on.settings, A, { now });
+    expect(recent.rows).toHaveLength(60);
+    expect(recent.total).toBe(63);
+    const p1 = await memberTransactions(db, on.settings, A, { page: 1, now });
+    const p2 = await memberTransactions(db, on.settings, A, { page: 2, now });
+    expect([p1.rows.length, p2.rows.length]).toEqual([TRANSACTIONS_PER_PAGE, 63 - TRANSACTIONS_PER_PAGE]);
+    expect(new Set([...p1.rows, ...p2.rows].map((r) => r.key)).size).toBe(63);
+    // Past the end gives the last page.
+    expect((await memberTransactions(db, on.settings, A, { page: 9, now })).page).toBe(2);
   });
 
   it("works out 30-day attendance, recent events and recent items", async () => {

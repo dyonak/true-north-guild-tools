@@ -47,7 +47,7 @@ export const GUIDE_BLOCKS = {
   },
   "your-balance": {
     title: "Your balance",
-    text: "Your balance is everything you've earned minus everything you've spent. See yours, with your recent awards and purchases, on [My characters](/characters). Everyone's is on the [Roster](/roster), and `/who` shows it in Discord.",
+    text: "Your balance is everything you've earned minus everything you've spent. See yours, with every award and purchase and what is still pending, on [My characters](/characters). Everyone's is on the [Roster](/roster), and `/who` shows it in Discord.",
   },
   earning: { title: "Earning DKP", text: "" },
   "event-payouts": {

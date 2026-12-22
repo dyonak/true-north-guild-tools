@@ -67,12 +67,16 @@ export function LocalDateTimeFields({ startAt, defaultTime = "20:00", readOnly =
 }
 
 /** An instant shown in the person's local time, with its zone name. */
-export function LocalTime({ iso }: { iso: string }) {
+export function LocalTime({ iso, short = false }: { iso: string; /** "Dec 22, 7:42 PM", with the year only when it isn't this one. */ short?: boolean }) {
   const [text, setText] = useState("");
   useEffect(() => {
+    const d = new Date(iso);
+    const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
     setText(
-      new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }),
+      short
+        ? d.toLocaleString(undefined, { month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" })
+        : d.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }),
     );
-  }, [iso]);
+  }, [iso, short]);
   return <time dateTime={iso}>{text || "\u00a0"}</time>;
 }
