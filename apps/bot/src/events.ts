@@ -37,6 +37,7 @@ import {
   eventView,
   featureEnabled,
   getEvent,
+  channelName,
   listTicks,
   timedTickCount,
   tickLabel,
@@ -69,7 +70,6 @@ import {
   STATUS_LABEL,
   toZonedInputs,
   UserError,
-  zonedParts,
   type EventRow,
   type EventView,
   type SignupResult,
@@ -91,19 +91,6 @@ const ID = {
 };
 
 const STATUS_WORD: Record<SignupStatus, string> = { going: "Going", tentative: "Tentative", declined: "Can't make it" };
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-
-/** dec-20-sunday-raid */
-export function channelName(ev: Pick<EventRow, "title" | "startAt">, timezone: string) {
-  const p = zonedParts(ev.startAt, timezone);
-  const slug = ev.title
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 70);
-  return `${MONTHS[p.month - 1]}-${p.day}-${slug || "event"}`;
-}
 
 /** Discord events need an end time; ours end this long after the start. */
 const DISCORD_EVENT_HOURS = 4;
@@ -150,7 +137,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
   if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/event item add\` in the discussion thread.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
-  const next = nextCheck(ev, timedTickCount(view.ticks), now);
+  const next = nextCheck(ev, timedTickCount(view.ticks, ev), now);
   if (next && ev.checksPausedAt) lines.push(`⏸️ Paused <t:${unix(ev.checksPausedAt)}:R>. ${next.label} attendance is taken ${untilCheck(next.at, now)} after the raid resumes.`);
   else if (next && next.idx > 0) lines.push(`⏱️ ${next.label} attendance <t:${unix(next.at)}:t>`);
   if (ev.mobId && view.mobTimed) {
@@ -333,7 +320,7 @@ export class EventRunner {
     if (ev.status === "live" && ev.channelId) await this.killVoice(ev);
     for (let i = 0; i < 8; i++) {
       const ticks = await this.ctx.run((db) => listTicks(db, ev.id));
-      const step = nextEventStep(ev, this.ctx.guild.settings, timedTickCount(ticks));
+      const step = nextEventStep(ev, this.ctx.guild.settings, timedTickCount(ticks, ev));
       if (!step) return;
       // A step that comes back again made no progress (Discord error, missing channel): retry next pass.
       const key = step.kind === "tick" ? `tick:${step.idx}` : step.kind === "discord_event" ? `discord:${step.action}` : step.kind;

@@ -1,5 +1,5 @@
 import { asc } from "drizzle-orm";
-import { canAddLoot, canEditEvent, canRemoveLoot, dkpVisible, formatDateTime, type EventRow, type LootRow } from "@tn/core";
+import { canAddLoot, canEditEvent, dkpVisible, formatDateTime, type EventRow, type LootRow } from "@tn/core";
 import { characters } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { ItemNameInput } from "@/components/ItemNameInput";
@@ -8,15 +8,15 @@ import { scoped } from "@/lib/site";
 import type { Viewer } from "@/lib/viewer";
 import { addItemAction, removeItemAction } from "./actions";
 
-/** Members see this many items until they ask for the rest. */
+/** Items shown until someone asks for the rest. */
 const RECENT_ITEMS = 10;
 
 /**
  * The items recorded at an event, with a form to add one while it's active.
- * The member view lists the latest first and has no Remove buttons: whoever
- * added an item takes it back in Discord (Dustin, 2026-12-22).
+ * The latest are first. Only people who can edit the event get Remove buttons:
+ * anyone else takes back an item they added in Discord (Dustin, 2026-12-22).
  */
-export async function EventItems({ event: ev, loot, viewer, memberView = false }: { event: EventRow; loot: Pick<LootRow, "id" | "name" | "url" | "characterName" | "addedBy" | "createdAt">[]; viewer: Viewer; memberView?: boolean }) {
+export async function EventItems({ event: ev, loot, viewer }: { event: EventRow; loot: Pick<LootRow, "id" | "name" | "url" | "characterName" | "addedBy" | "createdAt">[]; viewer: Viewer }) {
   const { access, discordId, guild } = viewer;
   const live = ev.status === "live";
   const canAdd = live && canAddLoot(access, discordId, ev);
@@ -24,8 +24,8 @@ export async function EventItems({ event: ev, loot, viewer, memberView = false }
   // Everyone else enters a cost only for their own characters (checked when it's saved).
   const anyCost = canEditEvent(access, discordId, ev);
   const roster = canAdd ? await scoped((db) => db.select({ name: characters.name }).from(characters).orderBy(asc(characters.name))) : [];
-  const showRemove = live && !memberView && loot.some((l) => canRemoveLoot(access, discordId, ev, l));
-  const rows = (memberView ? [...loot].reverse() : loot).map((l) => (
+  const showRemove = live && anyCost;
+  const rows = [...loot].reverse().map((l) => (
     <tr key={l.id}>
       <td>
         {l.url ? (
@@ -40,12 +40,10 @@ export async function EventItems({ event: ev, loot, viewer, memberView = false }
       <td className="muted small">{formatDateTime(l.createdAt, guild.timezone)}</td>
       {showRemove ? (
         <td>
-          {canRemoveLoot(access, discordId, ev, l) ? (
-            <ActionForm action={removeItemAction} confirm={`Remove ${l.name}${l.characterName ? ` (${l.characterName})` : ""}?`}>
-              <input type="hidden" name="lootId" value={l.id} />
-              <Submit className="secondary small">Remove</Submit>
-            </ActionForm>
-          ) : null}
+          <ActionForm action={removeItemAction} confirm={`Remove ${l.name}${l.characterName ? ` (${l.characterName})` : ""}?`}>
+            <input type="hidden" name="lootId" value={l.id} />
+            <Submit className="secondary small">Remove</Submit>
+          </ActionForm>
         </td>
       ) : null}
     </tr>
@@ -64,13 +62,9 @@ export async function EventItems({ event: ev, loot, viewer, memberView = false }
                 {showRemove ? <th></th> : null}
               </tr>
             </thead>
-            {memberView ? (
-              <MoreRows limit={RECENT_ITEMS} columns={3} noun="items">
-                {rows}
-              </MoreRows>
-            ) : (
-              <tbody>{rows}</tbody>
-            )}
+            <MoreRows limit={RECENT_ITEMS} columns={showRemove ? 4 : 3} noun="items">
+              {rows}
+            </MoreRows>
           </table>
         ) : (
           <p className="muted">No items recorded.</p>

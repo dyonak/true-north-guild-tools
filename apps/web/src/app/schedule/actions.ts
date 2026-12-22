@@ -3,7 +3,8 @@
 import { redirect } from "next/navigation";
 import {
   addEventLoot,
-  awardManual,
+  adjustForEvent,
+  deleteCheckpoint,
   checkpointLabel,
   getEvent,
   itemByUrl,
@@ -125,25 +126,23 @@ export async function signupOfficerAction(_: ActionState, fd: FormData): Promise
   }, ["/schedule"]);
 }
 
-export async function attendanceAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  return runAction(async () => {
-    const v = await requireEvents();
-    const eventId = Number(str(fd, "eventId"));
-    const memberId = str(fd, "memberId") ?? "";
-    if (!/^\d{17,20}$/.test(memberId)) throw new UserError("Pick a member.");
-    const ticks = fd.getAll("tick").map((t) => Number(t));
-    const r = await scoped((db) => setTickAttendance(db, v.actor, v.guild, eventId, memberId, ticks));
-    return r.added.length || r.removed.length ? "Attendance saved." : "No changes.";
-  }, ["/schedule"]);
-}
-
-/** The attendance grid: someone adds themselves to one checkpoint, or takes themselves off it. */
-export async function ownAttendanceAction(eventId: number, tickId: number, on: boolean): Promise<ActionState> {
+/** The attendance grid: puts someone on one checkpoint, or takes them off it. Members change themselves, officers anyone. */
+export async function setAttendanceAction(eventId: number, memberId: string, tickId: number, on: boolean): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireEvents();
     if (!Number.isInteger(eventId) || !Number.isInteger(tickId)) throw new UserError("Pick a checkpoint.");
-    await scoped((db) => setTickAttendance(db, v.actor, v.guild, eventId, v.discordId, on ? [tickId] : [], [tickId]));
+    if (typeof memberId !== "string" || !/^\d{17,20}$/.test(memberId)) throw new UserError("Pick a member.");
+    await scoped((db) => setTickAttendance(db, v.actor, v.guild, eventId, memberId, on ? [tickId] : [], [tickId]));
     return "Attendance saved.";
+  }, ["/schedule"]);
+}
+
+/** Officers: delete a whole checkpoint. */
+export async function deleteCheckpointAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireEvents();
+    const r = await scoped((db) => deleteCheckpoint(db, v.actor, v.guild, Number(str(fd, "tickId"))));
+    return `${r.label} deleted.`;
   }, ["/schedule"]);
 }
 
@@ -177,18 +176,14 @@ export async function bonusAction(_: ActionState, fd: FormData): Promise<ActionS
   }, ["/schedule"]);
 }
 
-export async function manualAwardAction(_: ActionState, fd: FormData): Promise<ActionState> {
+/** Award individuals: the same as /dkp adjust for each person picked. */
+export async function adjustAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
     const v = await requireEvents();
-    const payout = str(fd, "payoutTypeId");
-    const raw = str(fd, "amount");
-    const amount = raw ? Number(raw) : null;
-    if (raw && !Number.isInteger(amount)) throw new UserError("The amount must be a whole number.");
-    const who = str(fd, "who") === "attendees" ? ("attendees" as const) : fd.getAll("memberId").map(String).filter(Boolean);
-    const r = await scoped((db) =>
-      awardManual(db, v.actor, v.guild, Number(str(fd, "eventId")), { payoutTypeId: payout ? Number(payout) : null, amount, memberIds: who, note: str(fd, "note") }),
-    );
-    return `Gave ${r.amount} (${r.label}) to ${r.count} ${r.count === 1 ? "person" : "people"}. It counts once the event is archived.`;
+    const amount = Number(str(fd, "amount") || NaN);
+    if (!Number.isInteger(amount)) throw new UserError("The amount must be a whole number.");
+    const r = await scoped((db) => adjustForEvent(db, v.actor, v.guild, Number(str(fd, "eventId")), fd.getAll("memberId").map(String).filter(Boolean), amount));
+    return `Adjusted ${r.count} ${r.count === 1 ? "person" : "people"} by ${r.amount > 0 ? "+" : ""}${r.amount} for ${r.justification}.`;
   }, ["/schedule"]);
 }
 

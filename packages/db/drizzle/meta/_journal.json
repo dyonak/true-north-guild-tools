@@ -225,6 +225,13 @@
       "when": 1797960202032,
       "tag": "0031_event_reminder_message",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797972985602,
+      "tag": "0032_event_deleted_checks",
+      "breakpoints": true
     }
   ]
 }

@@ -43,6 +43,20 @@ export function checkpointLabel(t: { idx: number; missed?: boolean }, mobName?: 
   return t.missed ? `${base} (missed)` : base;
 }
 
+const CHANNEL_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** The event's Discord channel name: dec-20-sunday-raid */
+export function channelName(ev: Pick<EventRow, "title" | "startAt">, timezone: string) {
+  const p = zonedParts(ev.startAt, timezone);
+  const slug = ev.title
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 70);
+  return `${CHANNEL_MONTHS[p.month - 1]}-${p.day}-${slug || "event"}`;
+}
+
 export const STATUS_LABEL: Record<EventRow["status"], string> = {
   scheduled: "Scheduled",
   live: "Active",
@@ -789,9 +803,9 @@ export async function listTicks(db: Tx, eventId: number) {
   return db.select().from(eventTicks).where(eq(eventTicks.eventId, eventId)).orderBy(asc(eventTicks.takenAt), asc(eventTicks.idx));
 }
 
-/** How many On time and hourly checkpoints exist (kills don't count toward the hourly schedule). */
-export function timedTickCount(ticks: { kind: string }[]) {
-  return ticks.filter((t) => t.kind === "tick").length;
+/** How many On time and hourly checkpoints were taken, deleted ones included (kills don't count toward the hourly schedule). */
+export function timedTickCount(ticks: { kind: string }[], ev: Pick<EventRow, "deletedChecks">) {
+  return ticks.filter((t) => t.kind === "tick").length + ev.deletedChecks.filter((idx) => idx < TOD_IDX).length;
 }
 
 /**
@@ -811,15 +825,23 @@ export async function setTickAttendance(db: Tx, actor: Actor, guild: GuildLike, 
   const wanted = new Set(tickIds.filter((id) => ticks.some((t) => t.id === id)));
   return db.transaction(async (tx) => {
     const current = await tx
-      .select({ tickId: tickAttendance.tickId })
+      .select({ tickId: tickAttendance.tickId, source: tickAttendance.source })
       .from(tickAttendance)
       .where(and(eq(tickAttendance.memberId, memberId), inArray(tickAttendance.tickId, ticks.map((t) => t.id))));
     const have = new Set(current.map((c) => c.tickId));
     const add = [...wanted].filter((id) => !have.has(id));
     const remove = [...have].filter((id) => !wanted.has(id));
     if (!add.length && !remove.length) return { added: [], removed: [] };
+    const by = self ? ("self" as const) : ("officer" as const);
     if (add.length) {
-      await tx.insert(tickAttendance).values(add.map((tickId) => ({ tickId, memberId, source: self ? ("self" as const) : ("officer" as const), addedBy: actor.discordId })));
+      // Putting back someone the bot had found in voice restores what the bot recorded.
+      const wasInVoice = (tickId: number) => !!ticks.find((t) => t.id === tickId)!.takenOff[memberId];
+      await tx.insert(tickAttendance).values(add.map((tickId) => (wasInVoice(tickId) ? { tickId, memberId, source: "voice" as const } : { tickId, memberId, source: by, addedBy: actor.discordId })));
+      await tx.update(eventTicks).set({ takenOff: sql`${eventTicks.takenOff} - ${memberId}::text` }).where(inArray(eventTicks.id, add));
+    }
+    const fromVoice = current.filter((c) => c.source === "voice" && remove.includes(c.tickId)).map((c) => c.tickId);
+    if (fromVoice.length) {
+      await tx.update(eventTicks).set({ takenOff: sql`${eventTicks.takenOff} || ${JSON.stringify({ [memberId]: by })}::jsonb` }).where(inArray(eventTicks.id, fromVoice));
     }
     if (remove.length) await tx.delete(tickAttendance).where(and(eq(tickAttendance.memberId, memberId), inArray(tickAttendance.tickId, remove)));
     await tx.update(events).set({ panelDirtyAt: new Date(), payoutDirtyAt: new Date(), lastActivityAt: new Date() }).where(eq(events.id, eventId));
@@ -855,7 +877,7 @@ export interface EventView {
   groups: ClassGroup[];
   slots: RoleSlot[];
   signups: SignupView[];
-  ticks: { id: number; idx: number; kind: string; label: string; takenAt: Date; voiceCount: number; voicePending: boolean; attendees: { memberId: string; name: string; source: string }[] }[];
+  ticks: { id: number; idx: number; kind: string; label: string; takenAt: Date; voiceCount: number; voicePending: boolean; takenOff: Record<string, "self" | "officer">; attendees: { memberId: string; name: string; source: string }[] }[];
   seriesActive: boolean;
   typeName: string | null;
   mobName: string | null;

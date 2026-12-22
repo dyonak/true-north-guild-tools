@@ -43,7 +43,7 @@ import {
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
-import { canEditEvent, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, TOD_IDX, type EventRow } from "./events";
+import { canEditEvent, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, timedTickCount, TOD_IDX, type EventRow, channelName } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
@@ -443,6 +443,27 @@ export async function killCount(db: Tx, eventId: number, mobId?: number | null) 
   return n;
 }
 
+/** The values an event pays: its own snapshot once it started, else today's. */
+async function valuesOf(db: Tx, ev: EventRow) {
+  return snapshotOf(ev) ?? (await currentValues(db, ev.templateId));
+}
+
+/** What a kill of this mob pays each person at an event with these values, before any bonus. */
+export function killWorth(snap: PayoutSnapshot, mobId: number | null) {
+  return snap.payouts.filter((p) => p.trigger === "kill").reduce((n, p) => n + amountFor(snap, p, mobId), 0);
+}
+
+/**
+ * Whether /event kill can record a paying kill at this event, and the raid
+ * mobs it pays for. An event for one mob goes by that mob's value.
+ */
+export async function eventKills(db: Tx, ev: EventRow) {
+  const snap = await valuesOf(db, ev);
+  const raid = await db.select({ id: mobs.id, name: mobs.name }).from(mobs).where(and(eq(mobs.kind, "raid"), eq(mobs.active, true))).orderBy(asc(sql`lower(${mobs.name})`));
+  const paying = raid.filter((m) => killWorth(snap, m.id) > 0);
+  return { pays: ev.mobId ? killWorth(snap, ev.mobId) > 0 : killWorth(snap, null) > 0 || paying.length > 0, mobs: paying };
+}
+
 async function raidMobByName(db: Tx, name: string) {
   const [m] = await db
     .select()
@@ -471,6 +492,9 @@ export async function recordKill(db: Tx, actor: Actor, guild: GuildLike, ev: Eve
   } else if (mobId) {
     const [m] = await db.select({ name: mobs.name }).from(mobs).where(eq(mobs.id, mobId));
     mobLabel = m?.name ?? null;
+  }
+  if (!killWorth(await valuesOf(db, ev), mobId)) {
+    throw new UserError("This event type and mob pairing doesn't have a configured DKP payout, so no kill was recorded.");
   }
   const tick = await insertKill(db, ev, mobId);
   await recordAudit(db, actor, {
@@ -504,11 +528,51 @@ export async function removeKill(db: Tx, actor: Actor, guild: GuildLike, tickId:
 }
 
 /**
+ * Deletes a whole checkpoint with everyone's attendance on it and any points
+ * it paid. An hourly one still counts as taken, so the bot doesn't take it
+ * again. Officers only, until the event is archived.
+ */
+export async function deleteCheckpoint(db: Tx, actor: Actor, guild: GuildLike, tickId: number) {
+  if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
+  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can delete a checkpoint.");
+  const [tick] = await db.select().from(eventTicks).where(eq(eventTicks.id, tickId));
+  if (!tick) throw new UserError("That checkpoint no longer exists.");
+  if (tick.kind === "kill") {
+    await removeKill(db, actor, guild, tickId);
+    return { label: checkpointLabel(tick) };
+  }
+  return db.transaction(async (tx) => {
+    const [ev] = await tx.select().from(events).where(eq(events.id, tick.eventId)).for("update");
+    if (!ev || ev.status === "archived" || ev.status === "cancelled") throw new UserError("That event is over.");
+    const on = await tx.select({ memberId: tickAttendance.memberId }).from(tickAttendance).where(eq(tickAttendance.tickId, tickId));
+    const back = await reverseNet(tx, and(eq(dkpLedger.eventId, ev.id), eq(dkpLedger.tickId, tickId), inArray(dkpLedger.reason, ["payout", "reversal"]), isNull(dkpLedger.reversesId))!, { note: "Checkpoint deleted", createdBy: actor.discordId });
+    await auditLedgerRows(tx, actor, back, { action: "dkp.reversed", context: ev.title });
+    const gone = await tx.delete(eventTicks).where(eq(eventTicks.id, tickId)).returning({ id: eventTicks.id });
+    if (!gone.length) throw new UserError("That checkpoint no longer exists.");
+    await tx
+      .update(events)
+      .set({ deletedChecks: [...ev.deletedChecks, tick.idx], bonuses: sql`${events.bonuses} - ${String(tick.idx)}::text`, panelDirtyAt: new Date(), payoutDirtyAt: new Date(), lastActivityAt: new Date() })
+      .where(eq(events.id, ev.id));
+    await recordAudit(tx, actor, {
+      type: "event",
+      action: "event.checkpoint_deleted",
+      summary: `${actor.name} deleted the ${checkpointLabel(tick)} checkpoint from ${ev.title} (${on.length} ${on.length === 1 ? "person" : "people"} on it)`,
+      entityType: "event",
+      entityId: ev.id,
+      before: { tickId, idx: tick.idx, members: on.map((a) => a.memberId) },
+    });
+    return { label: checkpointLabel(tick) };
+  });
+}
+
+/**
  * The time of death checkpoint: once per event, when /tod or the first item
  * records the death of a mob with a spawn variance. The bot reads voice for it
  * like a kill. Returns the new checkpoint, or null when it already has one.
  */
-export async function insertTodTick(db: Tx, ev: Pick<EventRow, "id">, mobId: number | null, at = new Date()) {
+export async function insertTodTick(db: Tx, ev: Pick<EventRow, "id" | "deletedChecks">, mobId: number | null, at = new Date()) {
+  // An officer deleted it: a later /tod only sets the time.
+  if (ev.deletedChecks.includes(TOD_IDX)) return null;
   const [tick] = await db
     .insert(eventTicks)
     .values({ eventId: ev.id, idx: TOD_IDX, kind: "tod", mobId, takenAt: at, voicePending: true })
@@ -618,7 +682,7 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot, 
       for (const t of timed.filter((x) => x.idx >= 1)) pay(p.id, t.id, who(t.id), at(t.idx, ev.mobId), `${p.name}: ${checkpointLabel({ idx: t.idx })}`);
     } else if (p.trigger === "kill") {
       for (const t of kills) pay(p.id, t.id, who(t.id), at(t.idx, t.mobId), t.mobId && mobNames.get(t.mobId) ? `${p.name}: ${mobNames.get(t.mobId)}` : `${p.name} (${checkpointLabel({ idx: t.idx })})`);
-    } else if (p.trigger === "tod" && ev.todAt && (ev.todSource === "tod" || ev.todSource === "item")) {
+    } else if (p.trigger === "tod" && ev.todAt && (ev.todSource === "tod" || ev.todSource === "item") && !ev.deletedChecks.includes(TOD_IDX)) {
       // Once per event, when /tod or the first item set its time of death (not the rough one from the close).
       // Whoever is on the time of death checkpoint (in voice when it was recorded, or added since).
       const k = ticks.find((t) => t.kind === "tod");
@@ -794,7 +858,7 @@ export async function bonusChecks(db: Tx, ev: EventRow): Promise<BonusCheck[]> {
     bonus: own(t.idx),
   }));
   if (ev.status === "scheduled" || ev.status === "live") {
-    for (let idx = ticks.filter((t) => t.kind === "tick").length; idx <= MAX_TICKS && !ev.endedAt; idx++) {
+    for (let idx = timedTickCount(ticks, ev); idx <= MAX_TICKS && !ev.endedAt; idx++) {
       out.push({ key: String(idx), idx, label: checkpointLabel({ idx }), at: checkDueAt(ev, idx), people: null, mobId: ev.mobId, bonus: own(idx) });
     }
   }
@@ -842,7 +906,7 @@ export async function attendanceWorth(db: Tx, ev: EventRow): Promise<AttendanceW
     if (!written) return null;
   }
   const ticks = await listTicks(db, ev.id);
-  const todPays = !!ev.todAt && (ev.todSource === "tod" || ev.todSource === "item");
+  const todPays = !!ev.todAt && (ev.todSource === "tod" || ev.todSource === "item") && !ev.deletedChecks.includes(TOD_IDX);
   const worth: AttendanceWorth = { ticks: {}, everyone: [], hand: {}, recorded: null };
   for (const t of ticks) {
     const trigger = triggerOf(t.idx);
@@ -950,6 +1014,7 @@ export async function setCheckBonus(db: Tx, actor: Actor, guild: GuildLike, even
 }
 
 /**
+ * (No longer on the event page, which uses adjustForEvent; older events still hold these.)
  * An officer's award from an event: to everyone who attended, or to chosen
  * members (each to the character they attended with). Amount may be negative
  * (a penalty). These aren't recalculated when attendance changes.
@@ -1232,6 +1297,24 @@ export async function adjustDkp(db: Tx, actor: Actor, guild: GuildLike, name: st
   });
   const balances = await allBalances(db);
   return { ...who, amount: n, justification: why, balance: spendable(guild.settings, balances, who.memberId, who.characterId) };
+}
+
+/**
+ * The event page's Award individuals: one /dkp adjust for each person picked,
+ * to the character they attended with, justified by the event's channel name.
+ * Like the command, it counts right away.
+ */
+export async function adjustForEvent(db: Tx, actor: Actor, guild: GuildLike & { timezone: string }, eventId: number, memberIds: string[], amount: number) {
+  const [ev] = await db.select().from(events).where(eq(events.id, eventId));
+  if (!ev || ev.status === "cancelled") throw new UserError("Event not found.");
+  const who = [...new Set(memberIds)];
+  if (!who.length) throw new UserError("Pick who gets it.");
+  const why = channelName(ev, guild.timezone);
+  return db.transaction(async (tx) => {
+    const chars = await attendingCharacters(tx, eventId, who);
+    for (const id of who) await adjustDkp(tx, actor, guild, chars.get(id)?.name ?? id, amount, why);
+    return { count: who.length, amount, justification: why };
+  });
 }
 
 export const ATTENDANCE_DAYS = 30;

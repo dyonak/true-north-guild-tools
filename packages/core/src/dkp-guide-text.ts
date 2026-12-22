@@ -62,7 +62,7 @@ export const GUIDE_BLOCKS = {
   },
   bonuses: {
     title: "Bonuses and adjustments",
-    text: "Officers can put a bonus on one attendance check or on all of them: either a multiplier (×1.5) or a flat amount (+5). They can also give an award or take DKP away by hand. These all show in your history.",
+    text: "Officers can put a bonus on one attendance check or on all of them: either a multiplier (×1.5) or a flat amount (+5). They can also adjust anyone's DKP by hand, up or down. These all show in your history.",
   },
   tracking: {
     title: "Tracking raid mobs",

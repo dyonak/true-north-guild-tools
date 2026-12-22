@@ -776,6 +776,8 @@ export const events = pgTable("events", {
   payoutDirtyAt: ts("payout_dirty_at"),
   /** Bonuses on attendance checks (/event bonus, event page): one for all checks ("all") and/or one per check, keyed by its idx, which wins there. */
   bonuses: jsonb("bonuses").$type<EventBonuses>().notNull().default({}),
+  /** Attendance checks (idx) an officer deleted. They still count as taken, so the bot doesn't take them again. */
+  deletedChecks: jsonb("deleted_checks").$type<number[]>().notNull().default([]),
   /** Retired: the old whole-event bonus, kept only as history on events archived before `bonuses`. */
   bonusKind: text("bonus_kind").$type<"flat" | "multiplier">(),
   bonusValue: doublePrecision("bonus_value"),
@@ -852,6 +854,8 @@ export const eventTicks = pgTable(
     voiceCount: integer("voice_count").notNull().default(0),
     /** The bot was offline when this checkpoint was due: nobody was read from voice; members add themselves. */
     missed: boolean("missed").notNull().default(false),
+    /** Members the bot found in voice who were then taken off by hand: member id → who did it. */
+    takenOff: jsonb("taken_off").$type<Record<string, "self" | "officer">>().notNull().default({}),
   },
   (t) => [uniqueIndex("event_ticks_event_idx_uq").on(t.eventId, t.idx)],
 );

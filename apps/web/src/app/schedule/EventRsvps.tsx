@@ -1,7 +1,10 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { signupsByRole, type EventView, type SignupView } from "@tn/core";
+import { SignupGear } from "@/components/SignupGear";
+import type { Viewer } from "@/lib/viewer";
 
-function Names({ signups }: { signups: SignupView[] }) {
+function Names({ signups, gear }: { signups: SignupView[]; gear: (s: SignupView) => ReactNode }) {
   if (!signups.length) return <p className="muted small">Nobody yet.</p>;
   return (
     <ul className="rsvp-names">
@@ -14,15 +17,22 @@ function Names({ signups }: { signups: SignupView[] }) {
           ) : (
             <Link href={`/members/${s.memberId}`}>{s.memberName}</Link>
           )}
+          {gear(s)}
         </li>
       ))}
     </ul>
   );
 }
 
-/** Who answered an event: the characters going under each role, then everyone tentative and not going. */
-export function MemberRsvps({ view }: { view: EventView }) {
+/** Who answered an event: the characters going under each role, then everyone tentative and not going. Officers get a gear on each. */
+export function EventRsvps({ view, viewer }: { view: EventView; viewer: Viewer }) {
   const by = signupsByRole(view);
+  const canChange = viewer.access.isOfficer && view.event.status !== "archived";
+  const roles = view.groups.filter((g) => g.active).map((g) => ({ id: g.id, name: g.name }));
+  const gear = (s: SignupView) =>
+    canChange ? (
+      <SignupGear signup={{ id: s.id, name: s.characterName ? `${s.characterName} (${s.memberName})` : s.memberName, going: s.status === "going", groupId: s.groupId, forced: s.forced }} roles={roles} />
+    ) : null;
   return (
     <>
       <div className="rsvp-roles">
@@ -35,7 +45,7 @@ export function MemberRsvps({ view }: { view: EventView }) {
                 {r.slot ? `/${r.slot.allowed ?? `${r.slot.required}+`}` : ""}
               </span>
             </h3>
-            <Names signups={r.signups} />
+            <Names signups={r.signups} gear={gear} />
           </section>
         ))}
         {by.other.length ? (
@@ -43,7 +53,7 @@ export function MemberRsvps({ view }: { view: EventView }) {
             <h3>
               No role <span className="muted small">{by.other.length}</span>
             </h3>
-            <Names signups={by.other} />
+            <Names signups={by.other} gear={gear} />
           </section>
         ) : null}
       </div>
@@ -60,7 +70,7 @@ export function MemberRsvps({ view }: { view: EventView }) {
             <h3>
               {label} <span className="muted small">{signups.length}</span>
             </h3>
-            <Names signups={signups} />
+            <Names signups={signups} gear={gear} />
           </section>
         ),
       )}

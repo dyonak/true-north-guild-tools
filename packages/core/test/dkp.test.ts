@@ -8,7 +8,12 @@ import {
   addEventLoot,
   allAttendance,
   allBalances,
+  adjustForEvent,
   archiveWithAwards,
+  deleteCheckpoint,
+  eventKills,
+  nextEventStep,
+  timedTickCount,
   attendanceWorth,
   autoCloseEvent,
   awardManual,
@@ -280,6 +285,98 @@ describe("event awards", () => {
     expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
     await archiveWithAwards(db, off, ev.id);
     expect(await attendanceWorth(db, (await getEvent(db, ev.id))!)).toBeNull();
+  });
+
+  it("a deleted checkpoint takes its attendance and points with it, and the bot doesn't take it again", async () => {
+    await values();
+    const ev = await liveEvent();
+    await db.update(events).set({ startAt: new Date(Date.now() - 90 * 60_000), channelId: "1", panelMessageId: "1", threadId: "1" }).where(eq(events.id, ev.id));
+    const t0 = await recordTick(db, ev.id, 0, [A], 1);
+    const t1 = await recordTick(db, ev.id, 1, [A, B], 2);
+    await setCheckBonus(db, officer, on, ev.id, "1", { kind: "flat", value: 5 });
+    await expect(deleteCheckpoint(db, a, on, t1!.tick.id)).rejects.toThrow(/officers/);
+    await deleteCheckpoint(db, officer, on, t1!.tick.id);
+    expect(await gridTotals(ev.id)).toEqual({ [A]: 1 });
+    let now = (await getEvent(db, ev.id))!;
+    expect(now.bonuses).toEqual({});
+    const next = async () => nextEventStep(now, on.settings, timedTickCount((await eventView(db, ev.id))!.ticks, now));
+    expect((await next())?.kind).not.toBe("tick"); // Hour 2 isn't due yet, and Hour 1 stays gone
+    expect((await bonusChecks(db, now)).map((c) => c.idx).slice(0, 2)).toEqual([0, 2]);
+    await db.update(events).set({ startAt: new Date(Date.now() - 125 * 60_000) }).where(eq(events.id, ev.id));
+    now = (await getEvent(db, ev.id))!;
+    expect(await next()).toMatchObject({ kind: "tick", idx: 2 });
+    await archiveWithAwards(db, on, ev.id);
+    await expect(deleteCheckpoint(db, officer, on, t0!.tick.id)).rejects.toThrow(/over/);
+  });
+
+  it("a deleted time of death checkpoint pays nobody and isn't made again", async () => {
+    await values();
+    await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
+    const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
+    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p["Time of death"]!, amount: 7 }, { payoutTypeId: p["On time"]!, amount: 1 }]);
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A], 1);
+    await recordTod(db, b, on, "Zladen");
+    const [tod] = await pendingKills(db, ev.id);
+    await recordKillVoice(db, tod!.id, [A], false);
+    expect(await pageTotals(ev.id)).toEqual({ [A]: 8 });
+    await deleteCheckpoint(db, officer, on, tod!.id);
+    expect(await pageTotals(ev.id)).toEqual({ [A]: 1 });
+    expect(await gridTotals(ev.id)).toEqual({ [A]: 1 });
+    expect((await recordTod(db, b, on, "Zladen")).todRecorded).toBe(false);
+  });
+
+  it("remembers who was changed by hand, and by whom", async () => {
+    await values();
+    const ev = await liveEvent();
+    const t = (await recordTick(db, ev.id, 0, [A], 1))!.tick.id;
+    const tick = async () => (await eventView(db, ev.id))!.ticks[0]!;
+    const sources = async () => (await tick()).attendees.map((x) => [x.memberId, x.source]);
+    await setTickAttendance(db, a, on, ev.id, A, [], [t]);
+    expect((await tick()).takenOff).toEqual({ [A]: "self" });
+    // Back on: as the bot recorded it.
+    await setTickAttendance(db, a, on, ev.id, A, [t], [t]);
+    expect((await tick()).takenOff).toEqual({});
+    expect(await sources()).toEqual([[A, "voice"]]);
+    await setTickAttendance(db, officer, on, ev.id, A, [], [t]);
+    expect((await tick()).takenOff).toEqual({ [A]: "officer" });
+    // Added by hand, then taken off again: nothing left to note.
+    await setTickAttendance(db, b, on, ev.id, B, [t], [t]);
+    expect(await sources()).toEqual([[B, "self"]]);
+    await setTickAttendance(db, b, on, ev.id, B, [], [t]);
+    expect((await tick()).takenOff).toEqual({ [A]: "officer" });
+  });
+
+  it("records a kill only where one pays", async () => {
+    await values();
+    const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
+    const ev = await liveEvent();
+    expect(await eventKills(db, ev)).toMatchObject({ pays: true });
+    // This mob's kill is worth nothing for the type.
+    await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: ids.type!, payoutTypeId: p.Kill!, amount: 0 }]);
+    const zero = await liveEvent();
+    expect(await eventKills(db, zero)).toMatchObject({ pays: false });
+    await expect(recordKill(db, officer, on, zero)).rejects.toThrow(/configured DKP payout/);
+    // The type has no Kill payout.
+    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p["On time"]!, amount: 1 }]);
+    const none = await liveEvent();
+    expect(await eventKills(db, none)).toEqual({ pays: false, mobs: [] });
+    await expect(recordKill(db, officer, on, none)).rejects.toThrow(/configured DKP payout/);
+    expect((await eventView(db, none.id))!.ticks).toHaveLength(0);
+  });
+
+  it("awards individuals as adjustments that count right away, justified by the channel name", async () => {
+    await values();
+    const ev = await liveEvent({}, [[a, ids.annLow!]]);
+    await expect(adjustForEvent(db, a, on, ev.id, [B], 5)).rejects.toThrow(/officers/i);
+    const r = await adjustForEvent(db, officer, on, ev.id, [A, B, B], -5);
+    expect(r).toMatchObject({ count: 2, amount: -5 });
+    expect(r.justification).toMatch(/^[a-z]{3}-\d+-zladen-raid$/);
+    expect((await ledger()).map((x) => [x.memberId, x.characterId, x.amount, x.label, x.note, x.eventId])).toEqual([
+      [A, ids.annLow, -5, "Adjustment", r.justification, null],
+      [B, ids.bo, -5, "Adjustment", r.justification, null],
+    ]);
+    expect((await allBalances(db)).byMember.get(B)!.balance).toBe(-5);
   });
 
   it("a single checkpoint can be changed without touching ones the page didn't show", async () => {

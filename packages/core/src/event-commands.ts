@@ -50,7 +50,7 @@ export async function controlRaid(db: Tx, actor: Actor, guild: GuildLike, eventI
     const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
     if (!ev) throw new UserError("That event no longer exists.");
     requireRaidControl(actor, guild, ev);
-    const tickCount = timedTickCount(await listTicks(tx, eventId));
+    const tickCount = timedTickCount(await listTicks(tx, eventId), ev);
     if (op === "pause" && ev.checksPausedAt) throw new UserError("This raid is already paused.");
     if (op === "pause" && !nextCheck(ev, tickCount, now)) throw new UserError("All of this raid's hourly checks are already taken.");
     if (op === "resume" && !ev.checksPausedAt) throw new UserError("This raid isn't paused.");
