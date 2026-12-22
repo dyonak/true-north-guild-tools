@@ -14,11 +14,11 @@ export interface RosterGroup<R extends GroupableRow> {
   chars: R[];
   /** The character shown when the group is collapsed. */
   lead: R;
-  /** The characters to show right now: every one when expanded, else just the lead. */
+  /** The characters to show right now: every one when expanded, else just the lead (none with `memberLine`). */
   shown: R[];
   /** True when the search matched only characters the collapsed row would hide. */
   forced: boolean;
-  /** True when the group shows more than its lead. */
+  /** True when the group shows more than its collapsed row. */
   open: boolean;
 }
 
@@ -44,11 +44,15 @@ export function pickLead<R extends GroupableRow>(chars: R[]): R {
  * Search: a group whose player name matches behaves as usual. A group that
  * matches only by character names shows just those characters, opened up,
  * so an alt hidden by the collapsed row still turns up.
+ *
+ * `memberLine`: the collapsed row is the member, not a character, so no
+ * character shows until the group is opened, even when there is only one.
  */
 export function groupRoster<R extends GroupableRow>(
   ordered: R[],
   query: string,
   isExpanded: (memberId: string) => boolean,
+  memberLine = false,
 ): RosterGroup<R>[] {
   const byMember = new Map<string, R[]>();
   for (const r of ordered) {
@@ -64,16 +68,16 @@ export function groupRoster<R extends GroupableRow>(
     const chars = [lead, ...list.filter((r) => r !== lead)];
     let shown: R[];
     let forced = false;
-    const expanded = chars.length > 1 && isExpanded(memberId);
+    const expanded = (memberLine || chars.length > 1) && isExpanded(memberId);
     if (!q || [lead.memberName, lead.memberUsername].some((v) => v.toLowerCase().includes(q))) {
-      shown = expanded ? chars : [lead];
+      shown = expanded ? chars : memberLine ? [] : [lead];
     } else {
       const hits = chars.filter((r) => r.name.toLowerCase().includes(q));
       if (!hits.length) continue;
-      forced = hits.some((r) => r !== lead);
+      forced = memberLine || hits.some((r) => r !== lead);
       shown = expanded ? chars : hits;
     }
-    groups.push({ memberId, chars, lead, shown, forced, open: shown.length > 1 || shown[0] !== lead, at: pos.get(lead)! });
+    groups.push({ memberId, chars, lead, shown, forced, open: memberLine ? shown.length > 0 : shown.length > 1 || shown[0] !== lead, at: pos.get(lead)! });
   }
   groups.sort((a, b) => a.at - b.at);
   return groups.map(({ at: _at, ...g }) => g);

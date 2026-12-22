@@ -295,6 +295,13 @@ button.expander { background: none; border: 0; padding: 0; width: 1.2rem; color:
 button.expander:hover { color: var(--text); }
 .expander-gap { display: inline-block; width: 1.2rem; }
 tr.group-head td:first-child .badge { margin-left: 0.4rem; }
+/* Pooled points: one line per member. Fixed widths, so opening a member doesn't move the first columns. */
+.member-lines .ml-player { width: 16rem; }
+.member-lines .ml-num { width: 8rem; text-align: right; white-space: nowrap; }
+.member-lines td.dkp-amount + td { padding-left: 2rem; }
+.member-lines tr.group-alt td:nth-child(2) { padding-left: 2rem; }
+.member-lines thead th:nth-child(4) { padding-left: 2rem; }
+@media (max-width: 640px) { .member-lines .ml-player, .member-lines .ml-num { width: auto; } }
 label.switch { margin-bottom: 0.45rem; }
 
 /* Slider switch: <label class="switch"><input type="checkbox" role="switch"><span class="track"></span>Text</label> */
