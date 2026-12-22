@@ -372,10 +372,19 @@ dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
 .guide-body h2 { margin-top: 0; font-size: 1.35rem; }
 .guide-body h3 { margin: 1.5rem 0 0.5rem; font-size: 1.05rem; }
 .guide-body h4 { margin: 0 0 0.5rem; }
-.guide-body p, .guide-body section > ul, .guide-body .steps { max-width: 46rem; }
+.guide-body p, .guide-body ul, .guide-body .steps { max-width: 46rem; }
 .guide-body [id] { scroll-margin-top: 1rem; }
 .guide-body .panel tbody tr:last-child td { border-bottom: 0; }
-.guide-preview { border-color: var(--accent-2); }
+.guide-synopsis { position: relative; margin: 1.25rem 0 2.25rem; padding: 1.5rem 1.75rem; border: 2px solid var(--accent-2); border-left-width: 8px; border-radius: 10px; background: linear-gradient(120deg, color-mix(in srgb, var(--accent-2) 20%, var(--panel)), var(--panel) 70%); box-shadow: 0 0 28px color-mix(in srgb, var(--accent-2) 18%, transparent); }
+.guide-synopsis h2 { margin: 0 0 0.5rem; font-size: 0.9rem; color: var(--accent-2); text-transform: uppercase; letter-spacing: 0.08em; }
+.guide-synopsis h2::before { content: "★ "; }
+.guide-synopsis p { margin: 0; font-size: 1.3rem; line-height: 1.5; font-weight: 600; }
+.guide-synopsis p + p { margin-top: 0.6rem; }
+.guide-editable { position: relative; }
+.guide-edit { float: right; margin-left: 0.75rem; }
+.guide-form { display: flex; flex-direction: column; gap: 0.75rem; font-weight: 400; }
+.guide-form textarea { font-family: ui-monospace, monospace; font-size: 0.88rem; line-height: 1.5; resize: vertical; }
+.guide-body .guide-form p { font-size: 0.85rem; font-weight: 400; margin: 0.4rem 0; }
 .own-value { color: var(--accent-2); }
 @media (max-width: 900px) {
   .dkp-guide { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
