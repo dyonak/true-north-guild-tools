@@ -262,8 +262,12 @@ describe("event awards", () => {
     expect(w.ticks[kill.tick.id]).toBe(38);
     expect(await gridTotals(ev.id)).toEqual({ [A]: 2 + 38, [B]: 2 + 7 + 4 });
     expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+    expect(w.recorded).toBeNull();
     await archiveWithAwards(db, on, ev.id);
     expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+    // Archived: the amounts written, per member and checkpoint.
+    const [t0] = (await eventView(db, ev.id))!.ticks;
+    expect((await attendanceWorth(db, (await getEvent(db, ev.id))!))!.recorded).toEqual({ [A]: { [t0!.id]: 2, [kill.tick.id]: 38 }, [B]: { [t0!.id]: 2, [h1!.tick.id]: 7 } });
   });
 
   it("attendance grid includes No kill once closed, and has no values when none were paid", async () => {
