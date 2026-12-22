@@ -25,6 +25,15 @@ const PAYOUT_FOR_MEMBERS: Record<PayoutTrigger, { when: string; who: string } | 
   manual: null,
 };
 
+/** True North's bidding rules (Dustin, 2026-12-22). The site doesn't enforce them. */
+const MIN_BID = 1;
+const CLOSING_CALLS = [
+  { when: "1 minute left", call: "closing in 1 minute" },
+  { when: "30 seconds left", call: "closing in 30 seconds" },
+  { when: "10 seconds left", call: "closing in 10 seconds" },
+  { when: "Last call", call: "LAST CALL" },
+];
+
 function Amount({ n, own = false }: { n: number | undefined; own?: boolean }) {
   if (!n) return <span className="muted" aria-label="doesn't pay">–</span>;
   return own ? <strong className="own-value">{n}</strong> : <>{n}</>;
@@ -167,7 +176,7 @@ export default async function DkpGuidePage() {
         ...(showTracking ? [{ id: "tracking", title: "Tracking raid mobs" }] : []),
       ],
     },
-    { id: "spending", title: "Spending DKP", sub: [{ id: "winning-items", title: "Winning an item" }, { id: "what-you-can-spend", title: "What you can spend" }] },
+    { id: "spending", title: "Spending DKP", sub: [{ id: "bidding", title: "Bidding on an item" }, { id: "winning-items", title: "After you win" }, { id: "what-you-can-spend", title: "What you can spend" }] },
     {
       id: "values",
       title: "DKP values",
@@ -308,13 +317,47 @@ export default async function DkpGuidePage() {
 
         <section id="spending">
           <h2>3. Spending DKP</h2>
-          <h3 id="winning-items">Winning an item</h3>
+          <h3 id="bidding">Bidding on an item</h3>
+          <ul>
+            <li>Bids must be for at least {MIN_BID} DKP.</li>
+            <li>There are no need rolls at DKP events. An item nobody bids on is looted by an officer or their proxy to disenchant.</li>
+            <li>
+              <strong>The high bidder closes the bid.</strong> If that&apos;s you, make each of these four calls in guild chat:
+            </li>
+          </ul>
+          <div className="panel table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">When</th>
+                  <th scope="col">Call</th>
+                </tr>
+              </thead>
+              <tbody>
+                {CLOSING_CALLS.map((c) => (
+                  <tr key={c.when}>
+                    <td className="nowrap">{c.when}</td>
+                    <td>
+                      <code>/Guild [item link] to [winner name] {c.call}</code>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <h3 id="winning-items">After you win</h3>
           <ol className="steps">
-            <li>When an item drops at an event, the winning bid sets what it costs.</li>
-            <li>The item is recorded on the event with the character who won it. An officer or the event&apos;s creator enters the cost.</li>
+            <li>
+              <strong>Add the item to the event yourself.</strong> The high bidder does this, with <code>/event item add</code> in the event&apos;s Discord channel or thread.
+              Name the item and the character who won it.
+            </li>
+            <li>Tell an officer your winning bid. That is what the item costs you.</li>
             <li>The cost comes out of your balance when the event is archived, together with what you earned there.</li>
           </ol>
-          <p>If an item was recorded by mistake, deleting it from the event refunds its cost. Items lock when the event closes, so speak up during the raid.</p>
+          <p>
+            Items lock when the event closes, {AUTO_CLOSE_HOURS} hours after it starts, so add yours during the raid. If one was recorded by mistake, deleting it
+            from the event refunds its cost.
+          </p>
           <h3 id="what-you-can-spend">What you can spend</h3>
           {pooled ? (
             <p>
