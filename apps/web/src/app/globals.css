@@ -414,3 +414,15 @@ dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
   .dkp-guide { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .guide-index { position: static; max-height: none; }
 }
+.view-as { position: relative; display: flex; }
+.view-as-gear { display: flex; background: none; color: var(--muted); padding: 0.3rem; }
+.view-as-gear:hover, .view-as-gear[aria-expanded="true"] { background: var(--panel-2); color: var(--text); }
+.view-as-menu { position: absolute; z-index: 70; top: calc(100% + 6px); right: 0; min-width: 10rem; display: flex; flex-direction: column; padding: 0.4rem; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.view-as-menu > div { padding: 0.2rem 0.6rem; }
+.view-as-menu button { background: none; color: var(--text); text-align: left; padding: 0.35rem 0.6rem; }
+.view-as-menu button:not(:disabled):hover { background: var(--border); }
+.view-as-menu button[aria-current] { color: var(--accent-2); opacity: 1; }
+.view-as-bar { position: sticky; top: 0; z-index: 45; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0.4rem 1rem; background: #f2c744; color: #10161d; }
+.view-as-bar button { background: #10161d; color: #fff; }
+.view-as-bar ~ main .guide-index { top: 4rem; max-height: calc(100vh - 5rem); }
+.view-as-bar ~ main .guide-body [id] { scroll-margin-top: 4rem; }

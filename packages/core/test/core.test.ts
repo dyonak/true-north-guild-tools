@@ -5,6 +5,8 @@ import {
   applyImport,
   cleanOriginalOwner,
   computeAccess,
+  viewAsAccess,
+  viewAsOptions,
   createCharacter,
   deleteCharacter,
   detectColumns,
@@ -62,6 +64,29 @@ describe("access", () => {
     // Guild Admins have every officer right.
     expect(admin.canManageSystem && admin.isOfficer && admin.isGuildMember).toBe(true);
     expect(computeAccess("1", ["member"], testSettings, { inServer: false }).level).toBe("visitor");
+  });
+
+  it("lets officers and above view as lower roles only", () => {
+    const officer = computeAccess("1", ["officer"], testSettings);
+    const leader = computeAccess("900000000000000001", ["officer"], testSettings);
+    const admin = computeAccess("900000000000000002", [], testSettings);
+    expect(viewAsOptions(officer)).toEqual(["recruiter", "member", "applicant"]);
+    expect(viewAsOptions(leader)).toEqual(["officer", "recruiter", "member", "applicant"]);
+    expect(viewAsOptions(admin)).toEqual(["guild_leader", "officer", "recruiter", "member", "applicant"]);
+    expect(viewAsOptions(computeAccess("1", ["recruiter"], testSettings))).toEqual([]);
+    // Same or higher roles, unknown values, and people under Officer get nothing.
+    for (const role of ["officer", "guild_leader", "guild_admin", "visitor", "", null]) expect(viewAsAccess(officer, role)).toBeNull();
+    expect(viewAsAccess(leader, "guild_leader")).toBeNull();
+    expect(viewAsAccess(computeAccess("1", ["recruiter"], testSettings), "member")).toBeNull();
+  });
+
+  it("gives a viewed role exactly what a real holder has", () => {
+    const admin = computeAccess("900000000000000002", ["officer"], testSettings, { superAdmin: true });
+    for (const role of ["officer", "recruiter", "member", "applicant"] as const) {
+      expect(viewAsAccess(admin, role)).toEqual({ ...computeAccess("1", [role], testSettings), discordId: admin.discordId });
+    }
+    const asLeader = viewAsAccess(admin, "guild_leader")!;
+    expect(asLeader).toMatchObject({ isGuildLeader: true, canManageSystem: true, isOfficer: true, isGuildAdmin: false, isSuperAdmin: false });
   });
 
   it("resolves role names and IDs", () => {

@@ -66,3 +66,46 @@ export function levelLabel(access: Access): string {
   if (access.isGuildAdmin) return "Guild Admin";
   return access.level.charAt(0).toUpperCase() + access.level.slice(1);
 }
+
+/** Roles an officer or above can look at the site as, highest first. */
+export const VIEW_AS_ROLES = ["guild_leader", "officer", "recruiter", "member", "applicant"] as const;
+export type ViewAsRole = (typeof VIEW_AS_ROLES)[number];
+
+export const VIEW_AS_LABEL: Record<ViewAsRole, string> = {
+  guild_leader: "Guild Leader",
+  officer: "Officer",
+  recruiter: "Recruiter",
+  member: "Member",
+  applicant: "Applicant",
+};
+
+/**
+ * The roles below this person's own, highest first; empty for anyone under
+ * Officer. Guild Leader sits below Guild Admin, which can also edit the
+ * leader and admin lists and use features still limited to Guild Admins.
+ */
+export function viewAsOptions(access: Access): ViewAsRole[] {
+  if (!access.isOfficer) return [];
+  if (access.isGuildLeader) return VIEW_AS_ROLES.slice(1);
+  if (access.isGuildAdmin) return [...VIEW_AS_ROLES];
+  return VIEW_AS_ROLES.slice(2);
+}
+
+/** Access as someone holding only the given role would have it, or null when that role isn't below their own. */
+export function viewAsAccess(access: Access, role: string | null | undefined): Access | null {
+  const target = viewAsOptions(access).find((r) => r === role);
+  if (!target) return null;
+  const leader = target === "guild_leader";
+  const level: AccessLevel = leader ? "officer" : target;
+  return {
+    discordId: access.discordId,
+    level,
+    roles: [level as AppRole],
+    isGuildLeader: leader,
+    isGuildAdmin: false,
+    isGuildMember: true,
+    isOfficer: level === "officer",
+    isSuperAdmin: false,
+    canManageSystem: leader,
+  };
+}

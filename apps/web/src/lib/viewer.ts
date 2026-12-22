@@ -3,26 +3,34 @@ import { cache } from "react";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { loadConfig } from "@tn/config";
-import { canCreateEvents, canManageBackups, computeAccess, featureEnabled, levelLabel, type Access, type Actor } from "@tn/core";
+import { canCreateEvents, canManageBackups, computeAccess, featureEnabled, levelLabel, viewAsAccess, viewAsOptions, type Access, type Actor, type ViewAsRole } from "@tn/core";
 import { members, withGuild, type GuildContext } from "@tn/db";
 import { auth } from "@/auth";
 import { getGuild } from "./site";
+import { readViewAs } from "./view-as";
 
 export interface Viewer {
   discordId: string;
   name: string;
   avatarUrl: string | null;
+  /** What they can see and do on this request; lowered while they view as another role. */
   access: Access;
   label: string;
   actor: Actor;
   guild: GuildContext;
   /** May see and run whole-database backups. */
   canManageBackups: boolean;
+  /** The lower role they are viewing the site as, if any. */
+  viewingAs: ViewAsRole | null;
+  /** Roles they can switch to: those below their own. Empty under Officer. */
+  viewAsOptions: ViewAsRole[];
 }
 
 /**
  * The signed-in person on this guild's site, with access computed from the
  * stored roles on every request, so losing a Discord role takes effect immediately.
+ * While someone views as a lower role, access is that role's everywhere: pages,
+ * server actions, and API routes all read it from here.
  */
 export const getViewer = cache(async (): Promise<Viewer | null> => {
   const guild = await getGuild();
@@ -36,10 +44,13 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
   if (session.platform) return null;
   if ((session.guildId ?? config.platform.homeGuildId) !== guild.id) return null;
   const [member] = await withGuild(guild.id, (db) => db.select().from(members).where(eq(members.discordId, session.discordId)));
-  const access = computeAccess(session.discordId, member?.roles ?? [], guild.settings, {
+  const own = computeAccess(session.discordId, member?.roles ?? [], guild.settings, {
     inServer: member?.inServer ?? false,
     superAdmin: config.platform.superAdmins.includes(session.discordId),
   });
+  const role = await readViewAs(session.discordId);
+  const lowered = viewAsAccess(own, role);
+  const access = lowered ?? own;
   const name = member?.displayName ?? session.user?.name ?? "Unknown";
   return {
     discordId: session.discordId,
@@ -50,6 +61,8 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
     actor: { discordId: session.discordId, name, source: "web", access },
     guild,
     canManageBackups: canManageBackups(access, config),
+    viewingAs: lowered ? (role as ViewAsRole) : null,
+    viewAsOptions: viewAsOptions(own),
   };
 });
 
