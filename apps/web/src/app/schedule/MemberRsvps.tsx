@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { signupsByRole, type EventView, type SignupView } from "@tn/core";
 
 function Names({ signups }: { signups: SignupView[] }) {
@@ -8,10 +9,10 @@ function Names({ signups }: { signups: SignupView[] }) {
         <li key={s.id}>
           {s.characterName ? (
             <>
-              {s.characterName} <span className="muted">({s.memberName})</span>
+              {s.characterName} <span className="muted">(<Link href={`/members/${s.memberId}`}>{s.memberName}</Link>)</span>
             </>
           ) : (
-            s.memberName
+            <Link href={`/members/${s.memberId}`}>{s.memberName}</Link>
           )}
         </li>
       ))}

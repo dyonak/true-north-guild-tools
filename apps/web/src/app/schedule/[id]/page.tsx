@@ -231,7 +231,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
               <tbody>
                 {peopleList.map(([memberId, name]) => (
                   <tr key={memberId}>
-                    <td>{name}</td>
+                    <td>
+                      <Link href={`/members/${memberId}`}>{name}</Link>
+                    </td>
                     {isOfficer && open ? (
                       <td colSpan={view.ticks.length + 1}>
                         <ActionForm action={attendanceAction}>

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { startTransition, useOptimistic, useState } from "react";
 import { ownAttendanceAction } from "@/app/schedule/actions";
 
@@ -81,7 +82,7 @@ export function AttendanceGrid({
               return (
                 <tr key={r.memberId} className={mine ? "mine" : undefined}>
                   <td>
-                    {r.name}
+                    <Link href={`/members/${r.memberId}`}>{r.name}</Link>
                     {mine ? <span className="muted small"> (you)</span> : null}
                   </td>
                   {checks.map((c) => {
