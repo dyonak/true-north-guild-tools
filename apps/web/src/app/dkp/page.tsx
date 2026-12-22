@@ -289,7 +289,9 @@ export default async function DkpGuidePage() {
               Missed a check you were there for? Click <strong>My attendance</strong> on the event&apos;s panel in Discord and tick it. You can do this until
               the event is archived.
             </li>
-            <li>DKP goes to the character you signed up with. If you didn&apos;t sign up, it goes to your highest-level character.</li>
+            <li>
+              DKP goes to the character you signed up with. For non-RSVP, immediate events (e.g. batphone events), your highest-level character is used.
+            </li>
           </ul>
           <h3 id="bonuses">Bonuses and adjustments</h3>
           <p>
@@ -310,6 +312,10 @@ export default async function DkpGuidePage() {
                 </li>
                 <li>Pay is by the minute, rounded down for each session. At 6 DKP per hour, every full 10 minutes pays 1.</li>
                 <li>It goes to your highest-level character and reaches your balance right away.</li>
+                <li>
+                  When the guild moves from a single tracker to &ldquo;socking&rdquo; a spawn, the tracker should log out with <strong>Stop Tracking</strong> or{" "}
+                  <code>/track stop</code>. That responsibility is now shared among everyone socking.
+                </li>
               </ul>
             </>
           ) : null}
