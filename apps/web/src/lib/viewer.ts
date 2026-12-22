@@ -107,6 +107,13 @@ export async function requireTimers(): Promise<Viewer> {
   return v;
 }
 
+/** Applicants and up with the points feature on for them (its Settings feature switch): the DKP Guide tab. */
+export async function requireDkpGuide(): Promise<Viewer> {
+  const v = await requireMember();
+  if (!featureEnabled(v.guild.settings, "dkp", v.access)) redirect("/");
+  return v;
+}
+
 /** Officers with the points feature on for them: the DKP Values tab. */
 export async function requireDkpValues(): Promise<Viewer> {
   const v = await requireOfficer();

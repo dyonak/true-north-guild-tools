@@ -359,3 +359,25 @@ dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
 .payout-cell { white-space: nowrap; text-align: right; }
 .payout-cell .check { display: inline-flex; margin-right: 0.35rem; vertical-align: middle; }
 .table-scroll { overflow-x: auto; }
+
+/* DKP Guide: index beside the sections, on top of them on small screens. */
+.dkp-guide { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2rem; align-items: start; }
+.guide-index { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow-y: auto; font-size: 0.9rem; }
+.guide-index ol { margin: 0.5rem 0 0; padding-left: 1.2rem; }
+.guide-index ol > li { margin-top: 0.5rem; }
+.guide-index ul { list-style: none; margin: 0.15rem 0 0; padding: 0; }
+.guide-index ul a { color: var(--muted); }
+.guide-body section { margin-top: 2rem; }
+.guide-body section + section { padding-top: 1.5rem; border-top: 1px solid var(--border); }
+.guide-body h2 { margin-top: 0; font-size: 1.35rem; }
+.guide-body h3 { margin: 1.5rem 0 0.5rem; font-size: 1.05rem; }
+.guide-body h4 { margin: 0 0 0.5rem; }
+.guide-body p, .guide-body section > ul, .guide-body .steps { max-width: 46rem; }
+.guide-body [id] { scroll-margin-top: 1rem; }
+.guide-body .panel tbody tr:last-child td { border-bottom: 0; }
+.guide-preview { border-color: var(--accent-2); }
+.own-value { color: var(--accent-2); }
+@media (max-width: 900px) {
+  .dkp-guide { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .guide-index { position: static; max-height: none; }
+}

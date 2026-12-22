@@ -88,6 +88,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <NavLink href="/roster" match={["/roster", "/members"]}>Roster</NavLink>
                 {featureEnabled(site.guild.settings, "events", a) ? <NavLink href="/schedule">Schedule</NavLink> : null}
                 {featureEnabled(site.guild.settings, "items", a) ? <NavLink href="/items">Items</NavLink> : null}
+                {featureEnabled(site.guild.settings, "dkp", a) ? <NavLink href="/dkp">DKP Guide</NavLink> : null}
               </>
             ) : null}
             {viewer && a && (a.isOfficer || a.canManageSystem || viewer.canManageBackups) ? (

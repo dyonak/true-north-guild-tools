@@ -120,7 +120,9 @@ export async function handleEventItem(ctx: BotContext, interaction: ChatInputCom
     const name = r.loot.url ? `[${r.loot.name}](<${r.loot.url}>)` : `**${r.loot.name}**`;
     const note = r.added ? (wiki?.error ? ` Added to the item list, but its stats couldn't be read: ${wiki.error}` : " Added to the item list.") : r.known ? "" : " (Not in the item list; kept as typed.)";
     const tod = r.todSet ? ` ☠️ Time of death set to <t:${Math.floor(r.todSet.getTime() / 1000)}:t> from this first item (fix it with \`/tod\` if needed).` : "";
-    const spent = r.loot.cost != null ? ` Cost: **${r.loot.cost}**.` : "";
+    // The reply is public, so the reminder waits until points are on for everyone.
+    const remind = r.costMissing && ctx.guild.settings.features.dkp === "everyone";
+    const spent = r.loot.cost ? ` Cost: **${r.loot.cost}**.` : remind ? " ⚠️ No cost was entered, so nothing was charged. If you bid on it, delete it and add it again with `cost:` set to your winning bid." : "";
     const kill = "";
     killed = r.todRecorded;
     const content = `💰 ${name} went to **${r.loot.characterName}** <@${r.loot.memberId}> at ${ev.title}.${spent}${note}${tod}${kill}`;

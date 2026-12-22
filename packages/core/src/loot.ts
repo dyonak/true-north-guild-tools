@@ -109,6 +109,15 @@ export function canRemoveLoot(access: Access | null | undefined, actorId: string
   return canEditEvent(access, actorId, ev) || (!!access?.isGuildMember && !!actorId && loot.addedBy === actorId);
 }
 
+/**
+ * Who may say what an item cost: officers and the event's creator for anyone,
+ * and the high bidder for an item their own character won (Dustin,
+ * 2026-12-22), since a cost is charged to the winner.
+ */
+export function canSetItemCost(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy">, winnerId: string) {
+  return canEditEvent(access, actorId, ev) || (!!access?.isGuildMember && !!actorId && winnerId === actorId);
+}
+
 function requireLootOpen(guild: GuildLike, actor: Actor, ev: EventRow) {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
   if (ev.status === "scheduled") throw new UserError("Loot can be recorded once the event has started.");
@@ -135,13 +144,14 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
   requireLootOpen(guild, actor, ev);
   if (cost != null) {
     if (!featureEnabled(guild.settings, "dkp", actor.access)) throw new UserError("Item costs can't be recorded yet. Leave cost empty.");
-    // A cost is charged to the winner, so it stays with the people who run the event.
-    if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can set an item's cost. Leave cost empty.");
     if (!Number.isInteger(cost) || cost < 0 || cost > MAX_AMOUNT) throw new UserError(`The cost must be a whole number from 0 to ${MAX_AMOUNT}.`);
   }
   const who = characterName.trim();
   const [character] = who ? await db.select().from(characters).where(sql`lower(${characters.name}) = ${who.toLowerCase()}`).limit(1) : [];
   if (!character) throw new UserError(who ? `There's no character called ${who} on the roster.` : "Pick the character who won the item.");
+  if (cost != null && !canSetItemCost(actor.access, actor.discordId, ev, character.memberId)) {
+    throw new PermissionError("You can only enter a cost for an item one of your own characters won. For anyone else, an officer or the event's creator enters it. Leave cost empty.");
+  }
   const item = await resolveLootItem(db, raw, wiki);
   const [row] = await db
     .insert(eventLoot)
@@ -169,7 +179,9 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
   if (item.added) {
     await recordAudit(db, actor, { type: "system", action: "item.added", summary: `${actor.name} added ${item.name} to the item list from its wiki link`, entityType: "item", entityId: item.itemId!, after: { name: item.name, url: item.url } });
   }
-  return { loot: row!, event: ev, known: item.itemId !== null, added: !!item.added, todSet, todRecorded: !!killed };
+  // Their own win with no cost: the reply reminds them, since nothing was charged.
+  const costMissing = !cost && character.memberId === actor.discordId && featureEnabled(guild.settings, "dkp", actor.access);
+  return { loot: row!, costMissing, event: ev, known: item.itemId !== null, added: !!item.added, todSet, todRecorded: !!killed };
 }
 
 /** Takes back an item recorded by mistake, while the event is still running. */
