@@ -9,7 +9,7 @@ import { LocalTime } from "@/components/LocalTime";
 import { discordChannelUrl, discordServerInfo } from "@/lib/discord-server";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { EventItems } from "../EventItems";
-import { MemberAttendance } from "../MemberAttendance";
+import { CheckpointGrid, MemberAttendance } from "../MemberAttendance";
 import { scoped } from "@/lib/site";
 import { requireEvents } from "@/lib/viewer";
 import { attendanceAction, bonusAction, eventOpAction, killAction, manualAwardAction, reverseManualAction, signupOfficerAction, updateEventAction } from "../actions";
@@ -210,7 +210,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       <div className="panel">
         {ev.status === "live" && ev.endedAt ? <p className="muted small">The raid was ended, so no more hourly attendance is taken.</p> : null}
         {ev.status === "live" && ev.checksPausedAt ? <p className="muted small">Paused: the hourly attendance clock stands still until someone presses Resume Raid in Discord.</p> : null}
-        {!view.ticks.length ? (
+        {ev.status === "archived" ? (
+          <CheckpointGrid view={view} viewer={viewer} />
+        ) : !view.ticks.length ? (
           <p className="muted">Attendance is taken from voice when the event starts, then every hour.</p>
         ) : (
           <>

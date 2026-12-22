@@ -819,9 +819,14 @@ export interface AttendanceWorth {
   /** Checkpoint id → what being on it pays, bonuses included. */
   ticks: Record<number, number>;
   /** Paid once to everyone who is on any checkpoint (No kill). */
-  everyone: { label: string; amount: number }[];
+  everyone: { payoutTypeId: number; label: string; amount: number }[];
   /** Member id → awards given by hand at this event. */
   hand: Record<string, number>;
+  /**
+   * Archived events only: what the ledger holds for each member, by checkpoint
+   * id, or "p" and the payout's id for one that isn't tied to a checkpoint.
+   */
+  recorded: Record<string, Record<string, number>> | null;
 }
 
 /**
@@ -838,7 +843,7 @@ export async function attendanceWorth(db: Tx, ev: EventRow): Promise<AttendanceW
   }
   const ticks = await listTicks(db, ev.id);
   const todPays = !!ev.todAt && (ev.todSource === "tod" || ev.todSource === "item");
-  const worth: AttendanceWorth = { ticks: {}, everyone: [], hand: {} };
+  const worth: AttendanceWorth = { ticks: {}, everyone: [], hand: {}, recorded: null };
   for (const t of ticks) {
     const trigger = triggerOf(t.idx);
     const bonus = bonusFor(ev, t.idx);
@@ -850,7 +855,7 @@ export async function attendanceWorth(db: Tx, ev: EventRow): Promise<AttendanceW
     if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) amount = amountFor(snap, p, ev.mobId);
     // A time of death from before it had its own checkpoint.
     if (p.trigger === "tod" && todPays && !ticks.some((t) => t.kind === "tod")) amount = multiplied(amountFor(snap, p, ev.mobId), bonusFor(ev, TOD_IDX));
-    if (amount) worth.everyone.push({ label: p.name, amount });
+    if (amount) worth.everyone.push({ payoutTypeId: p.id, label: p.name, amount });
   }
   const hand = await db
     .select({ memberId: dkpLedger.memberId, total: sql<number>`coalesce(sum(${dkpLedger.amount}), 0)::int` })
@@ -858,6 +863,19 @@ export async function attendanceWorth(db: Tx, ev: EventRow): Promise<AttendanceW
     .where(and(eq(dkpLedger.eventId, ev.id), sql`not (${autoRows(ev.id)})`, sql`not ${isSpend}`))
     .groupBy(dkpLedger.memberId);
   for (const h of hand) if (h.total) worth.hand[h.memberId] = h.total;
+  if (ev.status === "archived") {
+    worth.recorded = {};
+    const rows = await db
+      .select({ memberId: dkpLedger.memberId, tickId: dkpLedger.tickId, payoutTypeId: dkpLedger.payoutTypeId, total: sql<number>`coalesce(sum(${dkpLedger.amount}), 0)::int` })
+      .from(dkpLedger)
+      .where(autoRows(ev.id))
+      .groupBy(dkpLedger.memberId, dkpLedger.tickId, dkpLedger.payoutTypeId);
+    for (const r of rows) {
+      const mine = (worth.recorded[r.memberId] ??= {});
+      const key = r.tickId !== null ? String(r.tickId) : `p${r.payoutTypeId}`;
+      mine[key] = (mine[key] ?? 0) + r.total;
+    }
+  }
   return worth;
 }
 

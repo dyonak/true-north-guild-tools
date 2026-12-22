@@ -6,14 +6,15 @@ import { scoped } from "@/lib/site";
 import type { Viewer } from "@/lib/viewer";
 import { MemberRsvps } from "./MemberRsvps";
 
-/** RSVPs, and once the event starts, who was at each checkpoint. The viewer's own row is first, and theirs to change until the event is archived. */
-export async function MemberAttendance({ view, viewer }: { view: EventView; viewer: Viewer }) {
+/**
+ * Who was at each checkpoint, the viewer's own row first and theirs to change
+ * until the event is archived. After that, a plain table of the DKP recorded.
+ */
+export async function CheckpointGrid({ view, viewer }: { view: EventView; viewer: Viewer }) {
   const { event: ev, ticks } = view;
   const { discordId, guild, access } = viewer;
   const editable = ev.status === "live" || ev.status === "closed";
-  const started = ev.status !== "scheduled";
-  const dkpOn = dkpVisible(guild, access);
-  const worth = dkpOn && started ? await scoped((db) => attendanceWorth(db, ev)) : null;
+  const worth = dkpVisible(guild, access) ? await scoped((db) => attendanceWorth(db, ev)) : null;
 
   const people = new Map<string, { name: string; ticks: number[] }>([[discordId, { name: viewer.name, ticks: [] }]]);
   for (const t of ticks) {
@@ -23,11 +24,13 @@ export async function MemberAttendance({ view, viewer }: { view: EventView; view
       people.set(a.memberId, p);
     }
   }
+  // The final record lists only people who were there.
+  if (ev.status === "archived" && !people.get(discordId)?.ticks.length) people.delete(discordId);
   const rows = [...people]
-    .map(([memberId, p]) => ({ memberId, ...p, hand: worth?.hand[memberId] ?? 0 }))
+    .map(([memberId, p]) => ({ memberId, ...p, hand: worth?.hand[memberId] ?? 0, recorded: worth?.recorded ? (worth.recorded[memberId] ?? {}) : null }))
     .sort((a, b) => Number(b.memberId === discordId) - Number(a.memberId === discordId) || a.name.localeCompare(b.name));
 
-  const grid = ticks.length ? (
+  return ticks.length ? (
     <>
       <AttendanceGrid
         eventId={ev.id}
@@ -50,7 +53,12 @@ export async function MemberAttendance({ view, viewer }: { view: EventView; view
   ) : (
     <p className="muted">{ev.status === "archived" ? "No attendance was taken." : "Attendance is taken from voice when the event starts, then every hour."}</p>
   );
+}
 
+/** RSVPs, and once the event starts, its checkpoints. */
+export function MemberAttendance({ view, viewer }: { view: EventView; viewer: Viewer }) {
+  const started = view.event.status !== "scheduled";
+  const dkpOn = dkpVisible(viewer.guild, viewer.access);
   return (
     <>
       <h2>Attendance</h2>
@@ -61,7 +69,7 @@ export async function MemberAttendance({ view, viewer }: { view: EventView; view
           tabs={[
             { key: "rsvp", label: "RSVP", content: <MemberRsvps view={view} /> },
             // No points wording for people who can't see points yet.
-            ...(started ? [{ key: "checks", label: dkpOn ? "DKP" : "Checkpoints", content: grid }] : []),
+            ...(started ? [{ key: "checks", label: dkpOn ? "DKP" : "Checkpoints", content: <CheckpointGrid view={view} viewer={viewer} /> }] : []),
           ]}
         />
       </div>

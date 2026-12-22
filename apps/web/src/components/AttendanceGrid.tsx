@@ -10,6 +10,8 @@ interface Row {
   ticks: number[];
   /** Awards given by hand. */
   hand: number;
+  /** Archived events: the DKP written for them, by checkpoint id, or "p" and the payout's id. */
+  recorded: Record<string, number> | null;
 }
 
 /** One row per attendee, one column per checkpoint. The viewer ticks their own; their total follows as they do. */
@@ -27,7 +29,7 @@ export function AttendanceGrid({
   editable: boolean;
   checks: { id: number; label: string; worth: number }[];
   /** Paid once to everyone who attended. */
-  everyone: { label: string; amount: number }[];
+  everyone: { payoutTypeId: number; label: string; amount: number }[];
   /** Show what each checkpoint pays, and totals. */
   showWorth: boolean;
   rows: Row[];
@@ -44,8 +46,11 @@ export function AttendanceGrid({
       startTransition(() => setError(r.error ?? null));
     });
   const showHand = showWorth && rows.some((r) => r.hand);
+  // Once archived, cells and totals are what was written, not what the checkpoints would pay.
   const total = (r: Row) =>
-    checks.reduce((n, c) => n + (r.ticks.includes(c.id) ? c.worth : 0), 0) + (r.ticks.length ? everyone.reduce((n, e) => n + e.amount, 0) : 0) + r.hand;
+    r.recorded
+      ? Object.values(r.recorded).reduce((n, a) => n + a, 0) + r.hand
+      : checks.reduce((n, c) => n + (r.ticks.includes(c.id) ? c.worth : 0), 0) + (r.ticks.length ? everyone.reduce((n, e) => n + e.amount, 0) : 0) + r.hand;
 
   return (
     <>
@@ -83,12 +88,12 @@ export function AttendanceGrid({
                     const on = r.ticks.includes(c.id);
                     return (
                       <td key={c.id}>
-                        {mine && editable ? <input type="checkbox" aria-label={c.label} checked={on} onChange={(e) => change(c.id, e.target.checked)} /> : on ? "✓" : ""}
+                        {r.recorded ? (r.recorded[c.id] ?? (on ? 0 : "")) : mine && editable ? <input type="checkbox" aria-label={c.label} checked={on} onChange={(e) => change(c.id, e.target.checked)} /> : on ? "✓" : ""}
                       </td>
                     );
                   })}
                   {everyone.map((e) => (
-                    <td key={e.label}>{r.ticks.length ? "✓" : ""}</td>
+                    <td key={e.label}>{r.recorded ? (r.recorded[`p${e.payoutTypeId}`] ?? "") : r.ticks.length ? "✓" : ""}</td>
                   ))}
                   {showHand ? <td>{r.hand || ""}</td> : null}
                   {showWorth ? <td className="total">{total(r)}</td> : null}
