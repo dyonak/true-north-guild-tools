@@ -4,6 +4,7 @@ import { roleHistory } from "@tn/db";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { AddCharacterForm, CharacterCards } from "@/components/CharacterCards";
+import { Lock } from "@/components/Lock";
 import type { Viewer } from "@/lib/viewer";
 import { updateMemberAction } from "@/app/members/[id]/actions";
 
@@ -73,6 +74,12 @@ export async function MemberView({
         {isOfficer ? (
           <ActionForm action={updateMemberAction} className="panel">
             <input type="hidden" name="discordId" value={member.discordId} />
+            <h3 style={{ margin: 0 }}>
+              Officer <Lock level="officer" />
+            </h3>
+            <p className="muted small" style={{ margin: "0 0 0.75rem" }}>
+              Visible to Officers+ only
+            </p>
             <div className="row">
               <label>
                 Guild joined date
