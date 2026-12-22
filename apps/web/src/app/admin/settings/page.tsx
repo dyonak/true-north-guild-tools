@@ -234,7 +234,7 @@ export default async function SettingsPage() {
           <p className="small muted">
             When someone gets the Applicant role, the bot DMs them this message once, with your roster site link and how to add
             their characters. People who already had a role when this was turned on don&apos;t get it. If their DMs are closed, the
-            audit log says so. <code>{"{name}"}</code> becomes their Discord name, <code>{"{guild}"}</code> the guild&apos;s name, and{" "}
+            bot posts it in the channel chosen below with a ping instead (or, with no channel, the audit log says it couldn&apos;t be sent). <code>{"{name}"}</code> becomes their Discord name, <code>{"{guild}"}</code> the guild&apos;s name, and{" "}
             <code>{"{site}"}</code> this site&apos;s address.
           </p>
           <label className="check">
@@ -244,6 +244,12 @@ export default async function SettingsPage() {
             Message (Discord formatting works; clear it to go back to the built-in message)
             <textarea name="welcome.message" rows={16} maxLength={WELCOME_MESSAGE_MAX} defaultValue={s.welcome.message || DEFAULT_WELCOME_MESSAGE} />
           </label>
+          <div className="row">
+            <label>
+              If their DMs are closed, post it here instead (with a ping)
+              <ChannelPicker name="channel.welcomeFallback" value={s.channels.welcomeFallback} channels={discord?.channels ?? null} types={TEXT} />
+            </label>
+          </div>
         </div>
 
         <div className="panel">
