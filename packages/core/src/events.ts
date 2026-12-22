@@ -637,6 +637,11 @@ export async function memberSignupStatus(db: Tx, eventId: number, memberId: stri
   return row?.status ?? null;
 }
 
+/** Signups are taken until the event's start time, even if the bot hasn't marked it live yet. */
+export function signupsOpen(ev: Pick<EventRow, "status" | "startAt">, now = new Date()) {
+  return ev.status === "scheduled" && now.getTime() < ev.startAt.getTime();
+}
+
 /** Going, Tentative, or Can't make it for yourself. Going and Tentative need one of your characters. */
 export async function setSignup(db: Tx, actor: Actor, guild: GuildLike, eventId: number, status: SignupStatus, characterId: number | null): Promise<SignupResult> {
   requireFeature(guild, actor.access);
@@ -645,7 +650,7 @@ export async function setSignup(db: Tx, actor: Actor, guild: GuildLike, eventId:
   return db.transaction(async (tx) => {
     const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
     if (!ev) throw new UserError("Event not found.");
-    if (ev.status !== "scheduled" && ev.status !== "live") throw new UserError("Signups for this event are closed.");
+    if (!signupsOpen(ev)) throw new UserError("Signups are closed: this event has already started.");
 
     let character: { id: number; name: string; classId: number | null; level: number | null } | undefined;
     if (status !== "declined") {

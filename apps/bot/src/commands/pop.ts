@@ -67,7 +67,7 @@ export async function handlePop(ctx: BotContext, interaction: ChatInputCommandIn
   // Make the event's channel now, so the batphone can point to it.
   await runner?.runNow();
   const ev = await ctx.run((db) => getEvent(db, r.event!.id));
-  const where = ev?.channelId ? ` Sign up and talk in <#${ev.channelId}>.` : "";
+  const where = ev?.channelId ? ` Raid channel: <#${ev.channelId}>.` : "";
   const channel = await sendBatphone(ctx, `**${r.mob.name}** is up!${where}`, interaction.user.id, r.testMode);
   await ctx.run((db) => recordBatphone(db, actor, ctx.guild, `${r.mob.name} is up`));
   await interaction.editReply(`**${r.mob.name}** is up. Batphone sent in <#${channel.id}>${ev?.channelId ? ` and the raid channel is <#${ev.channelId}>` : "; the raid channel is being made"}.`);

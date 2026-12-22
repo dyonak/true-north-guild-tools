@@ -208,7 +208,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "Going / Tentative / Can't make it",
-        what: "Buttons on the pinned panel in each event channel. Pick a character in the private menu that opens; its class decides your role.",
+        what: "Buttons on the pinned panel in each event channel, until the event starts. Pick a character in the private menu that opens; its class decides your role.",
         example: "Click Going, then pick Thorin",
         note: "Only Going takes a spot. If a role or the event is full you join the waitlist and get pinged when a spot opens. Clicking Interested on the Discord event does not sign you up.",
         notCommand: true,
@@ -223,7 +223,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "Event closing",
-        what: "Events close on their own 24 hours after they start; there's no close button. Signups and items lock, and people can still fix their attendance until the event is archived.",
+        what: "Events close on their own 24 hours after they start; there's no close button. Items lock, and people can still fix their attendance until the event is archived.",
         example: "The bot warns in the event channel 3 hours before it closes",
         note: "Chat about an event in its discussion thread; only the bot posts in the event channel.",
         notCommand: true,
