@@ -12,7 +12,7 @@ const MESSAGE_LIMIT = 2000;
 const CHANNEL_RETRY_MS = 10 * 60_000;
 const SOURCE_ICON: Record<string, string> = { discord: "🤖", web: "🌐", system: "⚙️" };
 const TYPE_LABEL: Record<string, string> = { roster: "Roster", event: "Event", dkp: "DKP", timers: "Timers", system: "System", admin: "Admin" };
-const TYPE_ICON: Record<string, string> = { roster: "👤", event: "📅", dkp: "💲", timers: "⏰", system: "🔧", admin: "🔑" };
+const TYPE_ICON: Record<string, string> = { roster: "👤", event: "📅", dkp: "💵", timers: "⏰", system: "🔧", admin: "🔑" };
 
 /**
  * Posts every new audit log row to its guild's private audit channel. Web
