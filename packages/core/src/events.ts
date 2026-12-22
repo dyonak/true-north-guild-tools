@@ -950,6 +950,7 @@ export async function eventsNeedingWork(db: Tx) {
 export type EventStep =
   | { kind: "channel" }
   | { kind: "reminder" }
+  | { kind: "clear_reminder" }
   | { kind: "start" }
   | { kind: "tick"; idx: number; missed: boolean }
   | { kind: "archive" }
@@ -1027,6 +1028,8 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
   if (ev.batphone && !ev.todNoteAt && (ev.status === "scheduled" || ev.status === "live")) return { kind: "tod_note" };
   if (ev.status === "scheduled") {
     if (t >= start) return { kind: "start" };
+    // The start or reminder time changed after the reminder went out: the old one goes before a new one is due.
+    if (ev.reminderMessageId && !ev.reminderSentAt) return { kind: "clear_reminder" };
     const lead = ev.reminderMinutes ?? settings.events.reminderMinutes;
     if (lead > 0 && !ev.reminderSentAt && t >= start - lead * 60_000) return { kind: "reminder" };
   }
@@ -1043,6 +1046,9 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
       return { kind: "tick", idx: tickCount, missed: (tickCount < MAX_TICKS || !!stopped) && t >= due + TICK_MINUTES * 60_000 };
     }
   }
+  // The event has begun, so its start reminder goes away (people took it for an
+  // attendance check). After the checks, so a failed delete can't hold one up.
+  if (ev.reminderMessageId && ev.status !== "scheduled") return { kind: "clear_reminder" };
   if (ev.status === "live" && !ev.closeWarnedAt && t >= closeAt - CLOSE_WARNING_HOURS * 3_600_000) return { kind: "close_warning" };
   if (ev.status === "closed" && !ev.closeNoticeAt) return { kind: "close_notice" };
   if (ev.status === "closed" && !ev.noShowPingedAt && t >= archiveAt - NO_SHOW_PING_HOURS * 3_600_000) return { kind: "no_show_ping" };
@@ -1091,8 +1097,14 @@ export async function setEventDiscord(db: Tx, eventId: number, ids: { channelId?
   await db.update(events).set({ ...ids, updatedAt: new Date() }).where(eq(events.id, eventId));
 }
 
-export async function markReminderSent(db: Tx, eventId: number) {
-  await db.update(events).set({ reminderSentAt: new Date() }).where(eq(events.id, eventId));
+/** messageId: the reminder posted in the channel, or null when there was nobody to ping. */
+export async function markReminderSent(db: Tx, eventId: number, messageId: string | null) {
+  await db.update(events).set({ reminderSentAt: new Date(), reminderMessageId: messageId }).where(eq(events.id, eventId));
+}
+
+/** The start reminder is gone from the channel. */
+export async function clearReminderMessage(db: Tx, eventId: number) {
+  await db.update(events).set({ reminderMessageId: null }).where(eq(events.id, eventId));
 }
 
 export async function clearPanelDirty(db: Tx, eventId: number, seenAt: Date) {

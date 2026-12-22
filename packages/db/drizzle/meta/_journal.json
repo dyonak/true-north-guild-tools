@@ -218,6 +218,13 @@
       "when": 1797901959502,
       "tag": "0030_event_pause",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797960202032,
+      "tag": "0031_event_reminder_message",
+      "breakpoints": true
     }
   ]
 }
