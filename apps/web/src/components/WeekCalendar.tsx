@@ -22,8 +22,9 @@ export interface CalendarItem {
   href: string | null;
   /** Shown to the event's creator and officers. */
   editHref?: string;
-  /** The event's page, for people who can fix their attendance and add items there but not edit the event. */
+  /** The event's page, for people who can see RSVPs, fix their attendance and add items there but not edit the event. */
   itemsHref?: string;
+  started?: boolean;
   status?: string;
   test?: boolean;
   repeats?: boolean;
@@ -336,7 +337,7 @@ function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () =>
             </a>
           ) : it.itemsHref ? (
             <a className="button secondary" href={it.itemsHref}>
-              Attendance &amp; items
+              {it.started ? "Attendance & items" : "RSVPs"}
             </a>
           ) : null}
           {it.href ? (
