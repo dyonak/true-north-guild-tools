@@ -53,6 +53,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       start: e.startAt.toISOString(),
       href: e.channelId ? discordChannelUrl(guild, e.channelId) : null,
       kind: "event" as const,
+      started: e.status !== "scheduled",
       status: STATUS_LABEL[e.status],
       test: e.testMode,
       repeats: !!e.seriesId,
@@ -72,7 +73,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         allowed: r.allowed,
       })),
       editHref: canEditEvent(viewer.access, viewer.discordId, e) && e.status !== "archived" ? `/schedule/${e.id}` : undefined,
-      itemsHref: e.status !== "scheduled" && canAddLoot(viewer.access, viewer.discordId, e) ? `/schedule/${e.id}` : undefined,
+      itemsHref: canAddLoot(viewer.access, viewer.discordId, e) ? `/schedule/${e.id}` : undefined,
     })),
     // Coming weeks of repeating events: shown here only; each is made for real when the week before starts.
     ...upcoming

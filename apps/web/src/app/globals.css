@@ -101,10 +101,10 @@ header.top nav a.active:hover { background: #0c1117; }
 svg.lock { flex: none; }
 svg.lock.officer { color: var(--accent-2); }
 svg.lock.leader { color: var(--danger); }
-nav.subtabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin: -0.5rem 0 1.25rem; }
-nav.subtabs a { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.5rem 0.9rem; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; transition: background-color 0.15s, color 0.15s; }
-nav.subtabs a:hover { color: var(--text); background: var(--panel); text-decoration: none; }
-nav.subtabs a.active { color: var(--text); border-bottom-color: var(--accent); background: var(--panel); }
+.subtabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin: -0.5rem 0 1.25rem; }
+.subtabs a, .subtabs button { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.5rem 0.9rem; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; transition: background-color 0.15s, color 0.15s; }
+.subtabs a:hover, .subtabs button:hover { color: var(--text); background: var(--panel); text-decoration: none; }
+.subtabs a.active, .subtabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); background: var(--panel); }
 .table-tools { display: flex; align-items: end; gap: 0.75rem; margin-bottom: 0.5rem; }
 .table-tools .spacer { flex: 1; }
 .table-tools input[type="search"] { width: 18rem; max-width: 100%; }
@@ -156,7 +156,7 @@ details.guide-section[open] > summary { margin-bottom: 0.4rem; }
 .grid-3 > .panel { margin-bottom: 0; }
 @media (max-width: 900px) { .grid-3 { grid-template-columns: minmax(0, 1fr); } }
 .nowrap { white-space: nowrap; }
-nav.subtabs.inner { margin: 0 0 1rem; }
+.subtabs.inner { margin: 0 0 1rem; }
 details.fold { border-bottom: 1px solid var(--border); padding: 0.25rem 0; }
 details.fold > summary { list-style: none; display: flex; align-items: center; gap: 0.5rem; color: var(--text); }
 details.fold > summary::-webkit-details-marker { display: none; }
@@ -434,3 +434,11 @@ dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
 .attendance .worth { display: block; color: var(--accent-2); font-weight: 400; white-space: nowrap; }
 .attendance tr.mine td, .attendance tr.mine:hover td { background: var(--panel-2); }
 .attendance input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0; cursor: pointer; vertical-align: middle; }
+.subtabs button { background: none; border-width: 0 0 2px; border-style: solid; }
+.subtabs button:hover { background: var(--panel-2); filter: none; }
+/* Event page RSVPs. */
+.rsvp-roles { display: grid; gap: 1rem 1.5rem; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.rsvp-roles h3, .rsvp-rest h3 { margin: 0 0 0.35rem; font-size: 1rem; }
+.rsvp-names { list-style: none; padding: 0; margin: 0; }
+.rsvp-rest { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 0.75rem; }
+.rsvp-rest .rsvp-names { display: flex; flex-wrap: wrap; gap: 0.15rem 1.25rem; }

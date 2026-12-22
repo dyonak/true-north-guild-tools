@@ -33,7 +33,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   if (!view) notFound();
   const ev = view.event;
   if (!canEditEvent(access, viewer.discordId, ev)) {
-    // Everyone else gets the event's attendance and items.
+    // Everyone else gets the event's RSVPs, attendance and items.
     if (!canAddLoot(access, viewer.discordId, ev) || ev.status === "cancelled") redirect("/schedule");
     return (
       <>
@@ -45,7 +45,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         </h1>
         <p>
           <LocalTime iso={ev.startAt.toISOString()} />
-          {ev.status === "live" || ev.status === "closed" ? (
+          {ev.status !== "archived" ? (
             <>
               {" · "}
               <LiveRefresh seconds={30} title="This page updates every 30 seconds" />
