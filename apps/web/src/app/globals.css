@@ -442,3 +442,4 @@ dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
 .rsvp-names { list-style: none; padding: 0; margin: 0; }
 .rsvp-rest { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 0.75rem; }
 .rsvp-rest .rsvp-names { display: flex; flex-wrap: wrap; gap: 0.15rem 1.25rem; }
+.event-description { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 48rem; }
