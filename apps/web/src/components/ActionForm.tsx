@@ -45,6 +45,7 @@ export function ActionForm({
         }
         if (keepValues) {
           e.preventDefault();
+          if (pending) return; // A second click while saving must not submit twice.
           const fd = new FormData(e.currentTarget);
           startTransition(() => formAction(fd));
         }

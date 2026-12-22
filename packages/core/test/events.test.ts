@@ -286,12 +286,32 @@ describe("events", () => {
     expect((await getEvent(db, ev.id))!.title).toBe("Officer edit");
   });
 
+  it("lets applicants and up add items, and take back only their own", async () => {
+    const ev = await createEvent(db, officer, guild, input());
+    await startEvent(db, ev.id, TZ);
+    const applicant = actorFor(C, ["applicant"], "Cy");
+    const mine = await addEventLoot(db, applicant, guild, ev.id, "Shiny Thing", "Annclr");
+    expect(mine.loot).toMatchObject({ name: "Shiny Thing", addedBy: C });
+    const other = await addEventLoot(db, a, guild, ev.id, "Other Thing", "Bodru");
+    await expect(removeEventLoot(db, applicant, guild, other.loot.id)).rejects.toThrow(/whoever added the item/);
+    await removeEventLoot(db, applicant, guild, mine.loot.id);
+    await removeEventLoot(db, officer, guild, other.loot.id);
+    // Costs stay with officers and the event's creator.
+    const withPoints = { ...guild, settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }) };
+    await expect(addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5)).rejects.toThrow(/set an item's cost/);
+    expect((await addEventLoot(db, officer, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5)).loot.cost).toBe(5);
+    // Test events stay with the people who can edit them.
+    const test = await createEvent(db, actorFor(ADMIN, []), adminsOnly, input());
+    await startEvent(db, test.id, TZ);
+    await expect(addEventLoot(db, a, guild, test.id, "Shiny Thing", "Annclr")).rejects.toThrow(/record loot/);
+  });
+
   it("records items with the winner while active, and locks them once closed", async () => {
     const ev = await createEvent(db, recruiter, guild, input());
     await db.insert(items).values({ name: "Robe of Shifting Sand", wikiUrl: "https://monstersandmemories.wiki/items/robe-of-shifting-sand" });
     await expect(addEventLoot(db, recruiter, guild, ev.id, "Robe of Shifting Sand", "Annclr")).rejects.toThrow(/once the event has started/);
     await startEvent(db, ev.id, TZ);
-    await expect(addEventLoot(db, a, guild, ev.id, "Robe of Shifting Sand", "Annclr")).rejects.toThrow(/officers or the event's creator/);
+    await expect(addEventLoot(db, actorFor("300000000000000009", []), guild, ev.id, "Robe of Shifting Sand", "Annclr")).rejects.toThrow(/applicants and members/);
     await expect(addEventLoot(db, recruiter, guild, ev.id, "Robe of Shifting Sand", "Nobody")).rejects.toThrow(/no character called Nobody/);
     const known = await addEventLoot(db, recruiter, guild, ev.id, "robe of shifting sand", "annclr");
     expect(known.loot).toMatchObject({ name: "Robe of Shifting Sand", characterName: "Annclr", memberId: A, url: "https://monstersandmemories.wiki/items/robe-of-shifting-sand" });
@@ -385,9 +405,7 @@ describe("events", () => {
 
     await startEvent(db, pop.event!.id, TZ);
     // The first item sets the time of death when nobody entered one.
-    // Items are recorded by officers (or a recruiter who popped it).
-    await expect(addEventLoot(db, a, guild, pop.event!.id, "Shiny Thing", "Annclr")).rejects.toThrow(/officers or the event's creator/);
-    const first = await addEventLoot(db, officer, guild, pop.event!.id, "Shiny Thing", "Annclr");
+    const first = await addEventLoot(db, a, guild, pop.event!.id, "Shiny Thing", "Annclr");
     expect(first.todSet).toBeInstanceOf(Date);
     let ev = (await getEvent(db, pop.event!.id))!;
     expect(ev.todSource).toBe("item");
