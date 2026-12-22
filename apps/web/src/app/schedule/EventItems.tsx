@@ -12,7 +12,9 @@ export async function EventItems({ event: ev, loot, viewer }: { event: EventRow;
   const { access, discordId, guild } = viewer;
   const live = ev.status === "live";
   const canAdd = live && canAddLoot(access, discordId, ev);
-  const canSetCost = dkpVisible(guild, access) && canEditEvent(access, discordId, ev);
+  const showCost = dkpVisible(guild, access);
+  // Everyone else enters a cost only for their own characters (checked when it's saved).
+  const anyCost = canEditEvent(access, discordId, ev);
   const roster = canAdd ? await scoped((db) => db.select({ name: characters.name }).from(characters).orderBy(asc(characters.name))) : [];
   const showRemove = live && loot.some((l) => canRemoveLoot(access, discordId, ev, l));
   return (
@@ -77,10 +79,10 @@ export async function EventItems({ event: ev, loot, viewer }: { event: EventRow;
                   <option key={c.name} value={c.name} />
                 ))}
               </datalist>
-              {canSetCost ? (
+              {showCost ? (
                 <label>
-                  Cost
-                  <input name="cost" type="number" step={1} min={0} placeholder="Optional" className="num-input" />
+                  {anyCost ? "Cost" : "Your winning bid"}
+                  <input name="cost" type="number" step={1} min={0} placeholder={anyCost ? "Optional" : "Your items only"} className="num-input" />
                 </label>
               ) : null}
               <Submit className="secondary">Add item</Submit>

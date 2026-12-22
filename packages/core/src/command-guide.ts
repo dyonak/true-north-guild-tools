@@ -174,7 +174,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         what: "Record an item that dropped and the character who won it. Use it in the event's discussion thread (or channel) while the event is active; it doesn't work anywhere else. Anyone from applicant up can add items, here or on the event's page on the site.",
         example: "/event item add item:Robe of Shifting Sand character:Thorin",
         note: "Paste a wiki link instead of a name to add a new item to the item list. Items lock when the event closes.",
-        dkpNote: "Officers and the event's creator can add cost: with the winning bid to charge it to the character (spent from their own points or their member's pool, as Settings says).",
+        dkpNote: "If your own character won it, add cost: with your winning bid to charge it to them (spent from their own points or their member's pool, as Settings says). Officers and the event's creator can add a cost for anyone.",
         events: true,
       },
       {

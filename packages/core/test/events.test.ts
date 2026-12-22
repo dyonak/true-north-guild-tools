@@ -324,7 +324,12 @@ describe("events", () => {
     await removeEventLoot(db, officer, guild, other.loot.id);
     // Costs stay with officers and the event's creator.
     const withPoints = { ...guild, settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }) };
-    await expect(addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5)).rejects.toThrow(/set an item's cost/);
+    // Members enter a cost only for their own characters: that's the high bidder charging themselves.
+    await expect(addEventLoot(db, b, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5)).rejects.toThrow(/your own characters/);
+    const own = await addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5);
+    expect([own.loot.cost, own.costMissing]).toEqual([5, false]);
+    expect((await addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr")).costMissing).toBe(true);
+    expect((await addEventLoot(db, b, withPoints, ev.id, "Shiny Thing", "Annclr")).costMissing).toBe(false);
     expect((await addEventLoot(db, officer, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5)).loot.cost).toBe(5);
     // Test events stay with the people who can edit them.
     const test = await createEvent(db, actorFor(ADMIN, []), adminsOnly, input());

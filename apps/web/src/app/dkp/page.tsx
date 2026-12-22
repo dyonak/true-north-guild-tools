@@ -349,9 +349,9 @@ export default async function DkpGuidePage() {
           <ol className="steps">
             <li>
               <strong>Add the item to the event yourself.</strong> The high bidder does this, with <code>/event item add</code> in the event&apos;s Discord channel or thread.
-              Name the item and the character who won it.
+              Name the item and your character, and put your winning bid in <code>cost</code>. That is what the item costs you.
             </li>
-            <li>Tell an officer your winning bid. That is what the item costs you.</li>
+            <li>Check the bot&apos;s reply shows the right cost. If it&apos;s wrong, delete the item and add it again. An officer can also fix it for you.</li>
             <li>The cost comes out of your balance when the event is archived, together with what you earned there.</li>
           </ol>
           <p>
