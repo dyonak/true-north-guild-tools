@@ -10,7 +10,7 @@ function view(over: Partial<EventView["event"]> = {}): EventView {
   return {
     event: {
       id: 7, title: "Sunday Raid", startAt: start, status: "scheduled", description: null, voiceChannelId: null,
-      signupCap: null, seriesId: null, threadId: "123456789012345678", ...over,
+      signupCap: null, seriesId: null, threadId: "123456789012345678", endedAt: null, checksPausedAt: null, checksPausedMs: 0, ...over,
     } as EventView["event"],
     groups: [
       { id: 1, name: "Tank", sortOrder: 0, isDefault: false, active: true },
@@ -51,9 +51,20 @@ describe("event channel and panel", () => {
   });
 
   it("drops the signup buttons once the event begins, keeping My attendance", () => {
-    for (const status of ["live", "closed"] as const) expect(buttonLabels(renderPanel(view({ status }), ctx, start))).toEqual(["My attendance"]);
+    expect(buttonLabels(renderPanel(view({ status: "closed" }), ctx, start))).toEqual(["My attendance"]);
     // The start time has come but the bot hasn't marked it live yet.
     expect(buttonLabels(renderPanel(view(), ctx, start))).toEqual(["My attendance"]);
+  });
+
+  it("shows the raid controls while it runs", () => {
+    const at = (min: number) => new Date(start.getTime() + min * 60_000);
+    const panel = (over: Partial<EventView["event"]>, min: number) => renderPanel({ ...view({ status: "live", ...over }), ticks: [{ idx: 0, kind: "tick", label: "On time", attendees: [] }] as unknown as EventView["ticks"] }, ctx, at(min));
+    expect(buttonLabels(panel({}, 5))).toEqual(["Pause Event", "Stop Hourly Raid", "My attendance"]);
+    expect(buttonLabels(panel({ batphone: true }, 5))).toContain("Stop Raid");
+    const paused = panel({ checksPausedAt: at(21) }, 73);
+    expect(buttonLabels(paused)).toEqual(["Resume Raid", "Stop Hourly Raid", "My attendance"]);
+    expect(paused.embeds[0]!.toJSON().description).toContain("Hour 1 attendance is taken 39 minutes after the raid resumes");
+    expect(buttonLabels(panel({ endedAt: at(30) }, 40))).toEqual(["My attendance"]);
   });
 
   it("recognises its own panel before and after the start", () => {

@@ -155,7 +155,7 @@ async function popEventType(db: Tx) {
 /**
  * /pop: a mob is up. With the batphone, it also gets a Single Raid Event that
  * starts now (the bot makes its channel on the next pass). A second /pop while
- * that event is still running returns the same event.
+ * that event is still running (not ended) returns the same event.
  */
 export async function popMob(db: Tx, actor: Actor, guild: GuildLike, mobName: string, batphone: boolean) {
   requireMember(guild, actor);
@@ -173,7 +173,7 @@ export async function popMob(db: Tx, actor: Actor, guild: GuildLike, mobName: st
     const [running] = await db
       .select()
       .from(events)
-      .where(and(eq(events.mobId, mob.id), eq(events.batphone, true), inArray(events.status, ["scheduled", "live"])))
+      .where(and(eq(events.mobId, mob.id), eq(events.batphone, true), inArray(events.status, ["scheduled", "live"]), isNull(events.endedAt)))
       .orderBy(desc(events.startAt))
       .limit(1);
     if (running) {

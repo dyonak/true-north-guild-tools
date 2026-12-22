@@ -178,6 +178,19 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         events: true,
       },
       {
+        command: "/event end",
+        what: "Stop a running event's hourly attendance checks for good, in its thread or channel. Items and attendance fixes stay open until it closes. Officers, the event's creator, or whoever sent the batphone.",
+        example: "/event end",
+        events: true,
+      },
+      {
+        command: "Pause Event / Resume Raid / Stop Hourly Raid",
+        what: "Buttons on the panel of a running event, for the same people as /event end. Pausing stops the hourly clock; resuming picks it up at the same minute. Stop is the same as /event end.",
+        example: "Pause 21 minutes in; Hour 1 is taken 39 minutes after you resume",
+        notCommand: true,
+        events: true,
+      },
+      {
         command: "/event kill",
         what: "Record a kill at the event; the bot notes who is in voice at that moment. An event can have several kills, of its own mob or any raid mob. Officers and the event's creator, in the event's thread or channel while it's active.",
         example: "/event kill mob:Thrallmaster Zladen",

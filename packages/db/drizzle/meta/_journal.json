@@ -211,6 +211,13 @@
       "when": 1797890808491,
       "tag": "0029_event_check_bonuses",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797901959502,
+      "tag": "0030_event_pause",
+      "breakpoints": true
     }
   ]
 }

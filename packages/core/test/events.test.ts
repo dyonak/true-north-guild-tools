@@ -37,6 +37,7 @@ import {
   eventView,
   listClassGroups,
   nextEventStep,
+  controlRaid,
   claimInterestNudge,
   releaseInterestNudge,
   markSynopsisPosted,
@@ -251,6 +252,30 @@ describe("events", () => {
     await autoCloseEvent(db, ev.id);
     await expect(setSignup(db, a, guild, ev.id, "going", chars.annWar!)).rejects.toThrow(/already started/);
     await setTickAttendance(db, a, guild, ev.id, A, [t0.tick.id]);
+  });
+
+  it("lets officers and the creator pause, resume and end a running raid", async () => {
+    const ev = await createEvent(db, recruiter, guild, input());
+    await expect(controlRaid(db, officer, guild, ev.id, "pause")).rejects.toThrow(/hasn't started/);
+    await startEvent(db, ev.id, TZ);
+    await recordTick(db, ev.id, 0, [A], 1);
+    const min = (m: number) => new Date(ev.startAt.getTime() + m * 60_000);
+    await expect(controlRaid(db, a, guild, ev.id, "pause", min(21))).rejects.toThrow(/officers or the event's creator/);
+    await expect(controlRaid(db, officer, guild, ev.id, "resume", min(21))).rejects.toThrow(/isn't paused/);
+    await controlRaid(db, recruiter, guild, ev.id, "pause", min(21));
+    await expect(controlRaid(db, officer, guild, ev.id, "pause", min(22))).rejects.toThrow(/already paused/);
+    const r = await controlRaid(db, officer, guild, ev.id, "resume", min(73));
+    expect(r.next).toMatchObject({ idx: 1, at: min(112) });
+    // A second pause adds to the first.
+    await controlRaid(db, officer, guild, ev.id, "pause", min(80));
+    expect((await controlRaid(db, officer, guild, ev.id, "resume", min(90))).next!.at).toEqual(min(122));
+    await controlRaid(db, officer, guild, ev.id, "pause", min(95));
+    const end = await controlRaid(db, officer, guild, ev.id, "end", min(100));
+    expect(end.next).toBeNull();
+    expect(end.event).toMatchObject({ status: "live", checksPausedAt: null, endedAt: min(100) });
+    await expect(controlRaid(db, officer, guild, ev.id, "resume", min(101))).rejects.toThrow(/already ended/);
+    // Items stay open until the close.
+    expect((await addEventLoot(db, officer, guild, ev.id, "Shiny Thing", "Annclr")).loot.name).toBe("Shiny Thing");
   });
 
   it("deletes an event before or after it starts, but not once archived", async () => {
@@ -554,8 +579,31 @@ describe("event timing", () => {
     reminderSentAt: null,
     panelDirtyAt: null,
     startAt: new Date("2026-12-20T01:00:00Z"),
+    endedAt: null,
+    checksPausedAt: null,
+    checksPausedMs: 0,
   } as unknown as Parameters<typeof nextEventStep>[0];
   const at = (iso: string) => new Date(iso);
+
+  it("holds the hourly clock while paused and picks it up at the same minute", () => {
+    const live = { ...base, status: "live", closeWarnedAt: null } as typeof base;
+    // Paused 21 minutes in: Hour 1 doesn't come while paused.
+    const paused = { ...live, checksPausedAt: at("2026-12-20T01:21:00Z") };
+    expect(nextEventStep(paused, settings, 1, at("2026-12-20T02:13:00Z"))).toBeNull();
+    // Resumed after 52 minutes: Hour 1 comes 39 minutes later, and Hour 2 an hour after that.
+    const resumed = { ...live, checksPausedMs: 52 * 60_000 };
+    expect(nextEventStep(resumed, settings, 1, at("2026-12-20T02:51:59Z"))).toBeNull();
+    expect(nextEventStep(resumed, settings, 1, at("2026-12-20T02:52:00Z"))).toEqual({ kind: "tick", idx: 1, missed: false });
+    expect(nextEventStep(resumed, settings, 2, at("2026-12-20T03:51:59Z"))).toBeNull();
+    expect(nextEventStep(resumed, settings, 2, at("2026-12-20T03:52:00Z"))).toEqual({ kind: "tick", idx: 2, missed: false });
+    // Due seconds before the pause or the end: still taken.
+    for (const stop of [{ checksPausedAt: at("2026-12-20T02:00:10Z") }, { endedAt: at("2026-12-20T02:00:10Z") }]) {
+      expect(nextEventStep({ ...live, ...stop }, settings, 1, at("2026-12-20T02:00:30Z"))).toEqual({ kind: "tick", idx: 1, missed: false });
+      expect(nextEventStep({ ...live, ...stop }, settings, 2, at("2026-12-20T05:00:00Z"))).toBeNull();
+    }
+    // Neither moves the 24-hour close.
+    expect(nextEventStep(paused, settings, 1, at("2026-12-21T01:00:00Z"))).toEqual({ kind: "auto_close" });
+  });
 
   it("warns 3 hours before the automatic close, closes at 24 hours, then notes it and pings no-shows a day before the archive", () => {
     const live = { ...base, status: "live", closeWarnedAt: null, closeNoticeAt: null, noShowPingedAt: null } as typeof base;

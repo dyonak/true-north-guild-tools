@@ -989,6 +989,20 @@ export function discordEventStep(ev: EventRow, settings: Pick<GuildSettings, "ev
   return has && !ev.discordEventSyncedAt ? "update" : null;
 }
 
+type RaidClock = Pick<EventRow, "startAt" | "endedAt" | "checksPausedAt" | "checksPausedMs">;
+
+/** When a checkpoint is due: idx hours after the start, plus the time the raid spent paused (up to now, if it's paused now). */
+export function checkDueAt(ev: RaidClock, idx: number, now = new Date()) {
+  const pausedNow = ev.checksPausedAt ? Math.max(0, now.getTime() - ev.checksPausedAt.getTime()) : 0;
+  return new Date(ev.startAt.getTime() + idx * TICK_MINUTES * 60_000 + ev.checksPausedMs + pausedNow);
+}
+
+/** The next hourly check of a running raid, or null when there are no more (ended, or the last one is taken). */
+export function nextCheck(ev: RaidClock & Pick<EventRow, "status">, tickCount: number, now = new Date()) {
+  if (ev.status !== "live" || ev.endedAt || tickCount > MAX_TICKS) return null;
+  return { idx: tickCount, label: tickLabel(tickCount), at: checkDueAt(ev, tickCount, now) };
+}
+
 /**
  * The next thing the bot should do for an event, given the time and how many
  * checkpoints exist. Pure, so the timing rules are easy to test.
@@ -1016,13 +1030,18 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
     const lead = ev.reminderMinutes ?? settings.events.reminderMinutes;
     if (lead > 0 && !ev.reminderSentAt && t >= start - lead * 60_000) return { kind: "reminder" };
   }
-  // A checkpoint is "missed" when the next one is already due too: the bot was
-  // offline through it, so reading voice now would credit the wrong hour.
-  const tickDue = (idx: number) => start + idx * TICK_MINUTES * 60_000;
   if (ev.status === "live" && t >= closeAt) return { kind: "auto_close" };
-  if (ev.status === "live" && tickCount === 0) return { kind: "tick", idx: 0, missed: t >= tickDue(1) };
-  if (ev.status === "live" && tickCount <= MAX_TICKS && t >= tickDue(tickCount)) {
-    return { kind: "tick", idx: tickCount, missed: tickCount < MAX_TICKS && t >= tickDue(tickCount + 1) };
+  if (ev.status === "live" && tickCount <= MAX_TICKS) {
+    // The raid's clock stops while it's paused and for good once it's ended. A
+    // check that came due just before that is still taken.
+    const stopped = ev.checksPausedAt ?? ev.endedAt;
+    const clock = stopped ? Math.min(t, stopped.getTime()) : t;
+    const due = start + tickCount * TICK_MINUTES * 60_000 + ev.checksPausedMs;
+    // A checkpoint is "missed" when the next one would be due too: the bot was
+    // offline through it, so reading voice now would credit the wrong hour.
+    if (tickCount === 0 || clock >= due) {
+      return { kind: "tick", idx: tickCount, missed: (tickCount < MAX_TICKS || !!stopped) && t >= due + TICK_MINUTES * 60_000 };
+    }
   }
   if (ev.status === "live" && !ev.closeWarnedAt && t >= closeAt - CLOSE_WARNING_HOURS * 3_600_000) return { kind: "close_warning" };
   if (ev.status === "closed" && !ev.closeNoticeAt) return { kind: "close_notice" };

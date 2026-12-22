@@ -722,7 +722,12 @@ export const events = pgTable("events", {
   /** Minutes before start to ping signups; null = the server's setting, 0 = no reminder. */
   reminderMinutes: integer("reminder_minutes"),
   startAt: ts("start_at").notNull(),
+  /** Officers ended the raid (Stop Hourly Raid, /event end): no more hourly checks. Items stay open until the event closes. */
   endedAt: ts("ended_at"),
+  /** The raid is paused since then: its hourly clock stands still. */
+  checksPausedAt: ts("checks_paused_at"),
+  /** How long earlier pauses lasted in all; the hourly checks still to come are that much later. */
+  checksPausedMs: integer("checks_paused_ms").notNull().default(0),
   channelId: discordId("channel_id"),
   threadId: discordId("thread_id"),
   panelMessageId: discordId("panel_message_id"),
