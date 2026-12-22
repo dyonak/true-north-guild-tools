@@ -24,6 +24,7 @@ export * from "./scrape";
 export * from "./item-import";
 export * from "./item-catalog";
 export * from "./dkp";
+export * from "./dkp-guide";
 export * from "./ledger";
 export * from "./welcome";
 export * from "./timers";

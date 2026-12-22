@@ -2,7 +2,7 @@ import Link from "next/link";
 import { and, desc, eq, gte, ilike, lt, type SQL } from "drizzle-orm";
 import { AUDIT_TYPES, parseZonedDateTime, viewerTimeZone, type AuditType } from "@tn/core";
 import { auditLog } from "@tn/db";
-import { AuditLive } from "@/components/AuditLive";
+import { AuditLive } from "@/components/LiveRefresh";
 import { LocalTime, LocalZoneName, TimeZoneField } from "@/components/LocalTime";
 import { scoped } from "@/lib/site";
 import { requireOfficer } from "@/lib/viewer";

@@ -1,0 +1,85 @@
+/**
+ * The values shown on the DKP Guide page: what each event type and raid mob
+ * pays right now, read from what officers set in Admin > DKP Values.
+ */
+import type { PayoutTrigger, Tx } from "@tn/db";
+import { amountFor, currentValues, hasTrackingValue, listPayoutTypes } from "./dkp";
+import { listEventTypes } from "./event-taxonomy";
+import { listMobs } from "./mobs";
+
+export interface GuideColumn {
+  id: number;
+  name: string;
+  trigger: PayoutTrigger;
+}
+
+/** One amount in a table. `own` = the mob's own value, not the event type's. */
+export interface GuideAmount {
+  amount: number;
+  own: boolean;
+}
+
+export interface GuideEventType {
+  id: number;
+  name: string;
+  description: string | null;
+  /** Events of this type can be for a raid mob, whose own values then apply. */
+  mobSpecific: boolean;
+  /** Payout id → what the type pays (0 = it doesn't pay). */
+  amounts: Record<number, number>;
+}
+
+export interface GuideMobTable {
+  typeId: number;
+  typeName: string;
+  columns: GuideColumn[];
+  /** Payout id → amount; a payout the mob can't earn is left out. */
+  mobs: { id: number; name: string; amounts: Record<number, GuideAmount> }[];
+}
+
+export interface DkpGuideValues {
+  columns: GuideColumn[];
+  eventTypes: GuideEventType[];
+  mobTables: GuideMobTable[];
+  /** Raid mobs that pay for tracking their spawn window. */
+  tracking: { id: number; name: string; perHour: number }[];
+}
+
+export async function dkpGuideValues(db: Tx): Promise<DkpGuideValues> {
+  const [payouts, types, raidMobs] = await Promise.all([listPayoutTypes(db), listEventTypes(db), listMobs(db, { kind: "raid" })]);
+  // The same reading an event takes when it starts, so the page can't disagree with what gets paid.
+  const snaps = await Promise.all(types.map(async (type) => ({ type, snap: await currentValues(db, type.id) })));
+  const paying = new Set(snaps.flatMap(({ snap }) => snap.payouts.filter((p) => p.amount > 0).map((p) => p.id)));
+  const column = (p: GuideColumn): GuideColumn => ({ id: p.id, name: p.name, trigger: p.trigger });
+
+  const mobTables = snaps
+    .filter(({ type, snap }) => type.mobSpecific && snap.payouts.length > 0)
+    .map(({ type, snap }) => {
+      const rows = raidMobs.map((mob) => ({
+        id: mob.id,
+        name: mob.name,
+        amounts: Object.fromEntries(
+          snap.payouts
+            // Time of death only pays for mobs with a spawn variance.
+            .filter((p) => p.trigger !== "tod" || mob.varianceMinutes > 0)
+            .map((p) => [p.id, { amount: amountFor(snap, p, mob.id), own: snap.mobs[String(mob.id)]?.[String(p.id)] !== undefined }]),
+        ) as Record<number, GuideAmount>,
+      }));
+      const columns = snap.payouts.filter((p) => rows.some((r) => (r.amounts[p.id]?.amount ?? 0) > 0)).map(column);
+      return { typeId: type.id, typeName: type.name, columns, mobs: rows };
+    })
+    .filter((t) => t.columns.length > 0);
+
+  return {
+    columns: payouts.filter((p) => paying.has(p.id)).map(column),
+    eventTypes: snaps.map(({ type, snap }) => ({
+      id: type.id,
+      name: type.name,
+      description: type.description,
+      mobSpecific: type.mobSpecific,
+      amounts: Object.fromEntries(snap.payouts.map((p) => [p.id, p.amount])),
+    })),
+    mobTables,
+    tracking: raidMobs.filter((m) => hasTrackingValue(m) && (m.trackingPerHour ?? 0) > 0).map((m) => ({ id: m.id, name: m.name, perHour: m.trackingPerHour! })),
+  };
+}
