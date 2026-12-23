@@ -38,6 +38,7 @@ import {
   featureEnabled,
   getEvent,
   channelName,
+  channelOrderMoves,
   listTicks,
   timedTickCount,
   tickLabel,
@@ -238,6 +239,10 @@ async function post(channel: GuildTextBasedChannel | null, content: string, user
 /** Marker in an event channel's topic, so a channel made just before a restart is found again instead of made twice. */
 export const channelMarker = (eventId: number) => `tn-event:${eventId}`;
 
+/** Wait this long before renaming the same channel again, or repeating the same re-sort. */
+const RENAME_GAP_MS = 10 * 60_000;
+const RESORT_GAP_MS = 10 * 60_000;
+
 export class EventRunner {
   private busy: Promise<void> | null = null;
   private stopping = false;
@@ -269,11 +274,59 @@ export class EventRunner {
           log.error(`[${this.ctx.guild.slug}] event ${ev.id} step failed`, err);
         }
       }
+      if (this.stopping) return;
+      await this.tidyChannels().catch((err) => log.error(`[${this.ctx.guild.slug}] couldn't tidy event channels`, err));
     })();
     this.busy = run.catch((err) => log.error(`[${this.ctx.guild.slug}] event pass failed`, err)).finally(() => {
       this.busy = null;
     });
     await this.busy;
+  }
+
+  /** What was last asked of Discord for each channel or category, so a request that didn't take isn't repeated every pass. */
+  private renamed = new Map<string, { name: string; at: number }>();
+  private sorted = new Map<string, { plan: string; at: number }>();
+
+  /**
+   * Keeps event channels easy to scan: named for the event's current date and
+   * title, and in date order within their category, soonest at the top. Reads
+   * only the gateway cache, and calls Discord only when something is off.
+   */
+  private async tidyChannels() {
+    const guild = await this.ctx.discordGuild();
+    const open = (await this.ctx.run((db) => eventsNeedingWork(db))).filter((e) => e.status !== "cancelled" && e.channelId);
+    const byCategory = new Map<string, { id: string; position: number; startAt: Date; eventId: number }[]>();
+    const now = Date.now();
+    for (const ev of open) {
+      const channel = guild.channels.cache.get(ev.channelId!);
+      if (!channel || channel.type !== ChannelType.GuildText) continue;
+      if (channel.parentId) {
+        const list = byCategory.get(channel.parentId) ?? [];
+        list.push({ id: channel.id, position: channel.rawPosition, startAt: ev.startAt, eventId: ev.id });
+        byCategory.set(channel.parentId, list);
+      }
+      // The date or title changed: rename. Discord allows two renames per channel per ten minutes, so ask at most once per
+      // name, and not again within that time.
+      const name = channelName(ev, this.ctx.guild.timezone);
+      const last = this.renamed.get(channel.id);
+      if (channel.name !== name && last?.name !== name && (!last || now - last.at > RENAME_GAP_MS)) {
+        this.renamed.set(channel.id, { name, at: now });
+        await channel.setName(name, `Event ${ev.id} changed`).catch((err) => log.warn(`[${this.ctx.guild.slug}] event ${ev.id}: couldn't rename its channel: ${(err as Error).message}`));
+      }
+    }
+    for (const [category, channels] of byCategory) {
+      const moves = channelOrderMoves(channels);
+      if (!moves.length) {
+        this.sorted.delete(category);
+        continue;
+      }
+      // The same move asked a moment ago: give Discord's update time to arrive before asking again.
+      const plan = JSON.stringify(moves);
+      const last = this.sorted.get(category);
+      if (last?.plan === plan && now - last.at < RESORT_GAP_MS) continue;
+      this.sorted.set(category, { plan, at: now });
+      await guild.channels.setPositions(moves.map((m) => ({ channel: m.id, position: m.position })));
+    }
   }
 
   /** Stop starting new steps and wait for the one in progress, so a shutdown doesn't cut a step in half. */

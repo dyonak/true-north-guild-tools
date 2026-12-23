@@ -46,6 +46,27 @@ export function checkpointLabel(t: { idx: number; missed?: boolean }, mobName?: 
   return t.missed ? `${base} (missed)` : base;
 }
 
+export type ChannelSlot = { id: string; position: number; startAt: Date; eventId: number };
+
+/**
+ * Keeps one category's event channels in date order, soonest at the top.
+ * Given where each event channel sits now, returns the channels to move and
+ * their new positions, or nothing when they're already in order. The event
+ * channels trade places among the positions they already hold, so any other
+ * channel in the category stays where it is. Pure.
+ */
+export function channelOrderMoves(channels: ChannelSlot[]): { id: string; position: number }[] {
+  // Discord shows channels by position, then by id (older first).
+  const byId = (a: string, b: string) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
+  const current = [...channels].sort((a, b) => a.position - b.position || byId(a.id, b.id));
+  const wanted = [...channels].sort((a, b) => a.startAt.getTime() - b.startAt.getTime() || a.eventId - b.eventId);
+  if (wanted.every((c, i) => c.id === current[i]!.id)) return [];
+  let slots = current.map((c) => c.position);
+  // Shared positions can't express an order: spread them out from the first.
+  if (slots.some((p, i) => i > 0 && p === slots[i - 1])) slots = slots.map((_, i) => slots[0]! + i);
+  return wanted.map((c, i) => ({ id: c.id, position: slots[i]! })).filter((m) => channels.find((c) => c.id === m.id)!.position !== m.position);
+}
+
 const CHANNEL_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /** The event's Discord channel name: dec-20-sunday-raid, or dec-20-nodkp-crypt-group for an event that awards no DKP. */

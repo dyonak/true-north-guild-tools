@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventView } from "@tn/core";
 import type { BotContext } from "../src/context";
-import { channelName } from "@tn/core";
+import { channelName, channelOrderMoves } from "@tn/core";
 import { isPanelOf, levelNote, messageNonce, renderPanel } from "../src/events";
 import { auditNonce } from "../src/audit-feed";
 
@@ -33,6 +33,38 @@ function view(over: Partial<EventView["event"]> = {}): EventView {
 const ctx = { guild: { timezone: "America/Chicago", settings: { channels: { raidVoice: null }, events: { archiveDays: 14 } } } } as unknown as BotContext;
 
 const buttonLabels = (panel: ReturnType<typeof renderPanel>) => panel.components.flatMap((row) => row.toJSON().components.map((b) => (b as { label?: string }).label));
+
+describe("event channel order", () => {
+  const day = (n: number) => new Date(Date.UTC(2026, 11, n));
+  it("puts the soonest event at the top, leaving other channels where they are", () => {
+    // Created in this order: next week's raid, the archive channel (position 6, not ours), then tonight's pop.
+    const moves = channelOrderMoves([
+      { id: "100", position: 5, startAt: day(30), eventId: 1 },
+      { id: "300", position: 7, startAt: day(23), eventId: 3 },
+      { id: "200", position: 8, startAt: day(25), eventId: 2 },
+    ]);
+    expect(moves).toEqual([
+      { id: "300", position: 5 },
+      { id: "200", position: 7 },
+      { id: "100", position: 8 },
+    ]);
+  });
+  it("asks for nothing when already in date order", () => {
+    expect(channelOrderMoves([{ id: "1", position: 2, startAt: day(1), eventId: 1 }, { id: "2", position: 4, startAt: day(2), eventId: 2 }])).toEqual([]);
+    // Same position: Discord shows the older channel first.
+    expect(channelOrderMoves([{ id: "1", position: 3, startAt: day(1), eventId: 1 }, { id: "2", position: 3, startAt: day(2), eventId: 2 }])).toEqual([]);
+    expect(channelOrderMoves([])).toEqual([]);
+  });
+  it("spreads out channels that share a position, and moves only what must move", () => {
+    expect(channelOrderMoves([{ id: "1", position: 3, startAt: day(9), eventId: 1 }, { id: "2", position: 3, startAt: day(2), eventId: 2 }])).toEqual([{ id: "1", position: 4 }]);
+    const moves = channelOrderMoves([
+      { id: "1", position: 1, startAt: day(1), eventId: 1 },
+      { id: "2", position: 2, startAt: day(9), eventId: 2 },
+      { id: "3", position: 3, startAt: day(5), eventId: 3 },
+    ]);
+    expect(moves).toEqual([{ id: "3", position: 2 }, { id: "2", position: 3 }]);
+  });
+});
 
 describe("event channel and panel", () => {
   it("names the channel by the guild's local date", () => {
