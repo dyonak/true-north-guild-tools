@@ -55,8 +55,9 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       kind: "event" as const,
       started: e.status !== "scheduled",
       dkp: e.awardsDkp,
-      active: e.status === "live",
-      status: STATUS_LABEL[e.status],
+      // Glows while it runs, however long that is; a raid someone stopped is over even though it stays open until it closes (Dustin, 2026-12-23).
+      active: e.status === "live" && !e.endedAt,
+      status: e.status === "live" && e.endedAt ? "Raid ended" : STATUS_LABEL[e.status],
       test: e.testMode,
       repeats: !!e.seriesId,
       typeName: types.find((t) => t.id === e.templateId)?.name ?? null,
