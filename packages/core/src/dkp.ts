@@ -1322,8 +1322,8 @@ export async function adjustForEvent(db: Tx, actor: Actor, guild: GuildLike & { 
 
 export const ATTENDANCE_DAYS = 30;
 
-/** Events that count toward attendance: held ones, leaving out test events. */
-const isHeld = () => and(inArray(events.status, ["live", "closed", "archived"]), eq(events.testMode, false));
+/** Events that count toward attendance: held ones that award DKP, leaving out test events. Events that don't award DKP never count, in the attended number or the total (Dustin, 2026-12-23). */
+const isHeld = () => and(inArray(events.status, ["live", "closed", "archived"]), eq(events.testMode, false), eq(events.awardsDkp, true));
 const attendanceSince = (now: Date) => new Date(now.getTime() - ATTENDANCE_DAYS * 86_400_000);
 const attendancePercent = (attended: number, total: number) => (total ? Math.round((attended / total) * 100) : null);
 

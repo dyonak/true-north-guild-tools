@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { characters, classes, classGroups, eventLoot, eventSignups, events, eventTicks, eventTemplates, items, members, mobs, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
+  allAttendance,
+  memberActivity,
   saveEventType,
   channelName,
   archiveTime,
@@ -891,6 +893,24 @@ describe("events that don't award DKP", () => {
     // Moving the event clear of the raid drops the note.
     await updateEvent(db, a, guild, ev.id, group({ startAt: at(60) }));
     expect((await getEvent(db, ev.id))!.raidConflict).toBeNull();
+  });
+
+  it("never counts toward raid attendance, attended or total", async () => {
+    const raid = await createEvent(db, officer, guild, input({ title: "Sunday Raid", startAt: at(40) }));
+    const grp = await createEvent(db, a, guild, group({ startAt: at(20) }));
+    await setSignup(db, b, guild, grp.id, "going", chars.boDruid!);
+    await startEvent(db, raid.id, TZ);
+    await startEvent(db, grp.id, TZ);
+    await recordTick(db, raid.id, 0, [A], 1);
+    const later = at(41);
+    const all = await allAttendance(db, later);
+    expect(all.total).toBe(1);
+    expect(all.byMember.get(A)).toEqual({ attended: 1, percent: 100 });
+    expect(all.byMember.get(B)).toBeUndefined();
+    const mine = await memberActivity(db, A, later);
+    expect([mine.total, mine.attended, mine.percent]).toEqual([1, 1, 100]);
+    expect(mine.recentEvents.map((e) => e.title)).toEqual(["Sunday Raid"]);
+    expect((await memberActivity(db, B, later)).total).toBe(1);
   });
 
   it("stays off the Next 7 days board", async () => {
