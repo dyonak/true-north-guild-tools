@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { signupsByRole, type EventView, type SignupView } from "@tn/core";
+import { canEditEvent, signupsByRole, type EventView, type SignupView } from "@tn/core";
 import { SignupGear } from "@/components/SignupGear";
 import type { Viewer } from "@/lib/viewer";
 
@@ -24,10 +24,10 @@ function Names({ signups, gear }: { signups: SignupView[]; gear: (s: SignupView)
   );
 }
 
-/** Who answered an event: the characters going under each role, then everyone tentative and not going. Officers get a gear on each. */
+/** Who answered an event: the characters going under each role, then everyone tentative and not going. Officers and the event's creator get a gear on each. */
 export function EventRsvps({ view, viewer }: { view: EventView; viewer: Viewer }) {
   const by = signupsByRole(view);
-  const canChange = viewer.access.isOfficer && view.event.status !== "archived";
+  const canChange = canEditEvent(viewer.access, viewer.discordId, view.event) && view.event.status !== "archived" && view.event.status !== "cancelled";
   const roles = view.groups.filter((g) => g.active).map((g) => ({ id: g.id, name: g.name }));
   const gear = (s: SignupView) =>
     canChange ? (
