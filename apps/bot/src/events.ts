@@ -64,6 +64,7 @@ import {
   signupsByRole,
   signupsOpen,
   controlRaid,
+  FINAL_CHECK_MINUTES,
   nextCheck,
   requireRaidControl,
   startEvent,
@@ -114,9 +115,9 @@ function untilCheck(at: Date, now: Date) {
 }
 
 /** What everyone reads in the channel when a raid is paused, resumed or ended. */
-export function raidControlMessage(op: "pause" | "resume" | "end", r: Pick<Awaited<ReturnType<typeof controlRaid>>, "event" | "next">, by: string, now = new Date()) {
+export function raidControlMessage(op: "pause" | "resume" | "end", r: Pick<Awaited<ReturnType<typeof controlRaid>>, "event" | "next"> & Partial<Pick<Awaited<ReturnType<typeof controlRaid>>, "final">>, by: string, now = new Date()) {
   const { event: ev, next } = r;
-  if (op === "end") return `⏹️ **${ev.title}** was ended by ${by}. No more hourly attendance. Items and **My attendance** stay open until it closes <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>.`;
+  if (op === "end") return `⏹️ **${ev.title}** was ended by ${by}. ${r.final ? `Taking a final attendance (${r.final.label}) from voice now; none after that.` : "No more hourly attendance."} Items and **My attendance** stay open until it closes <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>.`;
   if (op === "pause") return `⏸️ **${ev.title}** was paused by ${by}.${next ? ` ${next.label} attendance is taken ${untilCheck(next.at, now)} after it resumes.` : ""}`;
   return `▶️ **${ev.title}** was resumed by ${by}.${next ? ` ${next.label} attendance is in ${untilCheck(next.at, now)}, <t:${unix(next.at)}:t>.` : ""}`;
 }
@@ -280,7 +281,7 @@ export class EventRunner {
     await this.steps(initial);
   }
 
-  /** Reads voice for kills (/event kill or the web) and the time of death checkpoint (/tod or the first item) recorded since the last pass. */
+  /** Reads voice for kills (/event kill or the web), the time of death checkpoint (/tod or the first item) and an ended raid's final check recorded since the last pass. */
   private async killVoice(ev: EventRow) {
     const pending = await this.ctx.run((db) => pendingKills(db, ev.id));
     for (const k of pending) {
@@ -291,11 +292,12 @@ export class EventRunner {
       const view = await this.ctx.run((db) => eventView(db, ev.id));
       const label = view?.ticks.find((t) => t.id === k.id)?.label ?? checkpointLabel(k);
       const channel = await this.channelOf(ev);
+      const icon = k.kind === "tick" ? "📋 Final attendance:" : "☠️";
       await post(
         channel,
         missed
-          ? `☠️ **${label}** was recorded while the bot was offline, so voice wasn't read. If you were there, add yourself with **My attendance** in the panel above.`
-          : `☠️ **${label}** recorded: ${r.recorded} in voice. Missed it? Use **My attendance** in the panel above.`,
+          ? `${icon} **${label}** was recorded while the bot was offline, so voice wasn't read. If you were there, add yourself with **My attendance** in the panel above.`
+          : `${icon} **${label}** recorded: ${r.recorded} in voice. Missed it? Use **My attendance** in the panel above.`,
         [],
         messageNonce("x", ev.id, k.id),
       );
@@ -817,7 +819,7 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     requireRaidControl(actor, ctx.guild, ev);
     await interaction.reply({
       ...ephemeral,
-      content: `Stop **${ev.title}** for good? No more hourly attendance is taken, and it can't be restarted. To take a break, use Pause Event instead.`,
+      content: `Stop **${ev.title}** for good? It can't be restarted. If the last attendance was over ${FINAL_CHECK_MINUTES} minutes ago, a final one is taken from voice right away. To take a break, use Pause Event instead.`,
       components: [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(ID.stopConfirmed(eventId)).setLabel("Yes, stop it").setStyle(ButtonStyle.Danger))],
     });
     return;
@@ -830,6 +832,8 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     if (op === "end") {
       await interaction.update({ content: "Stopped.", components: [] });
       await interaction.followUp(message);
+      // Read voice for the final check now, before people leave.
+      if (r.final) await runner?.runNow().catch((e) => log.error("final attendance failed", e));
     } else await interaction.reply(message);
     return redraw();
   }

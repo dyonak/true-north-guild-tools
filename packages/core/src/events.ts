@@ -13,6 +13,8 @@ import { reverseEventLedger } from "./ledger";
 /** Hourly attendance checkpoints stop after this many hours. */
 export const MAX_TICKS = 12;
 export const TICK_MINUTES = 60;
+/** Ending a raid more than this long after its last On time or hourly check takes one final hourly check (Dustin, 2026-12-23). */
+export const FINAL_CHECK_MINUTES = 30;
 /** An active event closes on its own this long after it starts. */
 export const AUTO_CLOSE_HOURS = 24;
 /** Officers and the creator are told this long before the automatic close. */
@@ -1026,6 +1028,15 @@ export function checkDueAt(ev: RaidClock, idx: number, now = new Date()) {
 export function nextCheck(ev: RaidClock & Pick<EventRow, "status">, tickCount: number, now = new Date()) {
   if (ev.status !== "live" || ev.endedAt || tickCount > MAX_TICKS) return null;
   return { idx: tickCount, label: tickLabel(tickCount), at: checkDueAt(ev, tickCount, now) };
+}
+
+/** The number of the final check a raid gets when it's ended now, or null: too soon after the last check, or none left. Paused time doesn't count. */
+export function finalCheckIdx(ev: RaidClock & Pick<EventRow, "status">, tickCount: number, now = new Date()) {
+  const next = nextCheck(ev, tickCount, now);
+  // Before the On time check there's no last check to count from.
+  if (!next || tickCount === 0) return null;
+  const sinceLast = now.getTime() - checkDueAt(ev, tickCount - 1, now).getTime();
+  return sinceLast > FINAL_CHECK_MINUTES * 60_000 ? next.idx : null;
 }
 
 /**

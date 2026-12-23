@@ -1,10 +1,10 @@
 import { and, asc, eq, gte, ilike, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
-import { events, eventTemplates, mobs, type Tx } from "@tn/db";
+import { events, eventTemplates, eventTicks, mobs, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import { canEditEvent, listTicks, nextCheck, timedTickCount, type EventRow } from "./events";
+import { canEditEvent, finalCheckIdx, listTicks, nextCheck, tickLabel, timedTickCount, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { formatSpan } from "./timers";
 
@@ -41,8 +41,9 @@ export function requireRaidControl(actor: Actor, guild: GuildLike, ev: EventRow)
 /**
  * Pauses, resumes or ends a running event's hourly checks. While paused its
  * clock stands still: pause 21 minutes in, resume any time later, and the next
- * check comes 39 minutes after that. Ending stops the checks for good; items
- * and attendance fixes stay open until the event closes as usual.
+ * check comes 39 minutes after that. Ending stops the checks for good, after
+ * one final hourly check if the last one was over 30 minutes ago; items and
+ * attendance fixes stay open until the event closes as usual.
  */
 export async function controlRaid(db: Tx, actor: Actor, guild: GuildLike, eventId: number, op: "pause" | "resume" | "end", now = new Date()) {
   return db.transaction(async (tx) => {
@@ -54,6 +55,7 @@ export async function controlRaid(db: Tx, actor: Actor, guild: GuildLike, eventI
     if (op === "pause" && ev.checksPausedAt) throw new UserError("This raid is already paused.");
     if (op === "pause" && !nextCheck(ev, tickCount, now)) throw new UserError("All of this raid's hourly checks are already taken.");
     if (op === "resume" && !ev.checksPausedAt) throw new UserError("This raid isn't paused.");
+    const finalIdx = op === "end" ? finalCheckIdx(ev, tickCount, now) : null;
     const pausedFor = ev.checksPausedAt ? Math.max(0, now.getTime() - ev.checksPausedAt.getTime()) : 0;
     const [row] = await tx
       .update(events)
@@ -67,15 +69,18 @@ export async function controlRaid(db: Tx, actor: Actor, guild: GuildLike, eventI
       })
       .where(eq(events.id, eventId))
       .returning();
+    // Saved with the end itself, so it can't be lost; the bot reads voice for it right after, like a kill.
+    const [finalTick] = finalIdx === null ? [] : await tx.insert(eventTicks).values({ eventId, idx: finalIdx, takenAt: now, voicePending: true }).onConflictDoNothing().returning();
+    const final = finalTick ? { idx: finalTick.idx, label: tickLabel(finalTick.idx) } : null;
     const word = { pause: "paused", resume: "resumed", end: "ended" }[op];
     await recordAudit(tx, actor, {
       type: "event",
       action: `event.${word}`,
-      summary: `${actor.name} ${word} ${ev.title}${pausedFor ? ` after a ${formatSpan(pausedFor)} pause` : ""}${op === "end" ? "; no more hourly attendance" : ""}`,
+      summary: `${actor.name} ${word} ${ev.title}${pausedFor ? ` after a ${formatSpan(pausedFor)} pause` : ""}${op === "end" ? `; ${final ? `${final.label} is the final attendance` : "no more hourly attendance"}` : ""}`,
       entityType: "event",
       entityId: eventId,
     });
-    return { event: row!, next: nextCheck(row!, tickCount, now), pausedFor };
+    return { event: row!, next: nextCheck(row!, tickCount, now), pausedFor, final };
   });
 }
 

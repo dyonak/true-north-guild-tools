@@ -73,7 +73,7 @@ export const PAYOUT_NAME: Record<PayoutTrigger, string> = {
 
 export const PAYOUT_DESCRIPTION: Record<PayoutTrigger, string> = {
   on_time: "Pays once at the event's start time. The bot reads who is in voice then.",
-  hourly: "Pays at each hourly check after the start (Hour 1 at start + 1h, Hour 2 at start + 2h, and so on). The bot reads who is in voice at each one.",
+  hourly: "Pays at each hourly check after the start (Hour 1 at start + 1h, Hour 2 at start + 2h, and so on). Stopping the raid over 30 minutes after the last check takes one final check, which pays the same. The bot reads who is in voice at each one.",
   no_kill: "Pays once when the event closes on its own, 24 hours after the start, if no kill was recorded. Goes to everyone who attended.",
   kill: "Pays each time /event kill [mob] is run in the event's thread (or a kill is recorded on the event page), at that mob's value, to whoever is in voice right then. /tod and items don't record kills.",
   tod: "Only for mobs with a spawn variance. Pays once per event, when the first /tod for the event's mob or the first /event item add records its time of death. Goes to whoever is in voice right then.",
@@ -582,12 +582,12 @@ export async function insertTodTick(db: Tx, ev: Pick<EventRow, "id" | "deletedCh
   return tick ?? null;
 }
 
-/** Kills (and the time of death) waiting for the bot to read who is in voice. */
+/** Kills, the time of death and an ended raid's final hourly check waiting for the bot to read who is in voice. */
 export async function pendingKills(db: Tx, eventId: number) {
   return db
     .select()
     .from(eventTicks)
-    .where(and(eq(eventTicks.eventId, eventId), inArray(eventTicks.kind, ["kill", "tod"]), eq(eventTicks.voicePending, true)))
+    .where(and(eq(eventTicks.eventId, eventId), eq(eventTicks.voicePending, true)))
     .orderBy(asc(eventTicks.idx));
 }
 
