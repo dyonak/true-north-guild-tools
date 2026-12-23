@@ -403,10 +403,6 @@ dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
 .guide-synopsis h2::before { content: "★ "; }
 .guide-synopsis p { margin: 0; font-size: 1.3rem; line-height: 1.5; font-weight: 600; }
 .guide-synopsis p + p { margin-top: 0.6rem; }
-.guide-warning { margin: 1.25rem 0; padding: 1rem 1.25rem; border: 1px solid var(--accent-2); border-left-width: 6px; border-radius: 8px; background: var(--panel); color: var(--text); }
-.guide-body .guide-warning h4 { margin: 0 0 0.35rem; font-size: 1.05rem; }
-.guide-warning h4::before { content: "⚠\FE0E"; margin-right: 0.5rem; font-size: 1.3em; line-height: 1; color: var(--accent-2); }
-.guide-body .guide-warning p { margin: 0.35rem 0 0; }
 .guide-editable { position: relative; }
 .guide-edit { float: right; margin-left: 0.75rem; }
 .guide-form { display: flex; flex-direction: column; gap: 0.75rem; font-weight: 400; }

@@ -189,8 +189,6 @@ interface Part {
   title: string;
   /** Its editable wording; parts without one are only a live table. */
   block?: GuideBlock;
-  /** A warning box between the heading and the text. */
-  warning?: GuideBlock;
   /** The live table under the wording. */
   live?: ReactNode;
 }
@@ -207,7 +205,7 @@ export default async function DkpGuidePage() {
 
   const part = (id: string, block: GuideBlock, live?: ReactNode): Part => ({ id, title: fill(block.title), block, live });
   // A part emptied by an editor is gone for readers; editors still see it, to bring it back.
-  const shown = (p: Part) => canEdit || !!p.live || !!p.block?.text || !!p.warning?.text;
+  const shown = (p: Part) => canEdit || !!p.live || !!p.block?.text;
   const sections: (Part & { block: GuideBlock; sub: Part[] })[] = [
     { ...part("overview", text.overview), block: text.overview, sub: [part("how-it-works", text["how-it-works"]), part("your-balance", text["your-balance"])] },
     {
@@ -223,7 +221,7 @@ export default async function DkpGuidePage() {
     {
       ...part("spending", text.spending),
       block: text.spending,
-      sub: [{ ...part("bidding", text.bidding), warning: text.overbidding }, part("winning-items", text["winning-items"]), part("what-you-can-spend", text[`spend-${spending}`])],
+      sub: [part("bidding", text.bidding), part("winning-items", text["winning-items"]), part("what-you-can-spend", text[`spend-${spending}`])],
     },
     {
       ...part("values", text.values),
@@ -237,11 +235,10 @@ export default async function DkpGuidePage() {
   ].map((s) => ({ ...s, sub: s.sub.filter(shown) }));
   const synopsis = text[`synopsis-${spending}`];
 
-  const wording = (block: GuideBlock | undefined, heading: ReactNode, lead?: ReactNode) => {
+  const wording = (block: GuideBlock | undefined, heading: ReactNode) => {
     const view = (
       <>
         {heading}
-        {lead}
         {block?.text ? <GuideText text={fill(block.text)} /> : null}
       </>
     );
@@ -304,14 +301,8 @@ export default async function DkpGuidePage() {
             )}
             {s.sub.map((x) => (
               <div key={x.id} id={x.id} className="guide-part">
-                {wording(
-                  x.block,
-                  <h3>{x.title}</h3>,
-                  x.warning && (canEdit || x.warning.text) ? (
-                    <aside className="guide-warning">{wording(x.warning, <h4>{fill(x.warning.title)}</h4>)}</aside>
-                  ) : null,
-                )}
-                {x.block && !x.block.text && !x.live && !x.warning?.text ? <p className="muted small">Readers don&apos;t see this part, because it has no text.</p> : null}
+                {wording(x.block, <h3>{x.title}</h3>)}
+                {x.block && !x.block.text && !x.live ? <p className="muted small">Readers don&apos;t see this part, because it has no text.</p> : null}
                 {x.live}
               </div>
             ))}

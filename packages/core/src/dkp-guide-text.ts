@@ -75,13 +75,10 @@ export const GUIDE_BLOCKS = {
 - When the guild moves from a single tracker to “socking” a spawn, the tracker should log out with **Stop Tracking** or \`/track stop\`. That responsibility is now shared among everyone socking.`,
   },
   spending: { title: "Spending DKP", text: "" },
-  overbidding: {
-    title: "Overbidding is not allowed",
-    text: "It is your responsibility to know your current DKP and never bid more than that amount minus any pending purchases. Members can face consequences for this at officer discretion.",
-  },
   bidding: {
     title: "Bidding on an item",
-    text: `- Bids must be for at least 1 DKP.
+    text: `- Overbidding is not allowed. It is your responsibility to know your current DKP and never bid more than that amount minus any pending purchases. Members can face consequences for this at officer discretion.
+- Bids must be for at least 1 DKP.
 - There are no need rolls at DKP events. An item nobody bids on is looted by an officer or their proxy to disenchant.
 - **The high bidder closes the bid.** If that's you, make each of these four calls in guild chat:
 
