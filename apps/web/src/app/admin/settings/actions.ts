@@ -1,6 +1,6 @@
 "use server";
 
-import { FEATURES, WELCOME_MESSAGE_MAX, type FeatureLevel, type GuildSettings } from "@tn/config";
+import { DKP_DECAY_FLOOR_MAX, DKP_DECAY_PROTECT_MAX, FEATURES, WELCOME_MESSAGE_MAX, type FeatureLevel, type GuildSettings } from "@tn/config";
 import { DEFAULT_WELCOME_MESSAGE, isFeatureLevel, requestWelcomeTest, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
 import { platformDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
@@ -23,6 +23,39 @@ function welcomeInput(fd: FormData): GuildSettings["welcome"] {
   // Saving the built-in text unchanged keeps it on the built-in message, so later improvements reach it.
   const message = raw === DEFAULT_WELCOME_MESSAGE ? "" : raw;
   return { enabled: fd.get("welcome.enabled") === "on", message };
+}
+
+/** The DKP Decay sub section. A number box that is switched off isn't sent, so its saved value stays. */
+function decayInput(fd: FormData, current: GuildSettings["dkp"]["decay"]): GuildSettings["dkp"]["decay"] {
+  const num = (key: string, label: string, fallback: number, whole = true) => {
+    const raw = str(fd, key);
+    if (raw === undefined || raw === "") return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || (whole && !Number.isInteger(n))) throw new UserError(`${label} must be a ${whole ? "whole " : ""}number.`);
+    return n;
+  };
+  const enabled = fd.get("dkp.decay.enabled") === "on";
+  // Switched off, the options are greyed out and not sent: keep what was saved.
+  if (!enabled) return { ...current, enabled: false };
+  const percent = num("dkp.decay.percent", "The decay percent", current.percent, false);
+  if (!(percent > 0 && percent <= 100)) throw new UserError("The decay percent must be more than 0 and at most 100.");
+  if (Math.abs(percent * 100 - Math.round(percent * 100)) > 1e-6) throw new UserError("The decay percent can have at most two decimals.");
+  const protectLength = num("dkp.decay.protectLength", "The protected time", current.protectLength);
+  if (protectLength < 1 || protectLength > DKP_DECAY_PROTECT_MAX) throw new UserError(`The protected time must be from 1 to ${DKP_DECAY_PROTECT_MAX}.`);
+  const floor = num("dkp.decay.floor", "The decay floor", current.floor);
+  if (floor < 0 || floor > DKP_DECAY_FLOOR_MAX) throw new UserError(`The decay floor must be from 0 to ${DKP_DECAY_FLOOR_MAX.toLocaleString("en-US")}.`);
+  const unit = str(fd, "dkp.decay.protectUnit");
+  return {
+    ...current,
+    enabled,
+    period: str(fd, "dkp.decay.period") === "weekly" ? "weekly" : "monthly",
+    percent,
+    protectRecent: fd.get("dkp.decay.protectRecent") === "on",
+    protectLength,
+    protectUnit: unit === undefined ? current.protectUnit : unit === "weeks" ? "weeks" : "months",
+    floorEnabled: fd.get("dkp.decay.floorEnabled") === "on",
+    floor,
+  };
 }
 
 export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -65,7 +98,7 @@ export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<
         discordEventsForTests: fd.get("events.discordEventsForTests") === "on",
       },
       welcome: welcomeInput(fd),
-      dkp: { spending: str(fd, "dkp.spending") === "character" ? "character" : "pooled" },
+      dkp: { spending: str(fd, "dkp.spending") === "character" ? "character" : "pooled", decay: decayInput(fd, current.dkp.decay) },
       guildLeaders: leaders === undefined ? current.guildLeaders : parseIdList(leaders),
       guildAdmins: admins === undefined ? current.guildAdmins : parseIdList(admins),
     });

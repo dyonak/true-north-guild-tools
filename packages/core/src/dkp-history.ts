@@ -9,7 +9,7 @@ import { bonusFor, computeAwards, currentValues, isAutomatic, snapshotOf } from 
 import { archiveTime, type EventRow } from "./events";
 import { isSpend } from "./ledger";
 
-export type TransactionSource = "attendance" | "bonus" | "item_purchase" | "refund" | "tracking" | "officer" | "correction";
+export type TransactionSource = "attendance" | "bonus" | "item_purchase" | "refund" | "tracking" | "officer" | "correction" | "decay";
 
 export interface Transaction {
   key: string;
@@ -127,7 +127,7 @@ export async function memberTransactions(db: Tx, settings: Pick<GuildSettings, "
         ? { ...awardParts(row, event?.bonuses ?? null, r.tickIdx), ...(row.note ? { source: "correction" as const, multiplier: null } : {}) }
         : {
             type: row.label ?? "Award",
-            source: r.spend ? (row.reason === "reversal" ? ("refund" as const) : ("item_purchase" as const)) : row.reason === "reversal" ? ("correction" as const) : row.reason === "tracking" ? ("tracking" as const) : ("officer" as const),
+            source: r.spend ? (row.reason === "reversal" ? ("refund" as const) : ("item_purchase" as const)) : row.reason === "reversal" ? ("correction" as const) : row.reason === "tracking" ? ("tracking" as const) : row.reason === "decay" ? ("decay" as const) : ("officer" as const),
             multiplier: null,
           }),
       note: row.note,

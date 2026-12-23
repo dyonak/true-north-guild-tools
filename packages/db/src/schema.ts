@@ -144,6 +144,8 @@ export const ledgerReasonEnum = pgEnum("ledger_reason", [
   "payout",
   /** Awarded by hand from an event, or a hand-made adjustment. */
   "manual",
+  /** DKP decay: the percent a balance loses at the end of a week or month. */
+  "decay",
 ]);
 
 // ---------------------------------------------------------------------------

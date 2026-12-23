@@ -474,3 +474,12 @@ dialog.signup-modal button { white-space: nowrap; }
 .badge.nodkp { color: var(--nodkp); border-color: var(--nodkp); }
 .msg.warn { color: var(--accent-2); }
 .conflict-warning { border: 1px solid currentColor; border-radius: 6px; padding: 0.6rem 0.8rem; margin: 0.5rem 0 0.75rem; }
+
+/* Settings > DKP > DKP Decay */
+.decay { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 0.25rem; }
+.decay h3 { margin: 0.75rem 0 0.5rem; font-size: 1.05rem; }
+.decay label.check { align-self: start; margin: 0.6rem 0 0.4rem; }
+.decay-options { border: 0; margin: 0; padding: 0 0 0 1.5rem; min-width: 0; }
+.decay-options.off, .decay .row.sub.off { opacity: 0.45; }
+.decay .row.sub { padding-left: 1.5rem; }
+.decay .suffix { display: flex; align-items: center; gap: 0.4rem; color: var(--text); }

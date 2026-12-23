@@ -1,9 +1,10 @@
 import { inArray } from "drizzle-orm";
-import { FEATURE_LEVELS, WELCOME_MESSAGE_MAX } from "@tn/config";
+import { DKP_DECAY_FLOOR_MAX, DKP_DECAY_PROTECT_MAX, FEATURE_LEVELS, WELCOME_MESSAGE_MAX } from "@tn/config";
 import Link from "next/link";
-import { currentItemImport, DEFAULT_WELCOME_MESSAGE, FEATURE_LEVEL_LABEL, gameLinkCounts, IMPORT_PAGE_SIZE } from "@tn/core";
+import { currentItemImport, decayStatus, DEFAULT_WELCOME_MESSAGE, FEATURE_LEVEL_LABEL, gameLinkCounts, IMPORT_PAGE_SIZE } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
+import { DkpDecayFields } from "@/components/DkpDecayFields";
 import { WelcomeTestButton } from "@/components/WelcomeTestButton";
 import { discordServerInfo, type DiscordChannel, type DiscordRole } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
@@ -127,7 +128,7 @@ export default async function SettingsPage() {
   const nameOf = (id: string) => names.find((n) => n.id === id)?.name ?? "not on the roster";
   const canEditPeople = access.isGuildAdmin || access.isSuperAdmin;
   const zones = Intl.supportedValuesOf("timeZone");
-  const [importRun, linkCounts] = await scoped((db) => Promise.all([currentItemImport(db), gameLinkCounts(db)]));
+  const [importRun, linkCounts, decay] = await scoped((db) => Promise.all([currentItemImport(db), gameLinkCounts(db), decayStatus(db, guild)]));
 
   const peopleList = (ids: string[]) =>
     ids.length ? (
@@ -391,6 +392,7 @@ export default async function SettingsPage() {
             character: each character spends only what it earned. Values are set in Admin &gt; DKP Values (officers). Balances show on the
             roster and member pages to everyone the DKP feature is on for.
           </p>
+          <DkpDecayFields decay={s.dkp.decay} last={decay.last?.toISOString() ?? null} next={decay.next.toISOString()} perCharacter={s.dkp.spending === "character"} protectMax={DKP_DECAY_PROTECT_MAX} floorMax={DKP_DECAY_FLOOR_MAX} />
         </div>
 
         <Submit>Save settings</Submit>

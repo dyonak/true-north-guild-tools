@@ -71,6 +71,16 @@ function validTimezone(tz: string) {
 }
 
 /**
+ * Decay only ever applies to weeks or months that end after it was turned on:
+ * turning it on, or changing between weekly and monthly, restarts the clock.
+ */
+function stampDecay(before: GuildSettings["dkp"]["decay"], next: GuildSettings["dkp"]["decay"], now = new Date()): GuildSettings["dkp"]["decay"] {
+  if (!next.enabled) return { ...next, since: undefined };
+  const keep = before.enabled && before.since && before.period === next.period;
+  return { ...next, since: keep ? before.since : now.toISOString() };
+}
+
+/**
  * Saves a guild's Settings tab. Guild Leaders and Guild Admins can change
  * settings; only Guild Admins (and service operators) can change who the Guild
  * Leaders and Guild Admins are, and a Guild Admin can't remove themselves, so
@@ -98,7 +108,7 @@ export async function saveGuildSettings(db: Tx, actor: Actor, guild: GuildContex
     channels: { ...before.channels, ...input.channels },
     features: input.features,
     events: input.events,
-    dkp: input.dkp ?? before.dkp,
+    dkp: input.dkp ? { ...input.dkp, decay: stampDecay(before.dkp.decay, input.dkp.decay) } : before.dkp,
     welcome: input.welcome ?? before.welcome,
     guildLeaders: input.guildLeaders,
     guildAdmins: input.guildAdmins,
@@ -120,7 +130,9 @@ export async function saveGuildSettings(db: Tx, actor: Actor, guild: GuildContex
     ...Object.fromEntries(channelKeys.map((k) => [`channels.${k}`, s.channels[k] ?? null])),
     ...Object.fromEntries(Object.entries(s.features).map(([k, v]) => [`features.${k}`, v])),
     ...Object.fromEntries(Object.entries(s.events).map(([k, v]) => [`events.${k}`, v])),
-    ...Object.fromEntries(Object.entries(s.dkp).map(([k, v]) => [`dkp.${k}`, v])),
+    "dkp.spending": s.dkp.spending,
+    // "since" is the server's own stamp, not something anyone changed.
+    ...Object.fromEntries(Object.entries(s.dkp.decay).filter(([k]) => k !== "since").map(([k, v]) => [`dkp.decay.${k}`, v])),
     ...Object.fromEntries(Object.entries(s.welcome).map(([k, v]) => [`welcome.${k}`, v])),
     guildLeaders: s.guildLeaders.join(", "),
     guildAdmins: s.guildAdmins.join(", "),

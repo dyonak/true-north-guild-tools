@@ -1,7 +1,7 @@
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials, type Interaction } from "discord.js";
 import { Cron } from "croner";
 import type { AppConfig } from "@tn/config";
-import { UserError, type Actor } from "@tn/core";
+import { runDueDecay, UserError, type Actor } from "@tn/core";
 import { listGuildBotTokens, listServedGuilds, type Db, type GuildContext } from "@tn/db";
 import { autocompleteCharacter, handleCharacter } from "./commands/character";
 import { commandPayload, dmCommandPayload } from "./commands/index";
@@ -27,6 +27,8 @@ const SCRAPE_TICK_MS = 30_000;
 const WELCOME_TICK_MS = 20_000;
 /** The timers channel board is edited once a minute. */
 const BOARD_TICK_MS = 60_000;
+/** DKP decay is checked every minute; it only does anything once a week or month has ended. */
+const DECAY_TICK_MS = 60_000;
 /** After a failed activation (bot not invited yet, Discord busy), wait this long before trying again, doubling up to the max. */
 const RETRY_BASE_MS = 60_000;
 const RETRY_MAX_MS = 30 * 60_000;
@@ -59,6 +61,8 @@ interface Runtime {
   welcomeTimer?: ReturnType<typeof setInterval>;
   board?: TimerBoardRunner;
   boardTimer?: ReturnType<typeof setInterval>;
+  decayTimer?: ReturnType<typeof setInterval>;
+  decaying?: boolean;
   activating?: boolean;
   failures?: number;
   retryAt?: number;
@@ -107,6 +111,7 @@ export class BotService {
       if (r.scrapeTimer) clearInterval(r.scrapeTimer);
       if (r.welcomeTimer) clearInterval(r.welcomeTimer);
       if (r.boardTimer) clearInterval(r.boardTimer);
+      if (r.decayTimer) clearInterval(r.decayTimer);
     }
     const draining = Promise.all([...this.runtimes.values()].flatMap((r) => [r.events?.stop(), r.scrape?.stop(), r.welcome?.stop(), r.board?.stop()]));
     await Promise.race([draining, new Promise((resolve) => setTimeout(resolve, graceMs))]);
@@ -180,6 +185,7 @@ export class BotService {
     if (r?.scrapeTimer) clearInterval(r.scrapeTimer);
     if (r?.welcomeTimer) clearInterval(r.welcomeTimer);
     if (r?.boardTimer) clearInterval(r.boardTimer);
+    if (r?.decayTimer) clearInterval(r.decayTimer);
     void r?.events?.stop();
     void r?.board?.stop();
     void r?.scrape?.stop();
@@ -229,6 +235,9 @@ export class BotService {
       r.board = new TimerBoardRunner(ctx);
       r.boardTimer = setInterval(() => void r.board?.tick(), BOARD_TICK_MS);
       void r.board.tick();
+      // DKP decay at the end of each week or month, made up at start-up if the bot was offline for one.
+      r.decayTimer = setInterval(() => void this.decay(r), DECAY_TICK_MS);
+      void this.decay(r);
       r.failures = 0;
       r.retryAt = undefined;
     } catch (err) {
@@ -242,6 +251,21 @@ export class BotService {
     }
     // The member sync is part of the queue too, so guilds don't all page through their member lists at once.
     await fullSync(ctx).catch((e) => log.error(`[${ctx.guild.slug}] startup sync failed`, e));
+  }
+
+  /** Applies any DKP decay that has come due. The database remembers which periods are done, so a restart never repeats one. */
+  private async decay(r: Runtime) {
+    if (r.decaying) return;
+    r.decaying = true;
+    try {
+      const { ctx } = r;
+      const done = await ctx.run((db) => runDueDecay(db, ctx.guild));
+      for (const d of done) log.info(`[${ctx.guild.slug}] DKP decay for ${d.boundary.toISOString()}: ${d.total} from ${d.members} members`);
+    } catch (err) {
+      log.error(`[${r.ctx.guild.slug}] DKP decay failed`, err);
+    } finally {
+      r.decaying = false;
+    }
   }
 
   /** Daily at 04:00 guild time, re-read everyone as a safety net. */
