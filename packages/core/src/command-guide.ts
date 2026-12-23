@@ -179,7 +179,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/event end",
-        what: "Stop a running event's hourly attendance checks for good, in its thread or channel. Items and attendance fixes stay open until it closes. Officers, the event's creator, or whoever sent the batphone.",
+        what: "Stop a running event's hourly attendance checks for good, in its thread or channel. If the last check was over 30 minutes ago, one final attendance is taken right then (not on a Single Raid Event). Items and attendance fixes stay open until it closes. Officers, the event's creator, or whoever sent the batphone.",
         example: "/event end",
         events: true,
       },

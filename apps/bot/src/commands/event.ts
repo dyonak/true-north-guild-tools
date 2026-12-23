@@ -200,7 +200,8 @@ export async function handleEvent(ctx: BotContext, interaction: ChatInputCommand
   if (sub === "end") {
     const r = await ctx.run((db) => controlRaid(db, actor, ctx.guild, ev.id, "end"));
     await interaction.reply({ content: raidControlMessage("end", r, actor.name), allowedMentions: { parse: [] } });
-    await onChange?.(ev.id);
+    // A final check: read voice for it now, before people leave.
+    await onChange?.(ev.id, !!r.final);
     return;
   }
   const r = await ctx.run((db) => changeEventType(db, actor, ctx.guild, ev, interaction.options.getString("type", true)));

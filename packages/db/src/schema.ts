@@ -849,7 +849,7 @@ export const eventTicks = pgTable(
     kind: text("kind").$type<"tick" | "kill" | "tod">().notNull().default("tick"),
     /** For a kill: the mob that died. */
     mobId: integer("mob_id").references(() => mobs.id, { onDelete: "set null" }),
-    /** For a kill: waiting for the bot to read who is in voice. */
+    /** For a kill, or the final check when a raid is ended: waiting for the bot to read who is in voice. */
     voicePending: boolean("voice_pending").notNull().default(false),
     takenAt: ts("taken_at").notNull().defaultNow(),
     /** People in voice at the snapshot (including those not on the roster). */

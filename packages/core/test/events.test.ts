@@ -38,6 +38,7 @@ import {
   listClassGroups,
   nextEventStep,
   controlRaid,
+  listTicks,
   claimInterestNudge,
   releaseInterestNudge,
   markSynopsisPosted,
@@ -276,6 +277,41 @@ describe("events", () => {
     await expect(controlRaid(db, officer, guild, ev.id, "resume", min(101))).rejects.toThrow(/already ended/);
     // Items stay open until the close.
     expect((await addEventLoot(db, officer, guild, ev.id, "Shiny Thing", "Annclr")).loot.name).toBe("Shiny Thing");
+  });
+
+  it("takes one final check when a raid is ended over 30 minutes after the last one, not counting pauses", async () => {
+    const endAfter = async (ticks: number, endMin: number, pause?: [number, number]) => {
+      const ev = await createEvent(db, officer, guild, input());
+      const min = (m: number) => new Date(ev.startAt.getTime() + m * 60_000);
+      await startEvent(db, ev.id, TZ);
+      for (let i = 0; i < ticks; i++) await recordTick(db, ev.id, i, [A], 1);
+      if (pause) {
+        await controlRaid(db, officer, guild, ev.id, "pause", min(pause[0]));
+        if (pause[1] < endMin) await controlRaid(db, officer, guild, ev.id, "resume", min(pause[1]));
+      }
+      const r = await controlRaid(db, officer, guild, ev.id, "end", min(endMin));
+      expect((await listTicks(db, ev.id)).filter((t) => t.voicePending).map((t) => t.idx)).toEqual(r.final ? [r.final.idx] : []);
+      return r.final?.label ?? null;
+    };
+    expect(await endAfter(3, 151)).toBe("Hour 3"); // 31 minutes after Hour 2
+    expect(await endAfter(3, 150)).toBeNull(); // exactly 30
+    expect(await endAfter(1, 31)).toBe("Hour 1"); // after On time
+    expect(await endAfter(3, 170, [130, 160])).toBeNull(); // 50 minutes, 30 of them paused
+    expect(await endAfter(3, 181, [130, 160])).toBe("Hour 3"); // 61 minutes, 30 paused
+    expect(await endAfter(3, 240, [130, 999])).toBeNull(); // ended while paused, 10 minutes in
+    expect(await endAfter(13, 760)).toBeNull(); // Hour 12 was the last
+  });
+
+  it("takes no final check on a batphone's single-target raid, unless it was retyped", async () => {
+    await db.insert(mobs).values({ name: "Lord Ga'Duuz" });
+    for (const retype of [false, true]) {
+      const ev = (await popMob(db, officer, guild, "Lord Ga'Duuz", true)).event!;
+      await startEvent(db, ev.id, TZ);
+      await recordTick(db, ev.id, 0, [A], 1);
+      if (retype) await db.update(events).set({ templateId: null }).where(eq(events.id, ev.id));
+      const r = await controlRaid(db, officer, guild, ev.id, "end", new Date(ev.startAt.getTime() + 45 * 60_000));
+      expect(r.final?.label ?? null).toBe(retype ? "Hour 1" : null);
+    }
   });
 
   it("deletes an event before or after it starts, but not once archived", async () => {

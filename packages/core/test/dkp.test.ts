@@ -19,6 +19,7 @@ import {
   awardManual,
   createCharacter,
   createEvent,
+  controlRaid,
   deleteEvent,
   ensureStarterPayoutTypes,
   eventDkp,
@@ -198,6 +199,20 @@ describe("tracking value", () => {
 });
 
 describe("event awards", () => {
+  it("pays the final check of an ended raid like any hourly one", async () => {
+    await values();
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A], 1);
+    const now = new Date(ev.startAt.getTime() + 31 * 60_000);
+    expect((await controlRaid(db, officer, on, ev.id, "end", now)).final).toEqual({ idx: 1, label: "Hour 1" });
+    const [final] = await pendingKills(db, ev.id);
+    await recordKillVoice(db, final!.id, [A], false);
+    await settleEvent(db, on, ev.id);
+    expect((await ledger()).map((r) => r.label)).toEqual(["On time", "Hourly: Hour 1"]);
+    // Nothing more comes after it.
+    expect(nextEventStep({ ...(await getEvent(db, ev.id))!, channelId: "1", panelMessageId: "2", threadId: "3" }, { events: on.settings.events }, 2, new Date(ev.startAt.getTime() + 125 * 60_000))?.kind).not.toBe("tick");
+  });
+
   it("pays On time, hourly and kills to the character attending, and only the difference when attendance changes", async () => {
     await values();
     const ev = await liveEvent({}, [[b, ids.bo!]]);
