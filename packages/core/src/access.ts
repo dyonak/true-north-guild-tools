@@ -21,6 +21,21 @@ export interface Access {
 
 const ORDER: AccessLevel[] = ["visitor", "applicant", "member", "recruiter", "officer"];
 
+/** Role levels an event type can ask of whoever creates its events, lowest first. */
+export const CREATE_LEVELS = ["applicant", "member", "recruiter", "officer"] as const;
+export type CreateLevel = (typeof CREATE_LEVELS)[number];
+export const CREATE_LEVEL_LABEL: Record<CreateLevel, string> = {
+  applicant: "Applicant and above",
+  member: "Member and above",
+  recruiter: "Recruiter and above",
+  officer: "Officers only",
+};
+
+/** Whether someone holds that role level or a higher one (Guild Leaders and Guild Admins count as officers). */
+export function levelAtLeast(access: Access | null | undefined, level: AccessLevel): boolean {
+  return !!access && ORDER.indexOf(access.level) >= ORDER.indexOf(level);
+}
+
 export function computeAccess(
   discordId: string,
   roles: readonly AppRole[],

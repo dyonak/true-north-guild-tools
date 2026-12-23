@@ -149,7 +149,7 @@ export async function openTrackers(db: Tx): Promise<Tracker[]> {
  * What the Timers page and the timers channel show: every active raid mob
  * with a respawn time, who is tracking, and events in the next 7 days
  * (running or scheduled). A raid someone stopped is over, so it drops off here
- * while it waits to close. Test events only when `includeTests`.
+ * while it waits to close. Events that don't award DKP never show here (Dustin, 2026-12-23). Test events only when `includeTests`.
  */
 export async function loadTimerBoard(db: Tx, { now = new Date(), includeTests = false }: { now?: Date; includeTests?: boolean } = {}): Promise<TimerBoard> {
   const mobRows = await db
@@ -170,7 +170,7 @@ export async function loadTimerBoard(db: Tx, { now = new Date(), includeTests = 
     .select({ ev: events, typeName: eventTemplates.name })
     .from(events)
     .leftJoin(eventTemplates, eq(eventTemplates.id, events.templateId))
-    .where(or(and(eq(events.status, "live"), isNull(events.endedAt)), and(eq(events.status, "scheduled"), gte(events.startAt, now), lt(events.startAt, until))))
+    .where(and(eq(events.awardsDkp, true), or(and(eq(events.status, "live"), isNull(events.endedAt)), and(eq(events.status, "scheduled"), gte(events.startAt, now), lt(events.startAt, until)))))
     .orderBy(asc(events.startAt));
   return {
     timers: sortTimers(mobRows.map((m) => mobTimer(m, now))),

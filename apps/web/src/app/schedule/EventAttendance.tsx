@@ -82,6 +82,17 @@ async function CheckpointGrid({ view, viewer, roster }: Props) {
 /** RSVPs, and once the event starts, its checkpoints. */
 export function EventAttendance(props: Props) {
   const started = props.view.event.status !== "scheduled";
+  // No attendance is taken at an event that doesn't award DKP: just who signed up.
+  if (!props.view.event.awardsDkp) {
+    return (
+      <>
+        <h2>Signups</h2>
+        <div className="panel">
+          <EventRsvps view={props.view} viewer={props.viewer} />
+        </div>
+      </>
+    );
+  }
   return (
     <>
       <h2>Attendance</h2>

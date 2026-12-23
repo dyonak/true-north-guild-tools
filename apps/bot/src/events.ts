@@ -45,6 +45,7 @@ import {
   pendingKills,
   recordKillVoice,
   archiveWithAwards,
+  clearRaidConflict,
   KILL_VOICE_GRACE_MINUTES,
   purgeDeletedEvent,
   markPanelDirty,
@@ -131,18 +132,22 @@ export function isPanelOf(components: unknown, eventId: number) {
 export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) {
   const ev = view.event;
   const by = signupsByRole(view);
-  const voice = ev.voiceChannelId ?? ctx.guild.settings.channels.raidVoice;
+  // A no-DKP event: signups only. No voice channel, attendance, items or raid controls.
+  const dkp = ev.awardsDkp !== false;
+  const voice = dkp ? (ev.voiceChannelId ?? ctx.guild.settings.channels.raidVoice) : null;
   const lines = [`🗓️ <t:${unix(ev.startAt)}:F> (<t:${unix(ev.startAt)}:R>)`];
   if (view.typeName) lines.unshift(`🏷️ ${view.typeName}`);
   if (voice) lines.push(`🔊 <#${voice}>`);
   if (ev.minLevel) lines.push(`⭐ Level ${ev.minLevel}+`);
-  if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
+  if (!dkp) {
+    if (ev.status === "live") lines.push(`**Active** · this channel is removed <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
+  } else if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/event item add\` in the discussion thread.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
-  const next = nextCheck(ev, timedTickCount(view.ticks, ev), now);
+  const next = dkp ? nextCheck(ev, timedTickCount(view.ticks, ev), now) : null;
   if (next && ev.checksPausedAt) lines.push(`⏸️ Paused <t:${unix(ev.checksPausedAt)}:R>. ${next.label} attendance is taken ${untilCheck(next.at, now)} after the raid resumes.`);
   else if (next && next.idx > 0) lines.push(`⏱️ ${next.label} attendance <t:${unix(next.at)}:t>`);
-  if (ev.mobId && view.mobTimed) {
+  if (dkp && ev.mobId && view.mobTimed) {
     lines.push(
       ev.todAt
         ? `☠️ Time of death <t:${unix(ev.todAt)}:f>${ev.todSource === "item" ? " (from the first item)" : ev.todSource === "close" ? " (rough, from the close)" : ""}`
@@ -195,7 +200,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
     // A batphone raid's channel says "Stop Raid", so nobody takes it for the hourly raid's button.
     new ButtonBuilder().setCustomId(ID.stop(ev.id)).setLabel(ev.batphone ? "Stop Raid" : "Stop Hourly Raid").setStyle(ButtonStyle.Danger),
   );
-  const components = signupsOpen(ev, now) ? [signupRow, attendanceRow] : next ? [controlRow, attendanceRow] : [attendanceRow];
+  const components = !dkp ? (signupsOpen(ev, now) ? [signupRow] : []) : signupsOpen(ev, now) ? [signupRow, attendanceRow] : next ? [controlRow, attendanceRow] : [attendanceRow];
   return { embeds: [embed], components, allowedMentions: { parse: [] as never[] } };
 }
 
@@ -345,6 +350,7 @@ export class EventRunner {
       else if (step.kind === "close_notice") await this.closeNotice(ev);
       else if (step.kind === "no_show_ping") await this.pingNoShows(ev);
       else if (step.kind === "tod_note") await this.todNote(ev);
+      else if (step.kind === "raid_conflict") await this.raidConflict(ev);
       const next = await this.ctx.run((db) => getEvent(db, ev.id));
       if (!next) return;
       // Stop if a step couldn't make progress (missing category, Discord error).
@@ -531,6 +537,23 @@ export class EventRunner {
     await this.ctx.run((db) => markEventNotice(db, ev.id, "closeWarned"));
   }
 
+  /** A DKP raid was scheduled over this no-DKP event: its creator is told here, once. */
+  private async raidConflict(ev: EventRow) {
+    const raid = ev.raidConflict;
+    if (raid) {
+      const channel = await this.channelOf(ev);
+      const users = ev.createdBy ? [ev.createdBy] : [];
+      const at = unix(new Date(raid.startAt));
+      await post(
+        channel,
+        `⚠️ ${users.map((u) => `<@${u}>`).join(" ")} A DKP raid, **${raid.title}**, was scheduled for <t:${at}:F> (<t:${at}:R>), which overlaps **${ev.title}**. Please move or cancel this event.`,
+        users,
+        messageNonce("r", ev.id, at),
+      );
+    }
+    await this.ctx.run((db) => clearRaidConflict(db, ev.id));
+  }
+
   /** A batphone event: remind the raid how to record the time of death. */
   private async todNote(ev: EventRow) {
     const channel = await this.channelOf(ev);
@@ -612,7 +635,8 @@ export class EventRunner {
     if (ev.discordEventId && (ev.discordEventStatus ?? 1) < DISCORD_EVENT_STATUS.completed) {
       await this.syncDiscordEvent(ev, "complete").catch((e) => log.warn(`[${this.ctx.guild.slug}] event ${ev.id}: couldn't complete Discord event: ${(e as Error).message}`));
     }
-    if (!ev.synopsisPostedAt) {
+    // A no-DKP event leaves no attendance or items to record: no synopsis.
+    if (!ev.synopsisPostedAt && ev.awardsDkp) {
       const view = (await this.ctx.run((db) => eventView(db, ev.id)))!;
       const target = await this.archiveChannel(ev);
       const parts = eventSynopsis(view, this.ctx.guild.timezone);

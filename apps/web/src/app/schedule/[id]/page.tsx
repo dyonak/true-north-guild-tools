@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listEventTypes, listMobs, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listMobs, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
@@ -11,6 +11,7 @@ import { PeoplePicker } from "@/components/PeoplePicker";
 import { discordChannelUrl, discordServerInfo } from "@/lib/discord-server";
 import { EventAttendance } from "../EventAttendance";
 import { EventItems } from "../EventItems";
+import { eventFormChoices } from "@/lib/event-choices";
 import { scoped } from "@/lib/site";
 import { requireEvents, type Viewer } from "@/lib/viewer";
 import { adjustAction, bonusAction, eventOpAction, killAction, reverseManualAction, updateEventAction } from "../actions";
@@ -204,8 +205,8 @@ async function Bonus({ event: ev, people, viewer }: { event: EventRow; people: {
 async function EditEvent({ view, viewer }: { view: EventView; viewer: Viewer }) {
   const { guild } = viewer;
   const ev = view.event;
-  const [types, mobs, groups, catalog, discord] = await Promise.all([
-    scoped((db) => listEventTypes(db, { includeInactive: true })),
+  const [choices, mobs, groups, catalog, discord] = await Promise.all([
+    eventFormChoices(viewer, ev),
     scoped((db) => listMobs(db, { includeInactive: true })),
     scoped((db) => listClassGroups(db)),
     scoped((db) => listCatalog(db)),
@@ -224,7 +225,7 @@ async function EditEvent({ view, viewer }: { view: EventView; viewer: Viewer }) 
         mode="edit"
         inSeries={!!ev.seriesId && view.seriesActive}
         started={ev.status !== "scheduled"}
-        types={types}
+        {...choices}
         mobs={mobs.filter((m) => m.kind === "raid" && (m.active || m.id === ev.mobId))}
         groups={groups}
         classList={catalog.classes}
@@ -295,7 +296,7 @@ async function EditEvent({ view, viewer }: { view: EventView; viewer: Viewer }) 
   );
 }
 
-export default async function EventPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ created?: string }> }) {
+export default async function EventPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ created?: string; overlapped?: string }> }) {
   const viewer = await requireEvents();
   const { guild, access } = viewer;
   const { id } = await params;
@@ -305,7 +306,10 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const ev = view.event;
   // Everyone sees the same page; people who can edit the event get the tools for it too.
   const canEdit = canEditEvent(access, viewer.discordId, ev);
-  if (!canEdit && (!canAddLoot(access, viewer.discordId, ev) || ev.status === "cancelled")) redirect("/schedule");
+  // An event that doesn't award DKP is a signup list: no attendance, items, kills or bonuses.
+  const dkp = ev.awardsDkp;
+  const canView = dkp ? canAddLoot(access, viewer.discordId, ev) : access.isGuildMember && !ev.testMode;
+  if (!canEdit && (!canView || ev.status === "cancelled")) redirect("/schedule");
   const roster = canEdit
     ? await scoped((db) => db.select({ id: members.discordId, name: members.displayName }).from(members).where(eq(members.status, "active")).orderBy(asc(members.displayName)))
     : [];
@@ -315,7 +319,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
     ...roster.filter((r) => !attended.has(r.id)).map((r) => ({ ...r, attended: false })),
   ];
   const open = ev.status === "scheduled" || ev.status === "live" || ev.status === "closed";
-  const facts = [view.typeName, view.mobName ? `Mob: ${view.mobName}` : null, ev.minLevel ? `Minimum level: ${ev.minLevel}` : null].filter(Boolean);
+  const facts = [view.typeName, dkp ? null : "No DKP", view.mobName ? `Mob: ${view.mobName}` : null, ev.minLevel ? `Minimum level: ${ev.minLevel}` : null].filter(Boolean);
 
   return (
     <>
@@ -329,6 +333,17 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         {ev.seriesId && view.seriesActive ? <span className="badge">weekly</span> : null}
       </h1>
       {sp.created ? <p className="msg ok">Event created. The bot makes its Discord channel within a minute.</p> : null}
+      {sp.created && Number(sp.overlapped) > 0 ? (
+        <p className="msg warn">
+          ⚠️ This raid overlaps {Number(sp.overlapped) === 1 ? "an event that doesn't award DKP" : `${Number(sp.overlapped)} events that don't award DKP`}. The bot tells{" "}
+          {Number(sp.overlapped) === 1 ? "its creator in its channel" : "their creators in their channels"}.
+        </p>
+      ) : null}
+      {ev.raidConflict && canEdit ? (
+        <p className="msg warn">
+          ⚠️ A DKP raid, {ev.raidConflict.title}, was scheduled for <LocalTime iso={ev.raidConflict.startAt} short />, which overlaps this event. Please move or delete it.
+        </p>
+      ) : null}
       <p>
         <LocalTime iso={ev.startAt.toISOString()} />
         {ev.channelId ? (
@@ -352,9 +367,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       {ev.description ? <p className="event-description">{ev.description}</p> : null}
 
       <EventAttendance view={view} viewer={viewer} roster={roster} />
-      <EventItems event={ev} loot={view.loot} viewer={viewer} />
-      {canEdit && ev.status !== "scheduled" ? <Kills view={view} viewer={viewer} /> : null}
-      {canSetBonus(guild, access) && ev.status !== "cancelled" ? <Bonus event={ev} people={people} viewer={viewer} /> : null}
+      {dkp ? <EventItems event={ev} loot={view.loot} viewer={viewer} /> : null}
+      {dkp && canEdit && ev.status !== "scheduled" ? <Kills view={view} viewer={viewer} /> : null}
+      {dkp && canSetBonus(guild, access) && ev.status !== "cancelled" ? <Bonus event={ev} people={people} viewer={viewer} /> : null}
       {canEdit && open ? <EditEvent view={view} viewer={viewer} /> : null}
     </>
   );

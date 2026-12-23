@@ -11,6 +11,7 @@ import {
   recordLootItems,
   saveItemInfo,
   saveEventType,
+  type CreateLevel,
   saveMobLoot,
   setClassGroup,
   setEventTypeActive,
@@ -138,6 +139,8 @@ export async function saveEventTypeAction(_: ActionState, fd: FormData): Promise
         name: str(fd, "name") ?? "",
         description: str(fd, "description"),
         mobLink: (str(fd, "mobLink") ?? "none") as MobLink,
+        awardsDkp: fd.get("awardsDkp") === "on",
+        createLevel: (str(fd, "createLevel") ?? "officer") as CreateLevel,
       }),
     );
     return id ? `Saved ${row.name}.` : `Added ${row.name}.`;

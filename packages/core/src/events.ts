@@ -1,11 +1,12 @@
-import { and, asc, eq, gte, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
 import { attendance, characters, classes, classGroups, dkpLedger, eventImages, mobs, eventLoot, eventSeries, eventInterestNudges, eventSignups, events, eventTicks, itemAwards, members, tickAttendance, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
-import { classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, mobLinkOf, type ClassGroup, type RoleSlot } from "./event-taxonomy";
+import { canCreateEventType, classGroupMap, cleanCap, cleanRoleSlots, getEventType, listClassGroups, mobLinkOf, type ClassGroup, type EventType, type RoleSlot } from "./event-taxonomy";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
 import { featureEnabled, featureInTesting } from "./guild-settings";
+import { formatDateTime } from "./format";
 import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
 import { getMob } from "./mobs";
 import { reverseEventLedger } from "./ledger";
@@ -47,8 +48,8 @@ export function checkpointLabel(t: { idx: number; missed?: boolean }, mobName?: 
 
 const CHANNEL_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-/** The event's Discord channel name: dec-20-sunday-raid */
-export function channelName(ev: Pick<EventRow, "title" | "startAt">, timezone: string) {
+/** The event's Discord channel name: dec-20-sunday-raid, or dec-20-nodkp-crypt-group for an event that awards no DKP. */
+export function channelName(ev: Pick<EventRow, "title" | "startAt"> & { awardsDkp?: boolean }, timezone: string) {
   const p = zonedParts(ev.startAt, timezone);
   const slug = ev.title
     .toLowerCase()
@@ -56,7 +57,7 @@ export function channelName(ev: Pick<EventRow, "title" | "startAt">, timezone: s
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 70);
-  return `${CHANNEL_MONTHS[p.month - 1]}-${p.day}-${slug || "event"}`;
+  return `${CHANNEL_MONTHS[p.month - 1]}-${p.day}-${ev.awardsDkp === false ? "nodkp-" : ""}${slug || "event"}`;
 }
 
 export const STATUS_LABEL: Record<EventRow["status"], string> = {
@@ -69,9 +70,23 @@ export const STATUS_LABEL: Record<EventRow["status"], string> = {
   paid: "Closed",
 };
 
-/** Officers and Recruiters create and edit events. */
+/** Officers create events of every type, and events with no type. */
 export function canCreateEvents(access: Access | null | undefined) {
-  return !!access && (access.isOfficer || access.level === "recruiter");
+  return !!access && access.isOfficer;
+}
+
+/**
+ * Whether someone may create an event of this type (null = no type). Each
+ * event type names the lowest role that may create its events (Dustin,
+ * 2026-12-23); an event with no type is for officers.
+ */
+export function canCreateEventOf(access: Access | null | undefined, type: Pick<EventType, "createLevel"> | null | undefined) {
+  return type ? canCreateEventType(access, type) : canCreateEvents(access);
+}
+
+/** Whether someone can create any event at all: the New event button and page. */
+export function canCreateAnyEvent(access: Access | null | undefined, types: Pick<EventType, "createLevel" | "active">[]) {
+  return canCreateEvents(access) || types.some((t) => t.active && canCreateEventType(access, t));
 }
 
 type GuildLike = { settings: Pick<GuildSettings, "features">; timezone: string };
@@ -84,7 +99,8 @@ function requireFeature(guild: GuildLike, access: Access | null | undefined) {
 export function canEditEvent(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy">) {
   if (!access) return false;
   if (access.isOfficer || access.isGuildAdmin || access.isSuperAdmin) return true;
-  return !!actorId && ev.createdBy === actorId && canCreateEvents(access);
+  // Whoever created it could create its type; they keep their own event while they're in the guild.
+  return !!actorId && ev.createdBy === actorId && access.isGuildMember;
 }
 
 function requireEditor(guild: GuildLike, actor: Actor, ev: Pick<EventRow, "createdBy">) {
@@ -92,9 +108,130 @@ function requireEditor(guild: GuildLike, actor: Actor, ev: Pick<EventRow, "creat
   if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can change it.");
 }
 
-function requireCreator(guild: GuildLike, actor: Actor) {
+function requireCreator(guild: GuildLike, actor: Actor, type: EventType | null) {
   requireFeature(guild, actor.access);
-  if (!canCreateEvents(actor.access)) throw new PermissionError("Only officers and recruiters can create or change events.");
+  if (canCreateEventOf(actor.access, type)) return;
+  throw new PermissionError(type ? `Your role can't create ${type.name} events. Pick another event type.` : "Only officers can create an event with no event type. Pick an event type.");
+}
+
+// ---------------------------------------------------------------------------
+// No-DKP events and DKP raids (Dustin, 2026-12-23)
+// ---------------------------------------------------------------------------
+
+/** Refuses attendance, items, kills, bonuses and raid controls on an event that doesn't award DKP. */
+export function requireDkpEvent(ev: Pick<EventRow, "awardsDkp">, what: string) {
+  if (!ev.awardsDkp) throw new UserError(`This event doesn't award DKP, so it has no ${what}.`);
+}
+
+/** A no-DKP event can't start from this long before a DKP raid starts... */
+export const RAID_CONFLICT_BEFORE_MINUTES = 30;
+/** ...until this long after it starts (events have no end time). */
+export const RAID_CONFLICT_AFTER_MINUTES = 240;
+
+/** A DKP raid and the time around it that no-DKP events must keep clear of. */
+export interface RaidWindow {
+  title: string;
+  startAt: Date;
+  from: Date;
+  to: Date;
+}
+
+export function raidWindow(ev: Pick<EventRow, "title" | "startAt">, now = new Date(), running = false): RaidWindow {
+  const to = ev.startAt.getTime() + RAID_CONFLICT_AFTER_MINUTES * 60_000;
+  return {
+    title: ev.title,
+    startAt: ev.startAt,
+    from: new Date(ev.startAt.getTime() - RAID_CONFLICT_BEFORE_MINUTES * 60_000),
+    // A raid still running past its usual length blocks until it's ended.
+    to: new Date(running ? Math.max(to, now.getTime()) : to),
+  };
+}
+
+/** The first of the windows a start time falls in. Pure. */
+export function conflictingRaid<T extends { from: Date; to: Date }>(startAt: Date, windows: T[]): T | undefined {
+  const t = startAt.getTime();
+  return windows.find((w) => t >= w.from.getTime() && t <= w.to.getTime());
+}
+
+/**
+ * The DKP raids whose windows touch [from, to): scheduled and running events
+ * that award DKP, and the coming weeks of weekly ones (which aren't stored
+ * until the week before starts). Test events only count for other test events.
+ */
+export async function dkpRaidWindows(db: Tx, timezone: string, from: Date, to: Date, { testMode = false, exceptEventId, now = new Date() }: { testMode?: boolean; exceptEventId?: number; now?: Date } = {}): Promise<RaidWindow[]> {
+  const lo = new Date(from.getTime() - RAID_CONFLICT_AFTER_MINUTES * 60_000 - AUTO_CLOSE_HOURS * 3_600_000);
+  const hi = new Date(to.getTime() + RAID_CONFLICT_BEFORE_MINUTES * 60_000);
+  const [stored, coming] = await Promise.all([
+    db
+      .select()
+      .from(events)
+      .where(and(eq(events.awardsDkp, true), eq(events.testMode, testMode), inArray(events.status, ["scheduled", "live"]), gte(events.startAt, lo), lt(events.startAt, hi))),
+    projectedOccurrences(db, lo, hi, timezone, now),
+  ]);
+  return [
+    ...stored.filter((e) => e.id !== exceptEventId).map((e) => raidWindow(e, now, e.status === "live" && !e.endedAt)),
+    ...coming.filter((u) => u.awardsDkp && u.testMode === testMode).map((u) => raidWindow(u, now)),
+  ]
+    .filter((w) => w.to >= from && w.from < to)
+    .sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+}
+
+/** No-DKP events (scheduled, and coming weeks of weekly ones) starting in [from, to): an officer scheduling a DKP raid is warned about them. */
+export async function noDkpEventStarts(db: Tx, timezone: string, from: Date, to: Date, { testMode = false, exceptEventId, now = new Date() }: { testMode?: boolean; exceptEventId?: number; now?: Date } = {}) {
+  const [stored, coming] = await Promise.all([
+    db
+      .select({ id: events.id, title: events.title, startAt: events.startAt })
+      .from(events)
+      .where(and(eq(events.awardsDkp, false), eq(events.testMode, testMode), eq(events.status, "scheduled"), gte(events.startAt, from), lt(events.startAt, to))),
+    projectedOccurrences(db, from, to, timezone, now),
+  ]);
+  return [...stored.filter((e) => e.id !== exceptEventId).map((e) => ({ title: e.title, startAt: e.startAt })), ...coming.filter((u) => !u.awardsDkp && u.testMode === testMode).map((u) => ({ title: u.title, startAt: u.startAt }))].sort(
+    (a, b) => a.startAt.getTime() - b.startAt.getTime(),
+  );
+}
+
+/**
+ * A DKP raid was scheduled (or moved) here: the scheduled no-DKP events it now
+ * clashes with are marked, so the bot tells each one's creator in its channel.
+ * A weekly raid's coming weeks count too. Returns the events marked.
+ */
+async function flagOverlappedEvents(tx: Tx, guild: GuildLike, raid: { id: number; title: string; startAt: Date; testMode: boolean }, weekly: boolean) {
+  const starts = [raid.startAt];
+  if (weekly) for (let i = 1; i < SERIES_PREVIEW_WEEKS; i++) starts.push(addZonedDays(raid.startAt, 7 * i, guild.timezone));
+  const hit: { id: number; title: string; startAt: Date }[] = [];
+  for (const s of starts) {
+    const w = raidWindow({ title: raid.title, startAt: s });
+    const rows = await tx
+      .select({ id: events.id, title: events.title, startAt: events.startAt })
+      .from(events)
+      .where(and(eq(events.awardsDkp, false), eq(events.testMode, raid.testMode), eq(events.status, "scheduled"), gte(events.startAt, w.from), lte(events.startAt, w.to)));
+    for (const r of rows) {
+      await tx.update(events).set({ raidConflict: { title: raid.title, startAt: s.toISOString() } }).where(eq(events.id, r.id));
+      hit.push(r);
+    }
+  }
+  return hit;
+}
+
+/** The bot told the creator of a no-DKP event about the DKP raid scheduled over it. */
+export async function clearRaidConflict(db: Tx, eventId: number) {
+  await db.update(events).set({ raidConflict: null }).where(eq(events.id, eventId));
+}
+
+export function raidConflictMessage(w: RaidWindow, timezone: string, weekly = false) {
+  const hours = (m: number) => (m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
+  return `${weekly ? "One of its weeks" : "That time"} conflicts with the DKP raid ${w.title} (${formatDateTime(w.startAt, timezone)}). Events that don't award DKP can't start from ${hours(RAID_CONFLICT_BEFORE_MINUTES)} before a DKP raid until ${hours(RAID_CONFLICT_AFTER_MINUTES)} after it starts. Pick another time.`;
+}
+
+/** Refuses a no-DKP event (and, when weekly, its coming weeks) that would start around a DKP raid. */
+async function requireNoRaidConflict(db: Tx, guild: GuildLike, startAt: Date, opts: { testMode: boolean; exceptEventId?: number; weekly?: boolean }) {
+  const starts = [startAt];
+  if (opts.weekly) for (let i = 1; i < SERIES_PREVIEW_WEEKS; i++) starts.push(addZonedDays(startAt, 7 * i, guild.timezone));
+  const windows = await dkpRaidWindows(db, guild.timezone, startAt, new Date(starts[starts.length - 1]!.getTime() + 1), opts);
+  for (const [i, s] of starts.entries()) {
+    const hit = conflictingRaid(s, windows);
+    if (hit) throw new UserError(raidConflictMessage(hit, guild.timezone, i > 0));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -187,8 +324,8 @@ async function cleanCustomRoles(db: Tx, roles: CustomRole[] | undefined, globalN
   return out;
 }
 
-async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
-  const type = input.typeId !== null ? await getEventType(db, input.typeId) : null;
+async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig & { type: EventType | null }> {
+  const type = (input.typeId !== null ? await getEventType(db, input.typeId) : null) ?? null;
   if (input.typeId !== null && !type) throw new UserError("Event type not found.");
   // A blank title takes the event type's name.
   const title = (input.title.trim() || type?.name || "").replace(/\s+/g, " ");
@@ -212,11 +349,13 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig> {
     if (classIds.has(Number(cls)) && groups.has(grp)) overrides[cls] = grp;
   }
   return {
+    type,
     typeId: input.typeId,
     mobId,
     title,
     description: input.description?.trim().slice(0, 1500) || null,
-    voiceChannelId: input.voiceChannelId || null,
+    // Groups for no-DKP events sort out their own voice channel.
+    voiceChannelId: type && !type.awardsDkp ? null : input.voiceChannelId || null,
     roleSlots: await cleanRoleSlots(db, input.roleSlots),
     signupCap: cleanCap(input.signupCap),
     minLevel: cleanMinLevel(input.minLevel),
@@ -328,10 +467,15 @@ async function syncCustomRoles(tx: Tx, eventId: number, roles: CustomRole[], bas
 }
 
 export async function createEvent(db: Tx, actor: Actor, guild: GuildLike, input: EventInput) {
-  requireCreator(guild, actor);
-  const config = await cleanConfig(db, input);
+  requireFeature(guild, actor.access);
+  const { type, ...config } = await cleanConfig(db, input);
+  requireCreator(guild, actor, type);
+  if (type && !type.active) throw new UserError(`${type.name} is retired. Pick another event type.`);
   if (Number.isNaN(input.startAt.getTime())) throw new UserError("Pick a start date and time.");
   if (input.startAt.getTime() < Date.now() - 5 * 60_000) throw new UserError("The start time is in the past.");
+  const awardsDkp = type?.awardsDkp ?? true;
+  const testMode = featureInTesting(guild.settings, "events");
+  if (!awardsDkp) await requireNoRaidConflict(db, guild, input.startAt, { testMode, weekly: !!input.repeatWeekly });
   return db.transaction(async (tx) => {
     let seriesId: number | null = null;
     if (input.repeatWeekly) {
@@ -354,22 +498,25 @@ export async function createEvent(db: Tx, actor: Actor, guild: GuildLike, input:
       .insert(events)
       .values({
         ...configColumns(config),
+        awardsDkp,
         seriesId,
         startAt: input.startAt,
-        testMode: featureInTesting(guild.settings, "events"),
+        testMode,
         createdBy: actor.discordId,
       })
       .returning();
     if (config.customRoles?.length) await syncCustomRoles(tx, row!.id, config.customRoles, { roleSlots: config.roleSlots, groupOverrides: config.groupOverrides }, {});
+    // A DKP raid may be scheduled over no-DKP events; their creators are told.
+    const overlapped = awardsDkp ? await flagOverlappedEvents(tx, guild, { id: row!.id, title: config.title, startAt: input.startAt, testMode }, !!input.repeatWeekly) : [];
     await recordAudit(tx, actor, {
       type: "event",
       action: "event.created",
-      summary: `${actor.name} created the event ${config.title}${input.repeatWeekly ? " (weekly)" : ""}`,
+      summary: `${actor.name} created the event ${config.title}${input.repeatWeekly ? " (weekly)" : ""}${overlapped.length ? `, over ${overlapped.length === 1 ? `the no-DKP event ${overlapped[0]!.title}` : `${overlapped.length} no-DKP events`}` : ""}`,
       entityType: "event",
       entityId: row!.id,
-      after: { ...config, startAt: input.startAt.toISOString(), repeatWeekly: !!input.repeatWeekly },
+      after: { ...config, awardsDkp, startAt: input.startAt.toISOString(), repeatWeekly: !!input.repeatWeekly, ...(overlapped.length ? { overlapped: overlapped.map((o) => o.id) } : {}) },
     });
-    return (await getEvent(tx, row!.id))!;
+    return { ...(await getEvent(tx, row!.id))!, overlapped };
   });
 }
 
@@ -392,13 +539,22 @@ async function requireOpenEvent(db: Tx, id: number) {
 export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: number, input: EventInput, applyToSeries = false) {
   const before = await requireOpenEvent(db, id);
   requireEditor(guild, actor, before);
-  const config = await cleanConfig(db, input);
+  const { type, ...config } = await cleanConfig(db, input);
+  if (!before.awardsDkp) config.voiceChannelId = null;
+  else config.voiceChannelId = input.voiceChannelId || null;
+  // Whether an event awards DKP is fixed when it's made: its channel, voice attendance and Discord event all hang on it.
+  if (config.typeId !== before.templateId && (type?.awardsDkp ?? true) !== before.awardsDkp) {
+    throw new UserError(before.awardsDkp ? "This event awards DKP, so it can't change to an event type that doesn't. Delete it and create a new event instead." : "This event doesn't award DKP, so it can't change to an event type that does. Delete it and create a new event instead.");
+  }
+  if (config.typeId !== before.templateId && !canCreateEventOf(actor.access, type)) throw new PermissionError(type ? `Your role can't create ${type.name} events. Pick another event type.` : "Only officers can have an event with no event type.");
   // Not given: keep the event's current custom roles.
   const customRoles = config.customRoles ?? customRolesOf(before, await listClassGroups(db, { eventId: id, includeInactive: true }));
   const startChanged = input.startAt.getTime() !== before.startAt.getTime();
   const reminderChanged = (config.reminderMinutes ?? null) !== (before.reminderMinutes ?? null);
   if (startChanged && before.status !== "scheduled") throw new UserError("The start time can't change after the event has started.");
   if (startChanged && input.startAt.getTime() < Date.now() - 5 * 60_000) throw new UserError("The start time is in the past.");
+  // Moving a no-DKP event: its new time must be clear of DKP raids, and so must later weeks when they move with it.
+  if (!before.awardsDkp && startChanged) await requireNoRaidConflict(db, guild, input.startAt, { testMode: before.testMode, exceptEventId: id, weekly: applyToSeries && !!before.seriesId });
   return db.transaction(async (tx) => {
     const [row] = await tx
       .update(events)
@@ -431,6 +587,9 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
         .where(eq(eventSeries.id, before.seriesId));
     }
     const changes = await rebalance(tx, id);
+    const overlapped = before.awardsDkp && startChanged ? await flagOverlappedEvents(tx, guild, { id, title: config.title, startAt: input.startAt, testMode: before.testMode }, applyToSeries && !!before.seriesId) : [];
+    // Moved clear of the raid: nothing left to tell its creator.
+    if (!before.awardsDkp && startChanged) await tx.update(events).set({ raidConflict: null }).where(eq(events.id, id));
     await recordAudit(tx, actor, {
       type: "event",
       action: "event.updated",
@@ -440,7 +599,7 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
       before: configColumns({ ...(before as unknown as EventConfig), typeId: before.templateId, roleSlots: before.roleSlots as RoleSlot[], groupOverrides: before.groupOverrides as Record<string, number> }),
       after: { ...configColumns(config), customRoles: customRoles.map((r) => ({ name: r.name, classIds: r.classIds, required: r.required, allowed: r.allowed })), startAt: input.startAt.toISOString() },
     });
-    return { event: (await getEvent(tx, id)) ?? row!, ...changes };
+    return { event: (await getEvent(tx, id)) ?? row!, ...changes, overlapped };
   });
 }
 
@@ -554,8 +713,12 @@ export async function markEventNotice(db: Tx, id: number, notice: "closeWarned" 
   await db.update(events).set(col).where(eq(events.id, id));
 }
 
-/** When the event will be archived (its channel removed). */
-export function archiveTime(ev: Pick<EventRow, "startAt">, settings: Pick<GuildSettings, "events">) {
+/**
+ * When the event will be archived (its channel removed). A no-DKP event has no
+ * attendance or items to fix afterwards, so it goes when a DKP event would close.
+ */
+export function archiveTime(ev: Pick<EventRow, "startAt"> & { awardsDkp?: boolean }, settings: Pick<GuildSettings, "events">) {
+  if (ev.awardsDkp === false) return new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000);
   return new Date(ev.startAt.getTime() + settings.events.archiveDays * 86_400_000);
 }
 
@@ -822,6 +985,7 @@ export async function setTickAttendance(db: Tx, actor: Actor, guild: GuildLike, 
   if (!self && !actor.access?.isOfficer) throw new PermissionError("Only officers can change other people's attendance.");
   if (self && !actor.access?.isGuildMember) throw new PermissionError("Only guild members can record attendance.");
   const ev = await requireOpenEvent(db, eventId);
+  requireDkpEvent(ev, "attendance");
   const ticks = (await listTicks(db, eventId)).filter((t) => !only || only.includes(t.id));
   if (!ticks.length) throw new UserError(only ? "That checkpoint is no longer on this event." : "No attendance has been taken yet.");
   const wanted = new Set(tickIds.filter((id) => ticks.some((t) => t.id === id)));
@@ -987,6 +1151,7 @@ export type EventStep =
   | { kind: "close_notice" }
   | { kind: "no_show_ping" }
   | { kind: "tod_note" }
+  | { kind: "raid_conflict" }
   | { kind: "discord_event"; action: DiscordEventAction };
 
 /** What to do to an event's Discord event (the server's Events list). */
@@ -996,8 +1161,9 @@ export type DiscordEventAction = "create" | "update" | "start" | "complete" | "c
 export const DISCORD_EVENT_STATUS = { scheduled: 1, active: 2, completed: 3, cancelled: 4 } as const;
 
 /** Whether this event should have a Discord event at all. */
-export function wantsDiscordEvent(ev: Pick<EventRow, "testMode">, settings: Pick<GuildSettings, "events">) {
-  return settings.events.discordEvents && (!ev.testMode || settings.events.discordEventsForTests);
+export function wantsDiscordEvent(ev: Pick<EventRow, "testMode"> & { awardsDkp?: boolean }, settings: Pick<GuildSettings, "events">) {
+  // No-DKP events are only on the site and in their channel.
+  return ev.awardsDkp !== false && settings.events.discordEvents && (!ev.testMode || settings.events.discordEventsForTests);
 }
 
 /** The next change the Discord event needs, if any. Pure. */
@@ -1067,6 +1233,14 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
     if (ev.reminderMessageId && !ev.reminderSentAt) return { kind: "clear_reminder" };
     const lead = ev.reminderMinutes ?? settings.events.reminderMinutes;
     if (lead > 0 && !ev.reminderSentAt && t >= start - lead * 60_000) return { kind: "reminder" };
+  }
+  // A no-DKP event has no attendance, items or close: once started it only keeps its panel until the archive.
+  if (ev.awardsDkp === false) {
+    if (ev.reminderMessageId && ev.status !== "scheduled") return { kind: "clear_reminder" };
+    // A DKP raid was scheduled over it: its creator is told once, in its channel.
+    if (ev.raidConflict) return { kind: "raid_conflict" };
+    if (discord) return { kind: "discord_event", action: discord };
+    return ev.panelDirtyAt ? { kind: "panel" } : null;
   }
   if (ev.status === "live" && t >= closeAt) return { kind: "auto_close" };
   if (ev.status === "live" && tickCount <= MAX_TICKS) {
@@ -1201,6 +1375,7 @@ export type ProjectedOccurrence = {
   signupCap: number | null;
   imageId: number | null;
   testMode: boolean;
+  awardsDkp: boolean;
   createdBy: string | null;
 };
 
@@ -1233,6 +1408,7 @@ export async function projectedOccurrences(db: Tx, from: Date, to: Date, timezon
           signupCap: c.signupCap ?? null,
           imageId: c.imageId ?? null,
           testMode: latest.testMode,
+          awardsDkp: latest.awardsDkp,
           createdBy: s.createdBy,
         });
       at = nextWeek(at, s, timezone);
@@ -1269,6 +1445,7 @@ async function createNextOccurrence(tx: Tx, ev: EventRow, timezone: string): Pro
       imageId: c.imageId ?? null,
       startAt: next,
       testMode: ev.testMode,
+      awardsDkp: ev.awardsDkp,
       createdBy: series.createdBy,
     })
     .returning();

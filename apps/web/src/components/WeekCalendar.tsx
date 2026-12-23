@@ -25,6 +25,10 @@ export interface CalendarItem {
   /** The event's page, for people who can see RSVPs, fix their attendance and add items there but not edit the event. */
   itemsHref?: string;
   started?: boolean;
+  /** Our events: whether it awards DKP (gold outline) or not (purple outline). */
+  dkp?: boolean;
+  /** Running now: its outline glows. */
+  active?: boolean;
   status?: string;
   test?: boolean;
   repeats?: boolean;
@@ -208,7 +212,7 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
                       key={it.key}
                       role="button"
                       tabIndex={0}
-                      className={`cal-item ${it.kind}${it.upcoming ? " upcoming" : ""}${it.test ? " test" : ""}${it.editHref ? " has-edit" : ""}`}
+                      className={`cal-item ${it.kind}${it.dkp === undefined ? "" : it.dkp ? " dkp" : " nodkp"}${it.active ? " active" : ""}${it.upcoming ? " upcoming" : ""}${it.test ? " test" : ""}${it.editHref ? " has-edit" : ""}`}
                       style={{ top, height: height - 2, left: `calc(${(col / cols) * 100}% + 2px)`, width: `calc(${100 / cols}% - 4px)` }}
                       onClick={() => setOpen(it)}
                       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(it)}
@@ -230,7 +234,17 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
           </div>
         </div>
       </div>
-      <p className="muted small">Times are in your time zone ({tz}). Click an event for details.</p>
+      <div className="cal-foot">
+        <p className="muted small">Times are in your time zone ({tz}). Click an event for details.</p>
+        <ul className="cal-legend" aria-label="Calendar colors">
+          <li>
+            <span className="cal-swatch dkp" /> DKP raid
+          </li>
+          <li>
+            <span className="cal-swatch nodkp" /> No DKP
+          </li>
+        </ul>
+      </div>
       {open ? <EventDetail item={open} onClose={() => setOpen(null)} /> : null}
     </>
   );
@@ -254,6 +268,7 @@ function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () =>
         <h2 style={{ margin: "0 0 0.25rem" }}>{it.title}</h2>
         <p className="modal-badges">
           {it.kind === "discord" ? <span className="badge">Discord event</span> : null}
+          {it.dkp === false ? <span className="badge nodkp">no DKP</span> : null}
           {it.status ? <span className="badge">{it.status}</span> : null}
           {it.test ? <span className="badge">test</span> : null}
           {it.repeats ? <span className="badge">weekly</span> : null}
@@ -337,7 +352,7 @@ function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () =>
             </a>
           ) : it.itemsHref ? (
             <a className="button secondary" href={it.itemsHref}>
-              {it.started ? "Attendance & items" : "RSVPs"}
+              {it.started && it.dkp !== false ? "Attendance & items" : "RSVPs"}
             </a>
           ) : null}
           {it.href ? (

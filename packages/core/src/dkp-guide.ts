@@ -46,7 +46,8 @@ export interface DkpGuideValues {
 }
 
 export async function dkpGuideValues(db: Tx): Promise<DkpGuideValues> {
-  const [payouts, types, raidMobs] = await Promise.all([listPayoutTypes(db), listEventTypes(db), listMobs(db, { kind: "raid" })]);
+  // Event types that don't award DKP have no values to show.
+  const [payouts, types, raidMobs] = await Promise.all([listPayoutTypes(db), listEventTypes(db).then((all) => all.filter((t) => t.awardsDkp)), listMobs(db, { kind: "raid" })]);
   // The same reading an event takes when it starts, so the page can't disagree with what gets paid.
   const snaps = await Promise.all(types.map(async (type) => ({ type, snap: await currentValues(db, type.id) })));
   const paying = new Set(snaps.flatMap(({ snap }) => snap.payouts.filter((p) => p.amount > 0).map((p) => p.id)));

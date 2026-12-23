@@ -186,7 +186,7 @@ export default async function DkpValuesPage() {
   const viewer = await requireDkpValues();
   const [payouts, types, applies, values, allMobs] = await scoped(async (db) => {
     await ensureFixedPayoutTypes(db);
-    return Promise.all([listPayoutTypes(db, { includeInactive: true }), listEventTypes(db), listEventTypePayouts(db), listMobPayoutValues(db), listMobs(db)]);
+    return Promise.all([listPayoutTypes(db, { includeInactive: true }), listEventTypes(db).then((all) => all.filter((t) => t.awardsDkp)), listEventTypePayouts(db), listMobPayoutValues(db), listMobs(db)]);
   });
   const active = payouts.filter((p) => p.active);
   const raidMobs = allMobs.filter((m) => m.kind === "raid");

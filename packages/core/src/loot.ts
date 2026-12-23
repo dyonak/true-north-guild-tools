@@ -4,7 +4,7 @@ import type { Access } from "./access";
 import { characters, eventLoot, events, items, members, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import { canEditEvent, type EventRow } from "./events";
+import { canEditEvent, requireDkpEvent, type EventRow } from "./events";
 import { chargeItem, insertTodTick, MAX_AMOUNT, refundItem } from "./dkp";
 import { featureEnabled } from "./guild-settings";
 import { saveItemInfo, type Item } from "./items";
@@ -100,7 +100,8 @@ export async function resolveLootItem(db: Tx, raw: string, wiki?: WikiLookup): P
 }
 
 /** Who may add items to an event: any applicant or above. Test events stay with the people who can edit them. */
-export function canAddLoot(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy" | "testMode">) {
+export function canAddLoot(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy" | "testMode"> & { awardsDkp?: boolean }) {
+  if (ev.awardsDkp === false) return false;
   return canEditEvent(access, actorId, ev) || (!!access?.isGuildMember && !ev.testMode);
 }
 
@@ -120,6 +121,7 @@ export function canSetItemCost(access: Access | null | undefined, actorId: strin
 
 function requireLootOpen(guild: GuildLike, actor: Actor, ev: EventRow) {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
+  requireDkpEvent(ev, "items");
   if (ev.status === "scheduled") throw new UserError("Loot can be recorded once the event has started.");
   if (ev.status !== "live") throw new UserError("This event is closed, so its loot is locked.");
 }
@@ -140,6 +142,7 @@ export async function suggestRosterCharacters(db: Tx, text: string, limit = 25) 
 export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, eventId: number, raw: string, characterName: string, wiki?: WikiLookup, cost?: number | null) {
   const [ev] = await db.select().from(events).where(eq(events.id, eventId));
   if (!ev) throw new UserError("Event not found.");
+  requireDkpEvent(ev, "items");
   if (!canAddLoot(actor.access, actor.discordId, ev)) throw new PermissionError("Only guild applicants and members can record loot.");
   requireLootOpen(guild, actor, ev);
   if (cost != null) {

@@ -3,7 +3,7 @@ import { cache } from "react";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { loadConfig } from "@tn/config";
-import { canCreateEvents, canManageBackups, computeAccess, featureEnabled, levelLabel, viewAsAccess, viewAsOptions, type Access, type Actor, type ViewAsRole } from "@tn/core";
+import { canManageBackups, computeAccess, featureEnabled, levelLabel, viewAsAccess, viewAsOptions, type Access, type Actor, type ViewAsRole } from "@tn/core";
 import { members, withGuild, type GuildContext } from "@tn/db";
 import { auth } from "@/auth";
 import { getGuild } from "./site";
@@ -134,9 +134,3 @@ export async function requireDkpValues(): Promise<Viewer> {
   return v;
 }
 
-/** Officers and Recruiters, with the events feature on for them. */
-export async function requireEventCreator(): Promise<Viewer> {
-  const v = await requireEvents();
-  if (!canCreateEvents(v.access)) redirect("/schedule");
-  return v;
-}

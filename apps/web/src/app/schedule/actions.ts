@@ -32,7 +32,7 @@ import {
 import { runAction, str, type ActionState } from "@/lib/action";
 import { readCap, readCustomRoles, readMinLevel, readReminder, readGroupOverrides, readMobId, readRoleSlots } from "@/lib/event-form";
 import { scoped } from "@/lib/site";
-import { requireEventCreator, requireEvents } from "@/lib/viewer";
+import { requireEvents } from "@/lib/viewer";
 
 /** Reads the form. Date and time are the person's local time, in the zone their browser sends as "tz". */
 function readEvent(fd: FormData, guildTimezone: string): EventInput {
@@ -69,26 +69,29 @@ async function readImage(fd: FormData, actor: Parameters<typeof saveEventImage>[
 
 export async function createEventAction(_: ActionState, fd: FormData): Promise<ActionState> {
   let id: number | undefined;
+  let overlapped = 0;
   const result = await runAction(async () => {
-    const v = await requireEventCreator();
+    const v = await requireEvents();
     const input = readEvent(fd, v.guild.timezone);
     const imageId = (await readImage(fd, v.actor)) ?? null;
     const ev = await scoped((db) => createEvent(db, v.actor, v.guild, { ...input, imageId }));
     id = ev.id;
+    overlapped = ev.overlapped.length;
     return "Event created.";
   }, ["/schedule"]);
-  if (id) redirect(`/schedule/${id}?created=1`);
+  if (id) redirect(`/schedule/${id}?created=1${overlapped ? `&overlapped=${overlapped}` : ""}`);
   return result;
 }
 
 export async function updateEventAction(_: ActionState, fd: FormData): Promise<ActionState> {
   return runAction(async () => {
-    const v = await requireEventCreator();
+    const v = await requireEvents();
     const id = Number(str(fd, "id"));
     const input = readEvent(fd, v.guild.timezone);
     const imageId = await readImage(fd, v.actor);
-    await scoped((db) => updateEvent(db, v.actor, v.guild, id, { ...input, imageId }, fd.get("applyToSeries") === "on"));
-    return "Saved. The Discord panel updates within a minute.";
+    const r = await scoped((db) => updateEvent(db, v.actor, v.guild, id, { ...input, imageId }, fd.get("applyToSeries") === "on"));
+    const n = r.overlapped.length;
+    return `Saved. The Discord panel updates within a minute.${n ? ` This raid now overlaps ${n === 1 ? `the no-DKP event ${r.overlapped[0]!.title}` : `${n} no-DKP events`}; the bot tells ${n === 1 ? "its creator" : "their creators"}.` : ""}`;
   }, ["/schedule"]);
 }
 
@@ -96,7 +99,7 @@ export async function eventOpAction(_: ActionState, fd: FormData): Promise<Actio
   return runAction(async () => {
     const id = Number(str(fd, "id"));
     const op = str(fd, "op");
-    const v = await requireEventCreator();
+    const v = await requireEvents();
     if (op === "delete") {
       const r = await scoped((db) => deleteEvent(db, v.actor, v.guild, id));
       redirect(`/schedule?deleted=${r.next ? "week" : "1"}`);

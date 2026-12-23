@@ -43,7 +43,7 @@ import {
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
-import { canEditEvent, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, timedTickCount, TOD_IDX, type EventRow, channelName } from "./events";
+import { canEditEvent, requireDkpEvent, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, timedTickCount, TOD_IDX, type EventRow, channelName } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
@@ -480,6 +480,7 @@ async function raidMobByName(db: Tx, name: string) {
  */
 export async function recordKill(db: Tx, actor: Actor, guild: GuildLike, ev: EventRow, mobName?: string | null) {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
+  requireDkpEvent(ev, "kills");
   if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can record a kill.");
   if (ev.status !== "live") throw new UserError(ev.status === "scheduled" ? "Kills can be recorded once the event has started." : "This event is closed, so kills can't be added.");
   let mobId = ev.mobId;
@@ -966,6 +967,7 @@ export async function setCheckBonus(db: Tx, actor: Actor, guild: GuildLike, even
     const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
     if (!ev || ev.status === "cancelled") throw new UserError("That event was deleted.");
     if (ev.status === "archived") throw new UserError("That event is archived; its awards are final.");
+    requireDkpEvent(ev, "bonuses");
     const checks = await bonusChecks(tx, ev);
     // The dropdown sends a key; a typed label ("Hour 2") works too.
     const typed = check.trim().toLowerCase();
@@ -1307,6 +1309,7 @@ export async function adjustDkp(db: Tx, actor: Actor, guild: GuildLike, name: st
 export async function adjustForEvent(db: Tx, actor: Actor, guild: GuildLike & { timezone: string }, eventId: number, memberIds: string[], amount: number) {
   const [ev] = await db.select().from(events).where(eq(events.id, eventId));
   if (!ev || ev.status === "cancelled") throw new UserError("Event not found.");
+  requireDkpEvent(ev, "awards");
   const who = [...new Set(memberIds)];
   if (!who.length) throw new UserError("Pick who gets it.");
   const why = channelName(ev, guild.timezone);
@@ -1319,8 +1322,8 @@ export async function adjustForEvent(db: Tx, actor: Actor, guild: GuildLike & { 
 
 export const ATTENDANCE_DAYS = 30;
 
-/** Events that count toward attendance: held ones, leaving out test events. */
-const isHeld = () => and(inArray(events.status, ["live", "closed", "archived"]), eq(events.testMode, false));
+/** Events that count toward attendance: held ones that award DKP, leaving out test events. Events that don't award DKP never count, in the attended number or the total (Dustin, 2026-12-23). */
+const isHeld = () => and(inArray(events.status, ["live", "closed", "archived"]), eq(events.testMode, false), eq(events.awardsDkp, true));
 const attendanceSince = (now: Date) => new Date(now.getTime() - ATTENDANCE_DAYS * 86_400_000);
 const attendancePercent = (attended: number, total: number) => (total ? Math.round((attended / total) * 100) : null);
 

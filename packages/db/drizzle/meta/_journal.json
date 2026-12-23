@@ -239,6 +239,13 @@
       "when": 1797981170633,
       "tag": "0033_welcome_test",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798038869408,
+      "tag": "0034_no_dkp_events",
+      "breakpoints": true
     }
   ]
 }

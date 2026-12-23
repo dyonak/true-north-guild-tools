@@ -48,7 +48,7 @@ async function openMobEvent(db: Tx, mobId: number): Promise<EventRow | undefined
   const [ev] = await db
     .select()
     .from(events)
-    .where(and(eq(events.mobId, mobId), inArray(events.status, ["live", "closed"])))
+    .where(and(eq(events.mobId, mobId), eq(events.awardsDkp, true), inArray(events.status, ["live", "closed"])))
     .orderBy(desc(events.startAt))
     .limit(1);
   return ev;
