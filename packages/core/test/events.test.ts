@@ -302,6 +302,18 @@ describe("events", () => {
     expect(await endAfter(13, 760)).toBeNull(); // Hour 12 was the last
   });
 
+  it("takes no final check on a batphone's single-target raid, unless it was retyped", async () => {
+    await db.insert(mobs).values({ name: "Lord Ga'Duuz" });
+    for (const retype of [false, true]) {
+      const ev = (await popMob(db, officer, guild, "Lord Ga'Duuz", true)).event!;
+      await startEvent(db, ev.id, TZ);
+      await recordTick(db, ev.id, 0, [A], 1);
+      if (retype) await db.update(events).set({ templateId: null }).where(eq(events.id, ev.id));
+      const r = await controlRaid(db, officer, guild, ev.id, "end", new Date(ev.startAt.getTime() + 45 * 60_000));
+      expect(r.final?.label ?? null).toBe(retype ? "Hour 1" : null);
+    }
+  });
+
   it("deletes an event before or after it starts, but not once archived", async () => {
     const ev = await createEvent(db, recruiter, guild, input());
     await setSignup(db, a, guild, ev.id, "going", chars.annWar!);

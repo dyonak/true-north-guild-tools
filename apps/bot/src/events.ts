@@ -65,6 +65,7 @@ import {
   signupsOpen,
   controlRaid,
   FINAL_CHECK_MINUTES,
+  takesFinalCheck,
   nextCheck,
   requireRaidControl,
   startEvent,
@@ -817,9 +818,10 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
   if (interaction.isButton() && action === "stop") {
     // Can't be undone, so ask first.
     requireRaidControl(actor, ctx.guild, ev);
+    const final = await ctx.run((db) => takesFinalCheck(db, ev));
     await interaction.reply({
       ...ephemeral,
-      content: `Stop **${ev.title}** for good? It can't be restarted. If the last attendance was over ${FINAL_CHECK_MINUTES} minutes ago, a final one is taken from voice right away. To take a break, use Pause Event instead.`,
+      content: `Stop **${ev.title}** for good? It can't be restarted.${final ? ` If the last attendance was over ${FINAL_CHECK_MINUTES} minutes ago, a final one is taken from voice right away.` : ""} To take a break, use Pause Event instead.`,
       components: [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(ID.stopConfirmed(eventId)).setLabel("Yes, stop it").setStyle(ButtonStyle.Danger))],
     });
     return;

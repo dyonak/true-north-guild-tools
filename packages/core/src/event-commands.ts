@@ -6,6 +6,7 @@ import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { canEditEvent, finalCheckIdx, listTicks, nextCheck, tickLabel, timedTickCount, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
+import { POP_EVENT_TYPE } from "./pop";
 import { formatSpan } from "./timers";
 
 type GuildLike = { settings: Pick<GuildSettings, "features"> };
@@ -38,11 +39,18 @@ export function requireRaidControl(actor: Actor, guild: GuildLike, ev: EventRow)
   if (ev.endedAt) throw new UserError("This raid was already ended.");
 }
 
+/** Single-target raids (what a batphone opens) have no hourly DKP, so they get no final check (Dustin, 2026-12-23). One retyped to an hourly raid does. */
+export async function takesFinalCheck(db: Tx, ev: Pick<EventRow, "templateId">) {
+  if (!ev.templateId) return true;
+  const [type] = await db.select({ name: eventTemplates.name }).from(eventTemplates).where(eq(eventTemplates.id, ev.templateId));
+  return type?.name.toLowerCase() !== POP_EVENT_TYPE.toLowerCase();
+}
+
 /**
  * Pauses, resumes or ends a running event's hourly checks. While paused its
  * clock stands still: pause 21 minutes in, resume any time later, and the next
  * check comes 39 minutes after that. Ending stops the checks for good, after
- * one final hourly check if the last one was over 30 minutes ago; items and
+ * one final hourly check if the last one was over 30 minutes ago (not on single-target raids); items and
  * attendance fixes stay open until the event closes as usual.
  */
 export async function controlRaid(db: Tx, actor: Actor, guild: GuildLike, eventId: number, op: "pause" | "resume" | "end", now = new Date()) {
@@ -55,7 +63,7 @@ export async function controlRaid(db: Tx, actor: Actor, guild: GuildLike, eventI
     if (op === "pause" && ev.checksPausedAt) throw new UserError("This raid is already paused.");
     if (op === "pause" && !nextCheck(ev, tickCount, now)) throw new UserError("All of this raid's hourly checks are already taken.");
     if (op === "resume" && !ev.checksPausedAt) throw new UserError("This raid isn't paused.");
-    const finalIdx = op === "end" ? finalCheckIdx(ev, tickCount, now) : null;
+    const finalIdx = op === "end" && (await takesFinalCheck(tx, ev)) ? finalCheckIdx(ev, tickCount, now) : null;
     const pausedFor = ev.checksPausedAt ? Math.max(0, now.getTime() - ev.checksPausedAt.getTime()) : 0;
     const [row] = await tx
       .update(events)
