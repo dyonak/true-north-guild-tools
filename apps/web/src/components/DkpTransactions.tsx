@@ -31,6 +31,7 @@ const SOURCE: Record<TransactionSource, string> = {
   tracking: "Tracking",
   officer: "Officer",
   correction: "Correction",
+  decay: "Decay",
 };
 
 /** "5 days until this DKP is processed". */

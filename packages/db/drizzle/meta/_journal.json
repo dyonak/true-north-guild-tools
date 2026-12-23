@@ -246,6 +246,13 @@
       "when": 1798038869408,
       "tag": "0034_no_dkp_events",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798045628610,
+      "tag": "0035_dkp_decay",
+      "breakpoints": true
     }
   ]
 }

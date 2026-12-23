@@ -63,6 +63,47 @@ const featuresSchema = z
 export const DKP_SPENDING = ["pooled", "character"] as const;
 export type DkpSpending = (typeof DKP_SPENDING)[number];
 
+export const DKP_DECAY_PERIODS = ["weekly", "monthly"] as const;
+export type DkpDecayPeriod = (typeof DKP_DECAY_PERIODS)[number];
+export const DKP_DECAY_UNITS = ["weeks", "months"] as const;
+export type DkpDecayUnit = (typeof DKP_DECAY_UNITS)[number];
+/** The longest stretch of recently earned DKP that can be protected, in weeks or months. */
+export const DKP_DECAY_PROTECT_MAX = 104;
+/** The highest decay floor. */
+export const DKP_DECAY_FLOOR_MAX = 100_000;
+
+/**
+ * DKP decay: at the end of every week or month each balance loses a percent
+ * of itself. Off by default.
+ */
+const dkpDecaySchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    /** How often it happens: at the start of each Monday, or of the 1st of each month, guild time. */
+    period: z.enum(DKP_DECAY_PERIODS).default("monthly"),
+    /** Percent taken each time, up to two decimals. */
+    percent: z
+      .number()
+      .gt(0)
+      .max(100)
+      .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6, "use at most two decimals")
+      .default(5),
+    /** Leave DKP earned within the last protectLength weeks or months alone. */
+    protectRecent: z.boolean().default(false),
+    protectLength: z.number().int().min(1).max(DKP_DECAY_PROTECT_MAX).default(3),
+    protectUnit: z.enum(DKP_DECAY_UNITS).default("months"),
+    /** Balances at or below the floor don't decay, and decay never takes one below it. */
+    floorEnabled: z.boolean().default(false),
+    floor: z.number().int().min(0).max(DKP_DECAY_FLOOR_MAX).default(100),
+    /**
+     * When decay was turned on (or its period last changed). Only weeks or
+     * months that end after this decay. Set by the server, never by the form.
+     */
+    since: z.iso.datetime().optional(),
+  })
+  .prefault({});
+export type DkpDecaySettings = z.infer<typeof dkpDecaySchema>;
+
 const dkpOptionsSchema = z
   .object({
     /**
@@ -71,6 +112,7 @@ const dkpOptionsSchema = z
      * each character spends only what it earned.
      */
     spending: z.enum(DKP_SPENDING).default("pooled"),
+    decay: dkpDecaySchema,
   })
   .prefault({});
 
