@@ -4,8 +4,9 @@ import { events, eventTemplates, eventTicks, mobs, type Tx } from "@tn/db";
 import type { Access } from "./access";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import { canEditEvent, finalCheckIdx, listTicks, nextCheck, tickLabel, timedTickCount, type EventRow } from "./events";
+import { canEditEvent, requireDkpEvent, finalCheckIdx, listTicks, nextCheck, tickLabel, timedTickCount, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
+import { canCreateEventType } from "./event-taxonomy";
 import { POP_EVENT_TYPE } from "./pop";
 import { formatSpan } from "./timers";
 
@@ -33,6 +34,7 @@ function canRunEvent(actor: Actor, ev: EventRow) {
 /** Refuses anyone who can't pause or end the event, and events that aren't running. */
 export function requireRaidControl(actor: Actor, guild: GuildLike, ev: EventRow) {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
+  requireDkpEvent(ev, "attendance to pause or end");
   if (!canRunEvent(actor, ev)) throw new PermissionError("Only officers or the event's creator can pause, resume or end it.");
   if (ev.status === "scheduled") throw new UserError("This event hasn't started yet.");
   if (ev.status !== "live") throw new UserError("This event is already closed.");
@@ -108,6 +110,9 @@ export async function changeEventType(db: Tx, actor: Actor, guild: GuildLike, ev
     .limit(1);
   if (!type) throw new UserError(`There's no event type called ${typeName.trim()}. Officers add event types in Admin > Taxonomy.`);
   if (type.id === ev.templateId) throw new UserError(`It's already a ${type.name}.`);
+  // Fixed when the event is made: its channel name, voice attendance and Discord event hang on it.
+  if (type.awardsDkp !== ev.awardsDkp) throw new UserError(ev.awardsDkp ? `${type.name} events don't award DKP, and this event does. Pick a type that awards DKP.` : `${type.name} events award DKP, and this event doesn't. Pick a type that doesn't award DKP.`);
+  if (!ev.awardsDkp && !canCreateEventType(actor.access, type)) throw new PermissionError(`Your role can't create ${type.name} events.`);
   if (type.requiresMob && !ev.mobId) throw new UserError(`${type.name} events need a mob, and this one has none. Set the mob on the web first.`);
   if (!type.requiresMob && !type.mobSpecific && ev.mobId) throw new UserError(`${type.name} events don't have a mob, and this one does. Clear the mob on the web first.`);
   const [before] = ev.templateId ? await db.select({ name: eventTemplates.name }).from(eventTemplates).where(eq(eventTemplates.id, ev.templateId)) : [];

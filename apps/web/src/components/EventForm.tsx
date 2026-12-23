@@ -1,7 +1,7 @@
-import { mobLinkOf, type ClassGroup, type EventType, type Mob, type RoleSlot } from "@tn/core";
+import { mobLinkOf, RAID_CONFLICT_AFTER_MINUTES, RAID_CONFLICT_BEFORE_MINUTES, type ClassGroup, type EventType, type Mob, type RoleSlot } from "@tn/core";
 import { TypeMobFields } from "./TypeMobFields";
-import { ActionForm, Submit, type ActionState } from "./ActionForm";
-import { LocalDateTimeFields } from "./LocalTime";
+import { ActionForm, type ActionState } from "./ActionForm";
+import { DkpOnly, DraftDateTime, DraftSubmit, EventDraftProvider, RaidConflictWarning, type DraftGroupEvent, type DraftRaid } from "./EventDraft";
 import { EventRoles, type CustomRoleValue } from "./RoleBoard";
 
 export interface EventFormValues {
@@ -36,10 +36,20 @@ export function EventForm({
   inSeries = false,
   started = false,
   defaultReminder,
+  allowNone,
+  raids,
+  groupEvents,
 }: {
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   values: EventFormValues;
+  /** The event types this person may pick (see eventFormChoices): never one they'd be refused. */
   types: EventType[];
+  /** Whether "(none)" is offered as the event type. */
+  allowNone: boolean;
+  /** DKP raids coming up, which no-DKP events must keep clear of. */
+  raids: DraftRaid[];
+  /** No-DKP events coming up, which a DKP raid is warned about. */
+  groupEvents: DraftGroupEvent[];
   mobs: Pick<Mob, "id" | "name" | "active">[];
   groups: ClassGroup[];
   classList: { id: number; name: string; groupId?: number | null }[];
@@ -50,16 +60,21 @@ export function EventForm({
   /** The server's reminder setting, in minutes. */
   defaultReminder: number;
 }) {
+  // With no "(none)" to fall back on, a new event starts on the first type they can create.
+  const typeId = values.typeId ?? (allowNone ? null : (types[0]?.id ?? null));
+  const window = { beforeMinutes: RAID_CONFLICT_BEFORE_MINUTES, afterMinutes: RAID_CONFLICT_AFTER_MINUTES };
   return (
     <ActionForm action={action} keepValues>
+      <EventDraftProvider types={types.map((t) => ({ id: t.id, dkp: t.awardsDkp }))} typeId={typeId} originalStart={mode === "edit" ? values.startAt : null} raids={raids} groupEvents={groupEvents} {...window}>
       {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
       <div className="panel">
         <div className="row">
           <TypeMobFields
-            types={types.map((t) => ({ id: t.id, name: t.name, active: t.active, link: mobLinkOf(t) }))}
+            types={types.map((t) => ({ id: t.id, name: t.name, active: t.active, link: mobLinkOf(t), dkp: t.awardsDkp }))}
             mobs={mobs.map((m) => ({ id: m.id, name: m.name, active: m.active }))}
-            typeId={values.typeId}
+            typeId={typeId}
             mobId={values.mobId ?? null}
+            allowNone={allowNone}
           >
             <label className="grow">
               Title
@@ -73,7 +88,8 @@ export function EventForm({
           </TypeMobFields>
         </div>
         <div className="row">
-          <LocalDateTimeFields startAt={values.startAt} readOnly={started} />
+          <DraftDateTime startAt={values.startAt} readOnly={started} />
+          <DkpOnly>
           <label>
             Voice channel (for attendance)
             {voiceChannels ? (
@@ -96,6 +112,7 @@ export function EventForm({
               />
             )}
           </label>
+          </DkpOnly>
           <label title="Minutes before the start to ping everyone Going or Tentative. Blank = the server's setting; 0 = no reminder.">
             Reminder (minutes before)
             <input
@@ -113,6 +130,17 @@ export function EventForm({
             </label>
           ) : null}
         </div>
+        <RaidConflictWarning {...window} />
+        <DkpOnly
+          otherwise={
+            <p className="muted small">
+              This event type doesn&apos;t award DKP: it&apos;s a signup list for a group. It gets a channel but no voice channel, attendance, items or
+              Discord event, and the channel is removed a day after it starts.
+            </p>
+          }
+        >
+          {null}
+        </DkpOnly>
         <label>
           Description
           <textarea
@@ -122,6 +150,7 @@ export function EventForm({
             maxLength={1500}
           />
         </label>
+        <DkpOnly>
         <div className="row">
           {values.imageId ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -149,6 +178,7 @@ export function EventForm({
           The image is the cover of the event&apos;s Discord event. PNG, JPEG,
           GIF, or WebP up to 4 MB; Discord shows it at 800×320.
         </p>
+        </DkpOnly>
         <div className="row">
           <label>
             Minimum level
@@ -206,7 +236,7 @@ export function EventForm({
       </div>
 
       <div className="row">
-        <Submit>{mode === "create" ? "Create event" : "Save changes"}</Submit>
+        <DraftSubmit>{mode === "create" ? "Create event" : "Save changes"}</DraftSubmit>
         {inSeries ? (
           <label className="check">
             <input type="checkbox" name="applyToSeries" /> Also change future
@@ -214,6 +244,7 @@ export function EventForm({
           </label>
         ) : null}
       </div>
+      </EventDraftProvider>
     </ActionForm>
   );
 }

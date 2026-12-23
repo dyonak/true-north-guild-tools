@@ -3,6 +3,17 @@ import { eq } from "drizzle-orm";
 import { characters, classes, classGroups, eventLoot, eventSignups, events, eventTicks, eventTemplates, items, members, mobs, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
+  saveEventType,
+  channelName,
+  archiveTime,
+  wantsDiscordEvent,
+  recordKill,
+  setCheckBonus,
+  loadTimerBoard,
+  creatableEventTypes,
+  listEventTypes,
+  conflictingRaid,
+  raidWindow,
   addZonedDays,
   inferTod,
   popMob,
@@ -90,8 +101,15 @@ function input(over: Partial<EventInput> = {}): EventInput {
   };
 }
 
+/** An event of a type recruiters may create (existing types and events with no type are for officers). */
+let recruiterTypeId = 0;
+function rInput(over: Partial<EventInput> = {}): EventInput {
+  return input({ typeId: recruiterTypeId, ...over });
+}
+
 beforeEach(async () => {
   db = await setupDb();
+  recruiterTypeId = (await saveEventType(db, officer, null, { name: "Recruiter Raid", createLevel: "recruiter" })).id;
   for (const [id, name] of [
     [OFFICER, "Olive"],
     [RECRUITER, "Rae"],
@@ -131,8 +149,10 @@ describe("class groups", () => {
 
 describe("events", () => {
   it("only lets officers and recruiters create, and respects the feature switch", async () => {
-    await expect(createEvent(db, a, guild, input())).rejects.toThrow(/officers and recruiters/);
-    expect((await createEvent(db, recruiter, guild, input())).id).toBeGreaterThan(0);
+    await expect(createEvent(db, a, guild, input())).rejects.toThrow(/Only officers can create an event with no event type/);
+    await expect(createEvent(db, recruiter, guild, input())).rejects.toThrow(/Only officers/);
+    await expect(createEvent(db, a, guild, rInput())).rejects.toThrow(/can't create Recruiter Raid events/);
+    expect((await createEvent(db, recruiter, guild, rInput())).id).toBeGreaterThan(0);
     await expect(createEvent(db, officer, adminsOnly, input())).rejects.toThrow(/aren't turned on/);
     const admin = actorFor(ADMIN, []);
     const ev = await createEvent(db, admin, adminsOnly, input());
@@ -244,7 +264,7 @@ describe("events", () => {
   });
 
   it("closes only on its own once live; signups stop at the start but attendance stays editable", async () => {
-    const ev = await createEvent(db, recruiter, guild, input());
+    const ev = await createEvent(db, recruiter, guild, rInput());
     await autoCloseEvent(db, ev.id);
     expect((await getEvent(db, ev.id))!.status).toBe("scheduled");
     await startEvent(db, ev.id, TZ);
@@ -256,7 +276,7 @@ describe("events", () => {
   });
 
   it("lets officers and the creator pause, resume and end a running raid", async () => {
-    const ev = await createEvent(db, recruiter, guild, input());
+    const ev = await createEvent(db, recruiter, guild, rInput());
     await expect(controlRaid(db, officer, guild, ev.id, "pause")).rejects.toThrow(/hasn't started/);
     await startEvent(db, ev.id, TZ);
     await recordTick(db, ev.id, 0, [A], 1);
@@ -315,7 +335,7 @@ describe("events", () => {
   });
 
   it("deletes an event before or after it starts, but not once archived", async () => {
-    const ev = await createEvent(db, recruiter, guild, input());
+    const ev = await createEvent(db, recruiter, guild, rInput());
     await setSignup(db, a, guild, ev.id, "going", chars.annWar!);
     await startEvent(db, ev.id, TZ);
     const t0 = (await recordTick(db, ev.id, 0, [A], 1))!;
@@ -333,7 +353,7 @@ describe("events", () => {
   });
 
   it("lets officers and the event's creator edit it, and nobody else", async () => {
-    const ev = await createEvent(db, recruiter, guild, input());
+    const ev = await createEvent(db, recruiter, guild, rInput());
     const otherRecruiter = actorFor("300000000000000009", ["recruiter"], "Rex");
     expect(canEditEvent(officer.access, OFFICER, ev)).toBe(true);
     expect(canEditEvent(recruiter.access, RECRUITER, ev)).toBe(true);
@@ -342,7 +362,7 @@ describe("events", () => {
     expect(canEditEvent(actorFor(ADMIN, []).access, ADMIN, ev)).toBe(true);
     await expect(updateEvent(db, otherRecruiter, guild, ev.id, input({ title: "Hijack" }))).rejects.toThrow(/officers or the event's creator/);
     await expect(deleteEvent(db, otherRecruiter, guild, ev.id)).rejects.toThrow(/officers or the event's creator/);
-    await updateEvent(db, recruiter, guild, ev.id, input({ title: "Renamed" }));
+    await updateEvent(db, recruiter, guild, ev.id, rInput({ title: "Renamed" }));
     expect((await getEvent(db, ev.id))!.title).toBe("Renamed");
     await updateEvent(db, officer, guild, ev.id, input({ title: "Officer edit" }));
     expect((await getEvent(db, ev.id))!.title).toBe("Officer edit");
@@ -374,7 +394,7 @@ describe("events", () => {
   });
 
   it("records items with the winner while active, and locks them once closed", async () => {
-    const ev = await createEvent(db, recruiter, guild, input());
+    const ev = await createEvent(db, recruiter, guild, rInput());
     await db.insert(items).values({ name: "Robe of Shifting Sand", wikiUrl: "https://monstersandmemories.wiki/items/robe-of-shifting-sand" });
     await expect(addEventLoot(db, recruiter, guild, ev.id, "Robe of Shifting Sand", "Annclr")).rejects.toThrow(/once the event has started/);
     await startEvent(db, ev.id, TZ);
@@ -762,5 +782,120 @@ describe("class group table", () => {
   it("is isolated per guild", async () => {
     const rows = await db.select().from(classGroups);
     expect(rows.every((r) => r.guildId === 1)).toBe(true);
+  });
+});
+
+
+describe("events that don't award DKP", () => {
+  const applicant = actorFor("300000000000000010", ["applicant"], "Abe");
+  const at = (h: number) => new Date(Date.now() + h * 3600_000);
+  let groupType = 0;
+  beforeEach(async () => {
+    groupType = (await saveEventType(db, officer, null, { name: "Group Content", awardsDkp: false, createLevel: "member" })).id;
+  });
+  const group = (over: Partial<EventInput> = {}) => input({ typeId: groupType, title: "Crypt Group", ...over });
+
+  it("defaults event types to Officer and awarding DKP, and offers each person only the types their role can create", async () => {
+    const raid = await saveEventType(db, officer, null, { name: "Big Raid" });
+    expect(raid.awardsDkp).toBe(true);
+    expect(raid.createLevel).toBe("officer");
+    const types = await listEventTypes(db);
+    const names = (who: typeof a) => creatableEventTypes(who.access, types).map((t) => t.name).sort();
+    expect(names(applicant)).toEqual([]);
+    expect(names(a)).toEqual(["Group Content"]);
+    expect(names(recruiter)).toEqual(["Group Content", "Recruiter Raid"]);
+    expect(names(officer)).toEqual(types.map((t) => t.name).sort());
+    // Enforced on the server too, not only in the dropdown.
+    await expect(createEvent(db, applicant, guild, group())).rejects.toThrow(/can't create Group Content events/);
+    await expect(createEvent(db, a, guild, input({ typeId: raid.id }))).rejects.toThrow(/can't create Big Raid events/);
+  });
+
+  it("makes a signup-only event: nodkp channel name, no voice, no Discord event, gone a day after it starts", async () => {
+    const ev = await createEvent(db, a, guild, group({ voiceChannelId: "400000000000000001", startAt: new Date("2030-12-20T20:00:00Z") }));
+    expect(ev.awardsDkp).toBe(false);
+    expect(ev.voiceChannelId).toBeNull();
+    expect(channelName(ev, TZ)).toBe("dec-20-nodkp-crypt-group");
+    expect(wantsDiscordEvent(ev, guild.settings)).toBe(false);
+    expect(archiveTime(ev, guild.settings).getTime()).toBe(ev.startAt.getTime() + 24 * 3600_000);
+    // Its creator edits it; other members don't.
+    await updateEvent(db, a, guild, ev.id, group({ title: "Crypt Run", startAt: ev.startAt }));
+    await expect(updateEvent(db, b, guild, ev.id, group({ startAt: ev.startAt }))).rejects.toThrow(/officers or the event's creator/);
+    // Signups work as usual.
+    expect((await setSignup(db, b, guild, ev.id, "going", chars.boDruid!)).status).toBe("going");
+
+    // Once running the bot takes no attendance and never closes it; it only archives it.
+    const withChannel = { ...(await getEvent(db, ev.id))!, channelId: "1", panelMessageId: "2", threadId: "3", panelDirtyAt: null, status: "live" as const };
+    const settings = guild.settings;
+    expect(nextEventStep(withChannel, settings, 0, new Date(ev.startAt.getTime() + 60_000))).toBeNull();
+    expect(nextEventStep(withChannel, settings, 0, new Date(ev.startAt.getTime() + 23 * 3600_000))).toBeNull();
+    expect(nextEventStep(withChannel, settings, 0, new Date(ev.startAt.getTime() + 24 * 3600_000))).toEqual({ kind: "archive" });
+  });
+
+  it("refuses attendance, items, kills, bonuses and raid controls", async () => {
+    const ev = await createEvent(db, a, guild, group());
+    await startEvent(db, ev.id, TZ);
+    const live = (await getEvent(db, ev.id))!;
+    await expect(addEventLoot(db, officer, guild, ev.id, "Robe of Shifting Sand", "Annclr")).rejects.toThrow(/doesn't award DKP/);
+    await expect(recordKill(db, officer, guild, live)).rejects.toThrow(/doesn't award DKP/);
+    await expect(controlRaid(db, officer, guild, ev.id, "end")).rejects.toThrow(/doesn't award DKP/);
+    await expect(setTickAttendance(db, a, guild, ev.id, A, [])).rejects.toThrow(/doesn't award DKP/);
+    const dkpOn = { ...guild, settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }) };
+    await expect(setCheckBonus(db, officer, dkpOn, ev.id, "all", { kind: "flat", value: 5 })).rejects.toThrow(/doesn't award DKP/);
+  });
+
+  it("can't change between a type that awards DKP and one that doesn't", async () => {
+    const ev = await createEvent(db, a, guild, group());
+    await expect(updateEvent(db, officer, guild, ev.id, input({ startAt: ev.startAt }))).rejects.toThrow(/can't change to an event type that does/);
+    await expect(changeEventType(db, officer, guild, ev, "Recruiter Raid")).rejects.toThrow(/award DKP, and this event doesn't/);
+    const raid = await createEvent(db, officer, guild, input({ startAt: at(30) }));
+    await expect(updateEvent(db, officer, guild, raid.id, group({ startAt: raid.startAt }))).rejects.toThrow(/can't change to an event type that doesn't/);
+  });
+
+  it("blocks a no-DKP event from 30 minutes before a DKP raid until 4 hours after it starts", async () => {
+    const raid = await createEvent(db, officer, guild, input({ title: "Sunday Raid", startAt: at(48) }));
+    const min = (m: number) => new Date(raid.startAt.getTime() + m * 60_000);
+    await expect(createEvent(db, a, guild, group({ startAt: min(-30) }))).rejects.toThrow(/conflicts with the DKP raid Sunday Raid/);
+    await expect(createEvent(db, a, guild, group({ startAt: min(0) }))).rejects.toThrow(/conflicts/);
+    await expect(createEvent(db, a, guild, group({ startAt: min(240) }))).rejects.toThrow(/conflicts/);
+    const before = await createEvent(db, a, guild, group({ startAt: min(-31) }));
+    const after = await createEvent(db, a, guild, group({ startAt: min(241) }));
+    // Moving one into the window is refused too; other edits of it aren't.
+    await expect(updateEvent(db, a, guild, after.id, group({ startAt: min(60) }))).rejects.toThrow(/conflicts/);
+    await updateEvent(db, a, guild, before.id, group({ title: "Renamed", startAt: before.startAt }));
+    // A weekly one is checked for its coming weeks.
+    const later = await createEvent(db, officer, guild, input({ title: "Later Raid", startAt: at(240) }));
+    await expect(createEvent(db, a, guild, group({ startAt: addZonedDays(later.startAt, -7, TZ), repeatWeekly: true }))).rejects.toThrow(/One of its weeks conflicts with the DKP raid Later Raid/);
+    // The pure check the form uses.
+    expect(conflictingRaid(min(10), [raidWindow(raid)])?.title).toBe("Sunday Raid");
+    expect(conflictingRaid(min(-45), [raidWindow(raid)])).toBeUndefined();
+  });
+
+  it("counts the coming weeks of a weekly DKP raid", async () => {
+    const raid = await createEvent(db, officer, guild, input({ title: "Weekly Raid", startAt: at(24), repeatWeekly: true }));
+    const nextWeek = addZonedDays(raid.startAt, 7, TZ);
+    await expect(createEvent(db, a, guild, group({ startAt: new Date(nextWeek.getTime() + 3600_000) }))).rejects.toThrow(/conflicts with the DKP raid Weekly Raid/);
+    expect((await createEvent(db, a, guild, group({ startAt: new Date(nextWeek.getTime() + 5 * 3600_000) }))).id).toBeGreaterThan(0);
+  });
+
+  it("lets a DKP raid be scheduled over a no-DKP event, and marks that event so its creator is told", async () => {
+    const ev = await createEvent(db, a, guild, group({ startAt: at(50) }));
+    const raid = await createEvent(db, officer, guild, input({ title: "Sunday Raid", startAt: at(49) }));
+    expect(raid.overlapped.map((o) => o.id)).toEqual([ev.id]);
+    const flagged = (await getEvent(db, ev.id))!;
+    expect(flagged.raidConflict).toEqual({ title: "Sunday Raid", startAt: raid.startAt.toISOString() });
+    // The bot tells the creator once the event has its channel.
+    const ready = { ...flagged, channelId: "1", panelMessageId: "2", threadId: "3", panelDirtyAt: null };
+    expect(nextEventStep(ready, guild.settings, 0, new Date())).toEqual({ kind: "raid_conflict" });
+    // A raid that isn't near it marks nothing.
+    expect((await createEvent(db, officer, guild, input({ startAt: at(100) }))).overlapped).toEqual([]);
+    // Moving the event clear of the raid drops the note.
+    await updateEvent(db, a, guild, ev.id, group({ startAt: at(60) }));
+    expect((await getEvent(db, ev.id))!.raidConflict).toBeNull();
+  });
+
+  it("stays off the Next 7 days board", async () => {
+    await createEvent(db, a, guild, group({ startAt: at(20) }));
+    await createEvent(db, officer, guild, input({ title: "Sunday Raid", startAt: at(40) }));
+    expect((await loadTimerBoard(db)).events.map((e) => e.title)).toEqual(["Sunday Raid"]);
   });
 });

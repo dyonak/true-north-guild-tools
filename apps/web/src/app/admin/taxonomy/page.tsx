@@ -8,6 +8,8 @@ import {
   listCatalog,
   listClassGroups,
   listEventTypes,
+  CREATE_LEVELS,
+  CREATE_LEVEL_LABEL,
   itemsByName,
   listMobs,
   mobDrops,
@@ -314,6 +316,22 @@ function EventTypeForm({ type }: { type?: EventType }) {
           ))}
         </select>
       </label>
+      <div className="row">
+        <label className="check" title="Off: events of this type are signup lists for small group content. No attendance, DKP values, bonuses, items, voice channel or Discord event.">
+          {/* Keyed on the saved value so the box shows it after a save. */}
+          <input key={String(type?.awardsDkp ?? true)} type="checkbox" name="awardsDkp" defaultChecked={type?.awardsDkp ?? true} /> Awards DKP
+        </label>
+        <label>
+          Who can create these events
+          <select key={type?.createLevel ?? "new"} name="createLevel" defaultValue={type?.createLevel ?? "officer"}>
+            {CREATE_LEVELS.map((l) => (
+              <option key={l} value={l}>
+                {CREATE_LEVEL_LABEL[l]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       <Submit className={type ? "secondary small" : undefined}>{type ? "Save" : "Add event type"}</Submit>
     </ActionForm>
   );
@@ -327,7 +345,8 @@ function EventTypesSection({ types }: { types: EventType[] }) {
         <EventTypeForm />
         <p className="muted small">
           Event types are kinds of events, like World Mob Raid, Dungeon Raid, Item Farming, or Guild Meeting. The mob, roles,
-          and signup cap are set on each event when it&apos;s scheduled.
+          and signup cap are set on each event when it&apos;s scheduled. Turn off Awards DKP for small group content: those events are signup
+          lists with a channel named date-nodkp-title, and they can&apos;t be scheduled over a DKP raid.
         </p>
       </div>
       {types.map((t) => (
@@ -335,6 +354,8 @@ function EventTypesSection({ types }: { types: EventType[] }) {
           <summary>
             <strong>{t.name}</strong>
             {!t.active ? <span className="badge">retired</span> : null}
+            {!t.awardsDkp ? <span className="badge nodkp">no DKP</span> : null}
+            <span className="badge">{CREATE_LEVEL_LABEL[t.createLevel].toLowerCase()}</span>
             {mobLinkOf(t) === "required" ? <span className="badge">mob required</span> : mobLinkOf(t) === "optional" ? <span className="badge">mob optional</span> : null}
             {t.description ? <span className="muted small"> · {t.description}</span> : null}
           </summary>

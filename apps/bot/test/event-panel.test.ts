@@ -57,6 +57,15 @@ describe("event channel and panel", () => {
     expect(buttonLabels(renderPanel(view(), ctx, start))).toEqual(["My attendance"]);
   });
 
+  it("gives an event that doesn't award DKP signup buttons only, and nothing once it starts", () => {
+    const before = renderPanel(view({ awardsDkp: false }), ctx, new Date(start.getTime() - 60_000));
+    expect(buttonLabels(before)).toEqual(["Going", "Tentative", "Can't make it"]);
+    expect(before.embeds[0]!.toJSON().description).not.toContain("🔊");
+    const running = renderPanel(view({ awardsDkp: false, status: "live" }), ctx, new Date(start.getTime() + 60_000));
+    expect(buttonLabels(running)).toEqual([]);
+    expect(running.embeds[0]!.toJSON().description).not.toContain("/event item add");
+  });
+
   it("shows the raid controls while it runs", () => {
     const at = (min: number) => new Date(start.getTime() + min * 60_000);
     const panel = (over: Partial<EventView["event"]>, min: number) => renderPanel({ ...view({ status: "live", ...over }), ticks: [{ idx: 0, kind: "tick", label: "On time", attendees: [] }] as unknown as EventView["ticks"] }, ctx, at(min));

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ne, sql } from "drizzle-orm";
-import { canCreateEvents, featureEnabled, canAddLoot, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, projectedOccurrences, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
+import { canCreateAnyEvent, featureEnabled, canAddLoot, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, projectedOccurrences, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
 import { eventSignups } from "@tn/db";
 import { WeekCalendar, type CalendarItem } from "@/components/WeekCalendar";
 import { TimersSection } from "@/components/TimersSection";
@@ -25,7 +25,6 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   // Fetch a little either side: the calendar draws the week in the viewer's own time zone.
   const from = new Date(new Date(`${week}T00:00:00Z`).getTime() - 8 * DAY);
   const to = new Date(new Date(`${week}T00:00:00Z`).getTime() + 9 * DAY);
-  const canCreate = canCreateEvents(viewer.access);
 
   const [rows, counts, types, mobs, groups, discord, upcoming] = await Promise.all([
     scoped((db) => listEventsBetween(db, from, to)),
@@ -42,6 +41,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     discordScheduledEvents(guild, from, to),
     scoped((db) => projectedOccurrences(db, from, to, guild.timezone)),
   ]);
+  const canCreate = canCreateAnyEvent(viewer.access, types);
   const sum = (eventId: number, pick: (c: (typeof counts)[number]) => boolean) => counts.filter((c) => c.eventId === eventId && pick(c)).reduce((a, c) => a + c.n, 0);
   // Test events (made before the switch reached Everyone) are only for officers and Guild Admins.
   const visible = rows.filter((e) => e.status !== "cancelled" && (!e.testMode || viewer.access.isOfficer || viewer.access.isGuildAdmin || viewer.access.isSuperAdmin));
@@ -54,6 +54,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       href: e.channelId ? discordChannelUrl(guild, e.channelId) : null,
       kind: "event" as const,
       started: e.status !== "scheduled",
+      dkp: e.awardsDkp,
+      active: e.status === "live",
       status: STATUS_LABEL[e.status],
       test: e.testMode,
       repeats: !!e.seriesId,
@@ -73,7 +75,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         allowed: r.allowed,
       })),
       editHref: canEditEvent(viewer.access, viewer.discordId, e) && e.status !== "archived" ? `/schedule/${e.id}` : undefined,
-      itemsHref: canAddLoot(viewer.access, viewer.discordId, e) ? `/schedule/${e.id}` : undefined,
+      itemsHref: (e.awardsDkp ? canAddLoot(viewer.access, viewer.discordId, e) : !e.testMode) ? `/schedule/${e.id}` : undefined,
     })),
     // Coming weeks of repeating events: shown here only; each is made for real when the week before starts.
     ...upcoming
@@ -85,6 +87,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         href: null,
         kind: "event" as const,
         upcoming: true,
+        dkp: u.awardsDkp,
         test: u.testMode,
         repeats: true,
         typeName: types.find((t) => t.id === u.typeId)?.name ?? null,

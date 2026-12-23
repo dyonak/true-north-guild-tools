@@ -36,9 +36,25 @@ export function LocalZoneName({ parens = true }: { parens?: boolean }) {
  * Date and time inputs ("date" and "time") in the person's local time, plus the
  * hidden "tz" field. With no startAt, defaults to tomorrow at defaultTime.
  */
-export function LocalDateTimeFields({ startAt, defaultTime = "20:00", readOnly = false }: { startAt: string | null; defaultTime?: string; readOnly?: boolean }) {
+export function LocalDateTimeFields({
+  startAt,
+  defaultTime = "20:00",
+  readOnly = false,
+  onChange,
+}: {
+  startAt: string | null;
+  defaultTime?: string;
+  readOnly?: boolean;
+  /** Told the picked instant (null while incomplete) whenever it changes. */
+  onChange?: (start: Date | null) => void;
+}) {
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
+  useEffect(() => {
+    if (!onChange) return;
+    const d = date && time ? new Date(`${date}T${time}`) : null;
+    onChange(d && !Number.isNaN(d.getTime()) ? d : null);
+  }, [date, time, onChange]);
   // Filled in the browser, since the server doesn't know the person's zone.
   useEffect(() => {
     if (startAt) {

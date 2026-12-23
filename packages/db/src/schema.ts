@@ -650,6 +650,10 @@ export const eventTemplates = pgTable(
     requiresMob: boolean("requires_mob").notNull().default(false),
     /** Can be associated with a specific mob: the type shows under each raid mob in DKP Values > Mob Values. */
     mobSpecific: boolean("mob_specific").notNull().default(false),
+    /** Events of this type take attendance and pay DKP. Off = a plain signup event (small group content): no attendance, items, kills or bonuses. */
+    awardsDkp: boolean("awards_dkp").notNull().default(true),
+    /** Lowest role that may create events of this type: applicant, member, recruiter or officer. */
+    createLevel: text("create_level").$type<"applicant" | "member" | "recruiter" | "officer">().notNull().default("officer"),
     /** Default role slots: [{ groupId, required, allowed }] (allowed null = no limit). */
     roleSlots: jsonb("role_slots").notNull().default([]),
     /** Optional limit on Going signups. */
@@ -744,6 +748,10 @@ export const events = pgTable("events", {
   discordEventStatus: integer("discord_event_status"),
   /** Channel created in the hidden test category (events feature still in testing: Guild Admins only or Officers). */
   testMode: boolean("test_mode").notNull().default(false),
+  /** Copied from the event type when the event is made and fixed from then on. False = a no-DKP signup event: no voice channel, attendance, items, kills, bonuses or Discord event. */
+  awardsDkp: boolean("awards_dkp").notNull().default(true),
+  /** A no-DKP event that a DKP raid was scheduled over: the raid ({ title, startAt }) its creator is still to be told about in the event's channel. */
+  raidConflict: jsonb("raid_conflict").$type<{ title: string; startAt: string } | null>(),
   status: eventStatusEnum("status").notNull().default("scheduled"),
   outcome: eventOutcomeEnum("outcome"),
   lastActivityAt: ts("last_activity_at"),

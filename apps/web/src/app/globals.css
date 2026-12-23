@@ -7,6 +7,9 @@
   --muted: #8b9bab;
   --accent: #5b9bd5;
   --accent-2: #d4a72c;
+  /* Calendar: the current-time line (light blue, so it isn't taken for a DKP raid's gold outline) and the no-DKP purple. */
+  --now: #9ad8ff;
+  --nodkp: #a678e8;
   --danger: #e5534b;
   --ok: #57ab5a;
   color-scheme: dark;
@@ -264,8 +267,8 @@ input.hours { width: 7rem; }
 .week-loading { padding: 2rem; text-align: center; }
 .cal-item.has-edit .cal-time { padding-right: 1.9rem; }
 /* Current time: thin gold line across the week, time bubble in the hour gutter. */
-.cal-now { position: absolute; left: 3.5rem; right: 0; height: 0; border-top: 2px solid var(--accent-2); z-index: 3; pointer-events: none; }
-.cal-now-time { position: absolute; right: 100%; top: 0; transform: translateY(-50%); margin-right: 2px; background: var(--accent-2); color: #10161d; font-size: 0.7rem; font-weight: 700; line-height: 1; padding: 0.2rem 0.35rem; border-radius: 999px; white-space: nowrap; }
+.cal-now { position: absolute; left: 3.5rem; right: 0; height: 0; border-top: 2px solid var(--now); z-index: 3; pointer-events: none; }
+.cal-now-time { position: absolute; right: 100%; top: 0; transform: translateY(-50%); margin-right: 2px; background: var(--now); color: #10161d; font-size: 0.7rem; font-weight: 700; line-height: 1; padding: 0.2rem 0.35rem; border-radius: 999px; white-space: nowrap; }
 .cal-col.today .cal-item { background: var(--panel); }
 .steps { padding-left: 1.25rem; } .steps li { margin-bottom: 0.6rem; } .steps .row { margin-top: 0.35rem; }
 /* Event role board: drag classes between roles. */
@@ -455,3 +458,19 @@ dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
 dialog.signup-modal { width: min(34rem, 94vw); }
 dialog.signup-modal .modal-actions { flex-wrap: wrap; }
 dialog.signup-modal button { white-space: nowrap; }
+
+/* Calendar: DKP raids have a gold outline, events that don't award DKP a purple one; a running event's outline glows. */
+.cal-item.dkp { border-color: var(--accent-2); border-left-color: var(--accent-2); }
+.cal-item.nodkp { border-color: var(--nodkp); border-left-color: var(--nodkp); }
+.cal-item.dkp.active { box-shadow: 0 0 9px 1px var(--accent-2), inset 0 0 6px rgba(212, 167, 44, 0.35); animation: cal-glow 2.4s ease-in-out infinite; z-index: 2; }
+.cal-item.nodkp.active { box-shadow: 0 0 9px 1px var(--nodkp), inset 0 0 6px rgba(166, 120, 232, 0.35); animation: cal-glow 2.4s ease-in-out infinite; z-index: 2; }
+@keyframes cal-glow { 50% { filter: brightness(1.25); } }
+@media (prefers-reduced-motion: reduce) { .cal-item.active { animation: none; } }
+.cal-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+.cal-legend { list-style: none; display: flex; gap: 1rem; margin: 0.5rem 0 0 auto; padding: 0; font-size: 0.8rem; color: var(--muted); }
+.cal-legend li { display: flex; align-items: center; gap: 0.35rem; }
+.cal-swatch { display: inline-block; width: 1.1rem; height: 0.75rem; border-radius: 3px; background: var(--panel-2); border: 1px solid var(--accent-2); border-left-width: 3px; }
+.cal-swatch.nodkp { border-color: var(--nodkp); }
+.badge.nodkp { color: var(--nodkp); border-color: var(--nodkp); }
+.msg.warn { color: var(--accent-2); }
+.conflict-warning { border: 1px solid currentColor; border-radius: 6px; padding: 0.6rem 0.8rem; margin: 0.5rem 0 0.75rem; }
