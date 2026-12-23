@@ -29,6 +29,8 @@ export interface CalendarItem {
   dkp?: boolean;
   /** Running now and not stopped: its outline glows. */
   active?: boolean;
+  /** When set, the glow stops at this time even if the event is still running. */
+  activeUntil?: string;
   status?: string;
   test?: boolean;
   repeats?: boolean;
@@ -212,7 +214,7 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
                       key={it.key}
                       role="button"
                       tabIndex={0}
-                      className={`cal-item ${it.kind}${it.dkp === undefined ? "" : it.dkp ? " dkp" : " nodkp"}${it.active ? " active" : ""}${it.upcoming ? " upcoming" : ""}${it.test ? " test" : ""}${it.editHref ? " has-edit" : ""}`}
+                      className={`cal-item ${it.kind}${it.dkp === undefined ? "" : it.dkp ? " dkp" : " nodkp"}${it.active && (!it.activeUntil || now.getTime() < new Date(it.activeUntil).getTime()) ? " active" : ""}${it.upcoming ? " upcoming" : ""}${it.test ? " test" : ""}${it.editHref ? " has-edit" : ""}`}
                       style={{ top, height: height - 2, left: `calc(${(col / cols) * 100}% + 2px)`, width: `calc(${100 / cols}% - 4px)` }}
                       onClick={() => setOpen(it)}
                       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(it)}
