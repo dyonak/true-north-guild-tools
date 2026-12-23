@@ -724,7 +724,8 @@ export async function settleEvent(db: Tx, guild: GuildLike, eventId: number, see
     const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
     if (!ev) return null;
     const clear = () => tx.update(events).set({ payoutDirtyAt: null }).where(and(eq(events.id, eventId), lte(events.payoutDirtyAt, seenAt)));
-    if ((guild.settings.features.dkp ?? "off") === "off" || ev.status === "scheduled" || ev.status === "cancelled") {
+    // An event that doesn't award DKP pays nothing by any route, whatever values its type or mob has.
+    if (!ev.awardsDkp || (guild.settings.features.dkp ?? "off") === "off" || ev.status === "scheduled" || ev.status === "cancelled") {
       await clear();
       return null;
     }
