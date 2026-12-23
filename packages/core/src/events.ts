@@ -885,7 +885,7 @@ export async function setSignup(db: Tx, actor: Actor, guild: GuildLike, eventId:
   });
 }
 
-/** Officers move a signup to another role, place it (bypassing limits), or remove it. */
+/** Officers, and the event's creator, move a signup to another role, place it (bypassing limits), or remove it. */
 export async function officerUpdateSignup(
   db: Tx,
   actor: Actor,
@@ -894,10 +894,12 @@ export async function officerUpdateSignup(
   change: { groupId?: number | null; forced?: boolean; remove?: boolean },
 ) {
   requireFeature(guild, actor.access);
-  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change other people's signups.");
+  const denied = () => new PermissionError("Only officers or the event's creator can change other people's signups.");
   return db.transaction(async (tx) => {
     const [s] = await tx.select().from(eventSignups).where(eq(eventSignups.id, signupId));
     if (!s) throw new UserError("Signup not found.");
+    const [owner] = await tx.select({ createdBy: events.createdBy }).from(events).where(eq(events.id, s.eventId));
+    if (!owner || !canEditEvent(actor.access, actor.discordId, owner)) throw denied();
     const ev = await requireOpenEvent(tx, s.eventId);
     const [m] = await tx.select({ name: members.displayName }).from(members).where(eq(members.discordId, s.memberId));
     let what: string;

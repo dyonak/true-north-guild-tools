@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { characters, classes, classGroups, eventLoot, eventSignups, events, eventTicks, eventTemplates, items, members, mobs, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
@@ -209,6 +209,24 @@ describe("events", () => {
     expect(view.signups.find((s) => s.memberId === C)!.waitlisted).toBe(false);
     expect(view.signups.find((s) => s.memberId === A)!.waitlisted).toBe(true);
     await expect(officerUpdateSignup(db, a, guild, cy!.id, { remove: true })).rejects.toThrow(/officers/);
+  });
+
+  it("lets an event's creator change signups on their own event only", async () => {
+    const mine = await createEvent(db, recruiter, guild, rInput());
+    const officers = await createEvent(db, officer, guild, input());
+    await setSignup(db, a, guild, mine.id, "going", chars.annWar!);
+    await setSignup(db, a, guild, officers.id, "going", chars.annWar!);
+    const [onMine] = await db.select().from(eventSignups).where(and(eq(eventSignups.memberId, A), eq(eventSignups.eventId, mine.id)));
+    const [onOfficers] = await db.select().from(eventSignups).where(and(eq(eventSignups.memberId, A), eq(eventSignups.eventId, officers.id)));
+    // The creator isn't an officer, but it's their event.
+    await officerUpdateSignup(db, recruiter, guild, onMine!.id, { forced: true });
+    expect((await eventView(db, mine.id))!.signups.find((s) => s.memberId === A)!.forced).toBe(true);
+    // Not on someone else's event, and other members not at all.
+    await expect(officerUpdateSignup(db, recruiter, guild, onOfficers!.id, { remove: true })).rejects.toThrow(/officers or the event's creator/);
+    await expect(officerUpdateSignup(db, b, guild, onMine!.id, { remove: true })).rejects.toThrow(/officers or the event's creator/);
+    await officerUpdateSignup(db, recruiter, guild, onMine!.id, { remove: true });
+    expect((await eventView(db, mine.id))!.signups.some((s) => s.memberId === A)).toBe(false);
+    await officerUpdateSignup(db, officer, guild, onOfficers!.id, { remove: true });
   });
 
   it("needs one of your own characters to sign up", async () => {
