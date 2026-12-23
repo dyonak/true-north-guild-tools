@@ -57,6 +57,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       dkp: e.awardsDkp,
       // Glows while it runs, however long that is; a raid someone stopped is over even though it stays open until it closes (Dustin, 2026-12-23).
       active: e.status === "live" && !e.endedAt,
+      // An event that doesn't award DKP has no Stop: it glows only for the hour the calendar draws it as (Dustin, 2026-12-23).
+      activeUntil: e.awardsDkp ? undefined : new Date(e.startAt.getTime() + 3_600_000).toISOString(),
       status: e.status === "live" && e.endedAt ? "Raid ended" : STATUS_LABEL[e.status],
       test: e.testMode,
       repeats: !!e.seriesId,
