@@ -27,7 +27,7 @@ export interface CalendarItem {
   started?: boolean;
   /** Our events: whether it awards DKP (gold outline) or not (purple outline). */
   dkp?: boolean;
-  /** Running now: its outline glows. */
+  /** Running now and not stopped: its outline glows. */
   active?: boolean;
   status?: string;
   test?: boolean;
