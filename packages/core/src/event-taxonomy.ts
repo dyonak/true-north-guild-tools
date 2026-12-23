@@ -128,6 +128,12 @@ export const MOB_LINK_LABEL: Record<MobLink, string> = {
   optional: "Optional (a mob may be set; if so, its DKP values apply)",
   required: "Required (a mob must be set; its DKP values apply)",
 };
+/** The same choices for an event type that doesn't award DKP: the mob is only a label, so nothing is said about values. */
+export const MOB_LINK_LABEL_NO_DKP: Record<MobLink, string> = {
+  none: "None (no mob)",
+  optional: "Optional (a mob can be picked)",
+  required: "Required (a mob must be picked)",
+};
 export function mobLinkOf(t: { requiresMob: boolean; mobSpecific: boolean }): MobLink {
   return t.requiresMob ? "required" : t.mobSpecific ? "optional" : "none";
 }

@@ -9,6 +9,7 @@ import {
   listClassGroups,
   listEventTypes,
   CREATE_LEVELS,
+  MOB_LINK_LABEL_NO_DKP,
   CREATE_LEVEL_LABEL,
   itemsByName,
   listMobs,
@@ -24,6 +25,7 @@ import {
 } from "@tn/core";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
+import { EventTypeOptions } from "@/components/EventTypeOptions";
 import { requireOfficer } from "@/lib/viewer";
 import { RaidIcon } from "@/components/RaidIcon";
 import { ItemLink } from "@/components/ItemLink";
@@ -305,33 +307,16 @@ function EventTypeForm({ type }: { type?: EventType }) {
           <input name="description" defaultValue={type?.description ?? ""} maxLength={1000} />
         </label>
       </div>
-      <label>
-        Link to Mob
-        {/* Keyed on the saved value so the box shows it after a save (the form otherwise keeps its first default). */}
-        <select key={type ? mobLinkOf(type) : "new"} name="mobLink" defaultValue={type ? mobLinkOf(type) : "none"}>
-          {MOB_LINKS.map((l) => (
-            <option key={l} value={l}>
-              {MOB_LINK_LABEL[l]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="row">
-        <label className="check" title="Off: events of this type are signup lists for small group content. No attendance, DKP values, bonuses, items, voice channel or Discord event.">
-          {/* Keyed on the saved value so the box shows it after a save. */}
-          <input key={String(type?.awardsDkp ?? true)} type="checkbox" name="awardsDkp" defaultChecked={type?.awardsDkp ?? true} /> Awards DKP
-        </label>
-        <label>
-          Who can create these events
-          <select key={type?.createLevel ?? "new"} name="createLevel" defaultValue={type?.createLevel ?? "officer"}>
-            {CREATE_LEVELS.map((l) => (
-              <option key={l} value={l}>
-                {CREATE_LEVEL_LABEL[l]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {/* Keyed on the saved values so the fields show them after a save (the form otherwise keeps its first defaults). */}
+      <EventTypeOptions
+        key={type ? `${mobLinkOf(type)}:${type.awardsDkp}:${type.createLevel}` : "new"}
+        mobLink={type ? mobLinkOf(type) : "none"}
+        awardsDkp={type?.awardsDkp ?? true}
+        createLevel={type?.createLevel ?? "officer"}
+        links={MOB_LINKS.map((l) => ({ value: l, label: MOB_LINK_LABEL[l] }))}
+        linksNoDkp={MOB_LINKS.map((l) => ({ value: l, label: MOB_LINK_LABEL_NO_DKP[l] }))}
+        levels={CREATE_LEVELS.map((l) => ({ value: l, label: CREATE_LEVEL_LABEL[l] }))}
+      />
       <Submit className={type ? "secondary small" : undefined}>{type ? "Save" : "Add event type"}</Submit>
     </ActionForm>
   );

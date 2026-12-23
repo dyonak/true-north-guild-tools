@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { characters, classes, classGroups, eventLoot, eventSignups, events, eventTicks, eventTemplates, items, members, mobs, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
+  settleEvent,
   allAttendance,
   memberActivity,
   saveEventType,
@@ -911,6 +912,22 @@ describe("events that don't award DKP", () => {
     expect([mine.total, mine.attended, mine.percent]).toEqual([1, 1, 100]);
     expect(mine.recentEvents.map((e) => e.title)).toEqual(["Sunday Raid"]);
     expect((await memberActivity(db, B, later)).total).toBe(1);
+  });
+
+  it("pays nothing when its mob has DKP values: no kill, no time of death check, no awards", async () => {
+    const [mob] = await db.insert(mobs).values({ name: "Group Boss", kind: "raid", respawnMinutes: 60, varianceMinutes: 30 }).returning();
+    const type = await saveEventType(db, officer, null, { name: "Group Mob Run", awardsDkp: false, createLevel: "member", mobLink: "optional" });
+    // Raid mobs can be picked for these events.
+    const ev = await createEvent(db, a, guild, input({ typeId: type.id, mobId: mob!.id, title: "Boss Run" }));
+    expect(ev.mobId).toBe(mob!.id);
+    await startEvent(db, ev.id, TZ);
+    const dkpOn = { ...guild, settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone", timers: "everyone" } }) };
+    await expect(recordKill(db, officer, dkpOn, (await getEvent(db, ev.id))!)).rejects.toThrow(/doesn't award DKP/);
+    // /tod moves the mob's timer but leaves the event alone.
+    const tod = await recordTod(db, a, dkpOn, "Group Boss");
+    expect(tod.event).toBeNull();
+    expect(await db.select().from(eventTicks).where(eq(eventTicks.eventId, ev.id))).toEqual([]);
+    expect(await settleEvent(db, dkpOn, ev.id)).toBeNull();
   });
 
   it("stays off the Next 7 days board", async () => {
