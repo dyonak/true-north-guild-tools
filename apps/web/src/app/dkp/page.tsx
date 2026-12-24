@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
+import type { DkpDecaySettings } from "@tn/config";
 import {
   AUTO_CLOSE_HOURS,
   canEditDkpGuide,
+  decayProtectText,
+  decayRateText,
   dkpGuideText,
   dkpGuideValues,
   featureEnabled,
@@ -153,6 +156,17 @@ function TrackingValues({ values }: { values: DkpGuideValues }) {
   );
 }
 
+/** The guild's decay settings on one line. */
+function DecaySettings({ decay }: { decay: DkpDecaySettings }) {
+  return (
+    <p>
+      Decay rate: <strong className="own-value">{decayRateText(decay)}</strong> · Protected:{" "}
+      <strong className="own-value">{decay.protectRecent ? `last ${decayProtectText(decay)}` : "Off"}</strong> · Decay floor:{" "}
+      <strong className="own-value">{decay.floorEnabled ? `${decay.floor} DKP` : "Off"}</strong>
+    </p>
+  );
+}
+
 /** The payouts in use, when they pay and who gets them. */
 function PayoutTable({ values }: { values: DkpGuideValues }) {
   const payouts = values.columns.filter((c) => PAYOUT_FOR_MEMBERS[c.trigger]);
@@ -223,6 +237,20 @@ export default async function DkpGuidePage() {
       block: text.spending,
       sub: [part("bidding", text.bidding), part("winning-items", text["winning-items"]), part("what-you-can-spend", text[`spend-${spending}`])],
     },
+    ...(settings.dkp.decay.enabled
+      ? [
+          {
+            ...part("decay", text.decay),
+            block: text.decay,
+            sub: [
+              part("decay-how", text["decay-how"]),
+              part("decay-protection", text["decay-protection"]),
+              part("decay-floor", text["decay-floor"]),
+              { id: "decay-settings", title: "Current settings", live: <DecaySettings decay={settings.dkp.decay} /> },
+            ],
+          },
+        ]
+      : []),
     {
       ...part("values", text.values),
       block: text.values,

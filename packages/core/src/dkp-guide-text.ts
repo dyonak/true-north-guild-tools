@@ -109,6 +109,30 @@ Pending DKP isn't in your balance yet, and neither are pending costs. If you won
 
 Pending DKP isn't in your balance yet, and neither are pending costs. If you won something at a recent event, allow for it before you bid again.`,
   },
+  // Shown only while DKP Decay is on (Settings > DKP).
+  decay: {
+    title: "DKP Decay",
+    text: "DKP decay takes a small percent off balances on a regular schedule. It keeps DKP moving, so that points earned long ago count for less over time than points from recent raids.",
+  },
+  "decay-how": {
+    title: "How decay works",
+    text: `- Decay runs once per period: at the start of every Monday if it's weekly, or on the 1st of every month if it's monthly.
+- Each time, your balance loses the decay rate, rounded to the nearest whole DKP. For example, at 10% a balance of 400 loses 40.
+- Pending DKP doesn't decay, because it isn't in your balance yet.
+- Each decay shows as its own line in your history on [My characters](/characters).`,
+  },
+  "decay-protection": {
+    title: "Time protection",
+    text: `- Recently earned DKP can be protected. Anything you earned within the protected time is left alone, and only your older DKP decays.
+- For example, you have 400 DKP and earned 150 of it within the protected time. At 10%, decay applies to the other 250, so you lose 25.
+- Spending uses your oldest DKP first, so what you have left is always your most recently earned.`,
+  },
+  "decay-floor": {
+    title: "Decay floor",
+    text: `- The floor is the balance where decay stops. If you're at or below it, you lose nothing.
+- Decay never takes you below the floor. For example, with a floor of 100 and a balance of 105, you lose at most 5.
+- The floor looks at your whole balance, including protected DKP.`,
+  },
   values: {
     title: "DKP values",
     text: "These are the current values, straight from what officers have set. An event locks in its values when it starts, so later changes don't affect it.",
