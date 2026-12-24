@@ -20,6 +20,7 @@ import {
   type GuideColumn,
   type PayoutTrigger,
 } from "@tn/core";
+import { DkpDecayExample } from "@/components/DkpDecayExample";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { scoped } from "@/lib/site";
 import { requireDkpGuide } from "@/lib/viewer";
@@ -247,6 +248,7 @@ export default async function DkpGuidePage() {
               part("decay-protection", text["decay-protection"]),
               part("decay-floor", text["decay-floor"]),
               { id: "decay-settings", title: "Current settings", live: <DecaySettings decay={settings.dkp.decay} /> },
+              { id: "decay-example", title: "Example over two years", live: <DkpDecayExample rules={settings.dkp.decay} who={spending === "character" ? "character" : "member"} /> },
             ],
           },
         ]
