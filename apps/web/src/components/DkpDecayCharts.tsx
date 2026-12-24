@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { simulateDecay, type DecayPoint, type DecayRules } from "@tn/core/decay-math";
 
-const MONTHS = 24;
+export const MONTHS = 24;
 // Slots 1 and 3 of the site's chart palette (see PieChart): validated together on the panel surface.
 const LINE = "#338ced";
 const PROTECTED = "#00a888";
@@ -14,10 +14,10 @@ const M = { top: 18, right: 14, bottom: 26, left: 44 };
 const PW = W - M.left - M.right;
 const PH = H - M.top - M.bottom;
 
-const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
+export const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 
 /** A round step that gives about four grid lines up to max. */
-function niceStep(max: number) {
+export function niceStep(max: number) {
   const raw = Math.max(max, 1) / 4;
   const pow = 10 ** Math.floor(Math.log10(raw));
   const lead = raw / pow;
@@ -34,7 +34,7 @@ interface Scenario {
   current: boolean;
 }
 
-function Chart({ s, top, step, hover, setHover }: { s: Scenario; top: number; step: number; hover: number | null; setHover: (m: number | null) => void }) {
+export function Chart({ s, top, step, hover, setHover }: { s: Scenario; top: number; step: number; hover: number | null; setHover: (m: number | null) => void }) {
   const x = (month: number) => M.left + (month / MONTHS) * PW;
   const y = (v: number) => M.top + PH - (Math.max(0, Math.min(v, top)) / top) * PH;
   const line = s.points.map((p, i) => `${i ? "L" : "M"}${x(p.month).toFixed(1)},${y(p.balance).toFixed(1)}`).join("");
