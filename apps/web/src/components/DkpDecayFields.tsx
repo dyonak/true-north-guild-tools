@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { GuildSettings } from "@tn/config";
+import { DkpDecayCharts } from "./DkpDecayCharts";
 import { LocalTime } from "./LocalTime";
 
 type Decay = GuildSettings["dkp"]["decay"];
@@ -43,6 +44,22 @@ export function DkpDecayFields({
   const stretch = `${length || "?"} ${n === 1 ? unit.slice(0, -1) : unit}`;
   // The saved schedule only describes the saved period: after a change the next date isn't known until it is saved.
   const saved = decay.enabled && enabled && period === decay.period;
+
+  // What the boxes hold right now, kept inside the limits; a box that is empty or mid-edit falls back to the saved value.
+  const pick = (raw: string, fallback: number, min: number, max: number, whole = true) => {
+    const v = Number(raw);
+    if (raw.trim() === "" || !Number.isFinite(v) || v < min || v > max) return fallback;
+    return whole ? Math.round(v) : Math.round(v * 100) / 100;
+  };
+  const rules = {
+    period,
+    percent: pick(percent, decay.percent, 0.01, 100, false),
+    protectRecent: protect,
+    protectLength: pick(length, decay.protectLength, 1, protectMax),
+    protectUnit: unit,
+    floorEnabled: floorOn,
+    floor: pick(floor, decay.floor, 0, floorMax),
+  };
 
   return (
     <div className="decay">
@@ -116,6 +133,7 @@ export function DkpDecayFields({
       ) : (
         <p className="small muted">Off: nobody&apos;s DKP decays. Turn it on to have every balance lose a percent at the end of each week or month.</p>
       )}
+      <DkpDecayCharts rules={rules} enabled={enabled} who={who} />
     </div>
   );
 }

@@ -479,3 +479,27 @@ dialog.signup-modal button { white-space: nowrap; }
 .decay-options.off, .decay .row.sub.off { opacity: 0.45; }
 .decay .row.sub { padding-left: 1.5rem; }
 .decay .suffix { display: flex; align-items: center; gap: 0.4rem; color: var(--text); }
+.decay-charts { margin-top: 1.25rem; }
+.decay-charts h4 { margin: 0 0 0.25rem; font-size: 1rem; }
+.decay-charts > p { margin: 0 0 0.75rem; }
+.decay-example { margin-bottom: 1rem; }
+.decay-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 760px) { .decay-grid { grid-template-columns: minmax(0, 1fr); } }
+.decay-chart { margin: 0; padding: 0.75rem 0.75rem 0.25rem; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.decay-chart.current { border-color: var(--accent-2); }
+.decay-chart figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.6rem; }
+.decay-chart figcaption .small { flex-basis: 100%; }
+.decay-badge { font-size: 0.75rem; color: var(--accent-2); border: 1px solid var(--accent-2); border-radius: 999px; padding: 0 0.5rem; white-space: nowrap; }
+.decay-chart svg { display: block; width: 100%; height: auto; margin-top: 0.25rem; }
+.decay-chart .grid { stroke: var(--border); stroke-width: 1; opacity: 0.6; }
+.decay-chart .axis { stroke: var(--muted); stroke-width: 1; opacity: 0.6; }
+.decay-chart .tick { fill: var(--muted); font-size: 10.5px; }
+.decay-chart .note { fill: var(--text); font-size: 10.5px; opacity: 0.85; }
+.decay-chart .value { fill: var(--text); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.decay-chart .ring { stroke: var(--panel); stroke-width: 2; }
+.decay-chart .floor { stroke: var(--text); stroke-width: 1; stroke-dasharray: 5 4; opacity: 0.8; }
+.decay-chart .cross { stroke: var(--muted); stroke-width: 1; }
+.decay-charts details { margin-top: 0.75rem; }
+.decay-charts summary { cursor: pointer; color: var(--muted); }
+.decay-table { margin-top: 0.5rem; font-size: 0.85rem; }
+.decay-table td, .decay-table th { text-align: right; padding: 0.15rem 0.75rem; font-variant-numeric: tabular-nums; }

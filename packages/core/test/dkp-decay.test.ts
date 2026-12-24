@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { auditLog, dkpLedger, members, type Db } from "@tn/db";
 import { getGuildById } from "@tn/db";
 import { guildSettingsSchema, type GuildSettings } from "@tn/config";
-import { allBalances, decayBoundaryAfter, decayFor, decayProtectedFrom, decayStatus, memberTransactions, runDueDecay, saveGuildSettings } from "../src/index";
+import { allBalances, decayBoundaryAfter, decayFor, decayProtectedFrom, decayStatus, memberTransactions, runDueDecay, saveGuildSettings, simulateDecay } from "../src/index";
 import { actorFor, platformTestDb, setupDb, teardownDb, testSettings } from "./helpers";
 
 const A = "300000000000000003";
@@ -55,6 +55,34 @@ describe("decay arithmetic", () => {
     expect(decayFor(255, 0, d)).toEqual({ amount: 5, protectedAmount: 0, floored: true });
     expect(decayFor(500, 0, d).amount).toBe(25);
     expect(decayFor(260, 200, { ...d, protectRecent: true }).amount).toBe(3);
+  });
+});
+
+describe("decay example (the Settings charts)", () => {
+  const rules = { period: "monthly", percent: 5, protectRecent: false, protectLength: 6, protectUnit: "months", floorEnabled: false, floor: 250 } as const;
+  const active = { start: 300, perWeek: 30, earnMonths: 24, months: 24 };
+  const at = (p: { balance: number }[], m: number) => p[m]!.balance;
+
+  it("earns weekly and reads the balance at each month's end", () => {
+    const p = simulateDecay(active, null);
+    expect(p).toHaveLength(25);
+    expect([at(p, 0), at(p, 6), at(p, 12), at(p, 24)]).toEqual([300, 1080, 1860, 3420]);
+    // Stops earning after six months.
+    expect(at(simulateDecay({ ...active, perWeek: 10, earnMonths: 6 }, null), 24)).toBe(560);
+  });
+
+  it("decays with the bot's arithmetic, protection and floor", () => {
+    const plain = simulateDecay(active, rules);
+    expect(at(plain, 1)).toBe(399); // 300 + 4 weeks of 30, less 5% of 420
+    const kept = simulateDecay(active, { ...rules, protectRecent: true });
+    expect(kept[12]!.protectedAmount).toBe(780); // 26 weeks of 30
+    expect(at(kept, 24)).toBeGreaterThan(at(plain, 24));
+    // Old DKP only: with the floor it settles on the floor; without, it keeps falling.
+    const idle = { start: 300, perWeek: 0, earnMonths: 0, months: 24 };
+    expect(at(simulateDecay(idle, { ...rules, floorEnabled: true }), 24)).toBe(250);
+    expect(at(simulateDecay(idle, rules), 24)).toBeLessThan(100);
+    // Weekly decay bites about four times as often.
+    expect(at(simulateDecay(idle, { ...rules, period: "weekly" }), 24)).toBeLessThan(at(simulateDecay(idle, rules), 24));
   });
 });
 
