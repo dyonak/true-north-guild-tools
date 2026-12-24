@@ -33,7 +33,7 @@ export interface GuideMobTable {
   typeId: number;
   typeName: string;
   columns: GuideColumn[];
-  /** Payout id → amount; a payout the mob can't earn is left out. */
+  /** Only mobs that pay something. Payout id → amount; a payout the mob can't earn is left out. */
   mobs: { id: number; name: string; amounts: Record<number, GuideAmount> }[];
 }
 
@@ -65,7 +65,7 @@ export async function dkpGuideValues(db: Tx): Promise<DkpGuideValues> {
             .filter((p) => p.trigger !== "tod" || mob.varianceMinutes > 0)
             .map((p) => [p.id, { amount: amountFor(snap, p, mob.id), own: snap.mobs[String(mob.id)]?.[String(p.id)] !== undefined }]),
         ) as Record<number, GuideAmount>,
-      }));
+      })).filter((r) => Object.values(r.amounts).some((a) => a.amount > 0));
       const columns = snap.payouts.filter((p) => rows.some((r) => (r.amounts[p.id]?.amount ?? 0) > 0)).map(column);
       return { typeId: type.id, typeName: type.name, columns, mobs: rows };
     })
