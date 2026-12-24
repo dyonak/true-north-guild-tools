@@ -33,6 +33,9 @@ describe("DKP guide values", () => {
     const [window] = await db.insert(mobs).values({ name: "Duuz", respawnMinutes: 600, varianceMinutes: 240, trackingPerHour: 6 }).returning();
     await db.insert(mobs).values([{ name: "Goblin", kind: "general" }, { name: "Gone", active: false }]);
     await db.insert(mobPayoutValues).values({ mobId: fixed!.id, eventTypeId: raid!.id, payoutTypeId: p.kill!, amount: 25 });
+    // Every value set to 0: a mob that pays nothing isn't listed.
+    const [free] = await db.insert(mobs).values({ name: "Freebie", respawnMinutes: 600 }).returning();
+    await db.insert(mobPayoutValues).values({ mobId: free!.id, eventTypeId: raid!.id, payoutTypeId: p.kill!, amount: 0 });
 
     const v = await dkpGuideValues(db);
     expect(v.columns.map((c) => c.name)).toEqual(["On time", "Kill", "Time of death"]); // No kill pays nothing anywhere

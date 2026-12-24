@@ -99,7 +99,7 @@ function MobValues({ values }: { values: DkpGuideValues }) {
     <>
       <p>
         What each raid mob pays, by event type. A kill pays the value of the mob that died; the other payouts use the mob the event was scheduled for.{" "}
-        <strong className="own-value">Gold</strong> marks a value set for that mob; the rest are the event type&apos;s usual amounts.
+        <strong className="own-value">Gold</strong> marks a value set for that mob; the rest are the event type&apos;s usual amounts. Mobs that pay nothing aren&apos;t listed.
       </p>
       {values.mobTables.map((t) => (
         <div key={t.typeId} className="panel table-scroll" id={`mobs-${t.typeId}`}>
