@@ -13,11 +13,14 @@
  * - The floor looks at the whole balance, protected DKP included.
  */
 import { and, eq, sql } from "drizzle-orm";
-import type { DkpDecayPeriod, DkpDecaySettings, DkpDecayUnit, GuildSettings } from "@tn/config";
+import type { DkpDecayPeriod, DkpDecayUnit, GuildSettings } from "@tn/config";
 import { dkpLedger, events, eventTicks, settings as settingsTable, type Tx } from "@tn/db";
 import { recordAudit, SYSTEM_ACTOR } from "./audit";
 import { isCounted, isSpend } from "./ledger";
+import { decayFor, decayProtectText, decayRateText } from "./dkp-decay-math";
 import { zonedParts, zonedTimeToUtc } from "./zoned-time";
+
+export * from "./dkp-decay-math";
 
 export const DECAY_LABEL = "DKP Decay";
 /** Where the last decayed period is remembered (settings table, so it travels with backups like the ledger does). */
@@ -55,45 +58,6 @@ export function decayProtectedFrom(boundary: Date, length: number, unit: DkpDeca
   const first = new Date(Date.UTC(p.year, p.month - 1 - length, 1));
   const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   return zonedTimeToUtc(first.getUTCFullYear(), first.getUTCMonth() + 1, Math.min(p.day, lastDay), p.hour, p.minute, timeZone);
-}
-
-export interface DecayResult {
-  /** DKP taken (0 = none). */
-  amount: number;
-  /** The part of the balance that was protected as recently earned. */
-  protectedAmount: number;
-  /** True when the floor cut the amount short. */
-  floored: boolean;
-}
-
-/**
- * What one balance loses. `recent` is the DKP earned inside the protected
- * stretch (awards net of corrections; spending and decay don't count).
- * Rounded to the nearest whole DKP.
- */
-export function decayFor(balance: number, recent: number, d: DkpDecaySettings): DecayResult {
-  const none = { amount: 0, protectedAmount: 0, floored: false };
-  if (balance <= 0) return none;
-  if (d.floorEnabled && balance <= d.floor) return none;
-  const protectedAmount = d.protectRecent ? Math.min(balance, Math.max(0, recent)) : 0;
-  // Hundredths of a percent as a whole number, so 12.5% of 8 isn't thrown off by floating point.
-  let amount = Math.round(((balance - protectedAmount) * Math.round(d.percent * 100)) / 10_000);
-  let floored = false;
-  if (d.floorEnabled && amount > balance - d.floor) {
-    amount = balance - d.floor;
-    floored = true;
-  }
-  return amount > 0 ? { amount, protectedAmount, floored } : { ...none, protectedAmount };
-}
-
-/** "5% weekly" / "2.5% monthly". */
-export function decayRateText(d: Pick<DkpDecaySettings, "percent" | "period">) {
-  return `${d.percent}% ${d.period}`;
-}
-
-/** "3 months" / "1 week". */
-export function decayProtectText(d: Pick<DkpDecaySettings, "protectLength" | "protectUnit">) {
-  return `${d.protectLength} ${d.protectLength === 1 ? d.protectUnit.slice(0, -1) : d.protectUnit}`;
 }
 
 const earnedAt = sql`(case when ${dkpLedger.reason} = 'payout' and ${dkpLedger.note} is null then coalesce(${eventTicks.takenAt}, ${events.startAt}, ${dkpLedger.createdAt}) else ${dkpLedger.createdAt} end)`;
