@@ -30,6 +30,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<SP>
       <div className="center">
         <h1>{guild.name} Guild Tools</h1>
         <p className="muted">Roster and events for {guild.name} in Monsters &amp; Memories.</p>
+        <p className="muted home-about">
+          The private site of the {guild.name} guild. Members log in with Discord to keep their characters on the guild
+          roster, sign up for raids and events, and follow raid attendance, DKP and loot history. Officers use it to
+          run events and keep the guild&apos;s records, which are backed up every night.
+        </p>
         {loginState === "expired" ? <p className="msg error">That login link expired. Try again.</p> : null}
         {loginState === "failed" ? (
           <p className="msg error">

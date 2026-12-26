@@ -12,6 +12,7 @@ import { featureEnabled, VIEW_AS_LABEL } from "@tn/core";
 import { NavLink } from "@/components/NavLink";
 import { ViewAsBar, ViewAsMenu } from "@/components/ViewAs";
 import { adminHome } from "@/components/AdminTabs";
+import { SiteFooter } from "@/components/Legal";
 import { signOut } from "@/auth";
 import "./globals.css";
 
@@ -128,6 +129,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           ) : null}
         </header>
         <main>{children}</main>
+        <SiteFooter />
       </body>
     </html>
   );
