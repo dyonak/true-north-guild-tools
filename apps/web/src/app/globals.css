@@ -506,3 +506,11 @@ dialog.signup-modal button { white-space: nowrap; }
 .decay-single label.check { margin-bottom: 0.45rem; }
 .decay-table { margin-top: 0.5rem; font-size: 0.85rem; }
 .decay-table td, .decay-table th { text-align: right; padding: 0.15rem 0.75rem; font-variant-numeric: tabular-nums; }
+
+/* Privacy policy, terms, and the footer that links to them */
+.legal { max-width: 46rem; margin: 0 auto; line-height: 1.6; }
+.legal h2 { margin-top: 2rem; }
+.legal li { margin-bottom: 0.5rem; }
+.home-about { max-width: 34rem; margin: 0 auto 1.5rem; }
+.site-footer { display: flex; justify-content: center; gap: 0.5rem; padding: 2rem 1rem 1.5rem; font-size: 0.85rem; color: var(--muted); }
+.site-footer a { color: var(--muted); }
