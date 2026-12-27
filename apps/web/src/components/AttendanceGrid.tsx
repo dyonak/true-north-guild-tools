@@ -36,6 +36,7 @@ export function AttendanceGrid({
   showWorth,
   rows,
   roster = [],
+  single = false,
 }: {
   eventId: number;
   me: string;
@@ -43,11 +44,13 @@ export function AttendanceGrid({
   edit: "none" | "own" | "all";
   checks: Check[];
   /** Paid once to everyone who attended. */
-  everyone: { payoutTypeId: number; label: string; amount: number }[];
+  everyone: { payoutTypeId: number | null; label: string; amount: number }[];
   /** Show what each checkpoint pays, and totals. */
   showWorth: boolean;
   rows: Row[];
   roster?: { id: string; name: string }[];
+  /** A single award raid: `checks` is its one attendance list, which can't be deleted and pays through `everyone`. */
+  single?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Check | null>(null);
@@ -85,12 +88,12 @@ export function AttendanceGrid({
               {checks.map((c) => (
                 <th key={c.id}>
                   {c.label}
-                  {edit === "all" ? (
+                  {edit === "all" && !single ? (
                     <button type="button" className="icon-button trash" aria-label={`Delete ${c.label}`} title={`Delete ${c.label}`} onClick={() => setDeleting(c)}>
                       <TrashIcon />
                     </button>
                   ) : null}
-                  {showWorth ? <span className="worth">{c.worth} DKP</span> : null}
+                  {showWorth && !single ? <span className="worth">{c.worth} DKP</span> : null}
                 </th>
               ))}
               {everyone.map((e) => (
@@ -122,7 +125,7 @@ export function AttendanceGrid({
                           {editable ? (
                             <input type="checkbox" aria-label={mine ? c.label : `${r.name}: ${c.label}`} checked={on} onChange={(e) => change(r, c.id, e.target.checked)} />
                           ) : r.recorded ? (
-                            (r.recorded[c.id] ?? (on ? 0 : ""))
+                            single ? (on ? "✓" : "") : (r.recorded[c.id] ?? (on ? 0 : ""))
                           ) : on ? (
                             "✓"
                           ) : (
@@ -134,7 +137,7 @@ export function AttendanceGrid({
                     );
                   })}
                   {everyone.map((e) => (
-                    <td key={e.label}>{r.recorded ? (r.recorded[`p${e.payoutTypeId}`] ?? "") : r.ticks.length ? "✓" : ""}</td>
+                    <td key={e.label}>{r.recorded ? (r.recorded[`p${e.payoutTypeId ?? "bonus"}`] ?? "") : r.ticks.length ? "✓" : ""}</td>
                   ))}
                   {showHand ? <td>{r.hand || ""}</td> : null}
                   {showWorth ? <td className="total">{total(r)}</td> : null}
@@ -155,7 +158,7 @@ export function AttendanceGrid({
               if (m) setAdded((a) => [...a, m]);
             }}
           >
-            <option value="">Pick a member, then tick their checkpoints</option>
+            <option value="">{single ? "Pick a member, then tick them" : "Pick a member, then tick their checkpoints"}</option>
             {others.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}

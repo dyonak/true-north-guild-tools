@@ -19,6 +19,11 @@ import {
   awardManual,
   createCharacter,
   createEvent,
+  currentValues,
+  popMob,
+  rollingAttendance,
+  setRollingAttendance,
+  singleAward,
   controlRaid,
   deleteEvent,
   ensureStarterPayoutTypes,
@@ -88,7 +93,6 @@ async function values() {
     { payoutTypeId: p.Kill!, amount: 10 },
     { payoutTypeId: p.Hourly!, amount: 2 },
     { payoutTypeId: p["On time"]!, amount: 1 },
-    { payoutTypeId: p["No kill"]!, amount: 3 },
   ]);
   await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: type!.id, payoutTypeId: p.Kill!, amount: 25 }]);
   return p;
@@ -138,7 +142,7 @@ describe("values", () => {
   it("has the fixed payouts, once each, and retires older custom ones (moving their values)", async () => {
     await ensureStarterPayoutTypes(db);
     await ensureStarterPayoutTypes(db);
-    expect((await listPayoutTypes(db)).map((p) => p.name)).toEqual(["On time", "Hourly", "No kill", "Kill", "Time of death"]);
+    expect((await listPayoutTypes(db)).map((p) => p.name)).toEqual(["On time", "Hourly", "Kill", "No Kill"]);
     // An older guild with a custom payout of its own: it's retired and its values move over.
     const [camp] = await db.insert(payoutTypes).values({ name: "Camp hour", trigger: "hourly", sortOrder: 9 }).returning();
     await db.update(payoutTypes).set({ active: false }).where(eq(payoutTypes.name, "Hourly"));
@@ -146,7 +150,7 @@ describe("values", () => {
     await db.insert(eventTypePayouts).values({ eventTypeId: type!.id, payoutTypeId: camp!.id, amount: 4 });
     await ensureStarterPayoutTypes(db);
     const list = await listPayoutTypes(db);
-    expect(list.map((p) => p.name)).toEqual(["On time", "Hourly", "No kill", "Kill", "Time of death"]);
+    expect(list.map((p) => p.name)).toEqual(["On time", "Hourly", "Kill", "No Kill"]);
     const hourly = list.find((p) => p.trigger === "hourly")!;
     expect(hourly.id).toBe(camp!.id); // the active one is kept, under the fixed name
     expect((await db.select().from(eventTypePayouts).where(eq(eventTypePayouts.eventTypeId, type!.id))).map((r) => [r.payoutTypeId, r.amount])).toEqual([[camp!.id, 4]]);
@@ -290,13 +294,13 @@ describe("event awards", () => {
     expect((await attendanceWorth(db, (await getEvent(db, ev.id))!))!.recorded).toEqual({ [A]: { [t0!.id]: 2, [kill.tick.id]: 38 }, [B]: { [t0!.id]: 2, [h1!.tick.id]: 7 } });
   });
 
-  it("attendance grid includes No kill once closed, and has no values when none were paid", async () => {
+  it("attendance grid has no values when none were paid", async () => {
     await values();
     const ev = await liveEvent();
     await recordTick(db, ev.id, 0, [A], 1);
     expect(await gridTotals(ev.id)).toEqual({ [A]: 1 });
     await autoCloseEvent(db, ev.id);
-    expect(await gridTotals(ev.id)).toEqual({ [A]: 1 + 3 });
+    expect(await gridTotals(ev.id)).toEqual({ [A]: 1 });
     expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
     await archiveWithAwards(db, off, ev.id);
     expect(await attendanceWorth(db, (await getEvent(db, ev.id))!)).toBeNull();
@@ -328,7 +332,7 @@ describe("event awards", () => {
     await values();
     await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
     const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
-    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p["Time of death"]!, amount: 7 }, { payoutTypeId: p["On time"]!, amount: 1 }]);
+    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p["No Kill"]!, amount: 7 }, { payoutTypeId: p["On time"]!, amount: 1 }]);
     const ev = await liveEvent();
     await recordTick(db, ev.id, 0, [A], 1);
     await recordTod(db, b, on, "Zladen");
@@ -409,18 +413,143 @@ describe("event awards", () => {
     await expect(setTickAttendance(db, a, on, ev.id, A, [t0!.tick.id], [t0!.tick.id])).rejects.toThrow(/over/);
   });
 
-  it("pays No kill at close only when nothing died, untouched by check bonuses", async () => {
-    await values();
+  it("an hourly raid that started with the old No kill still pays it at close, untouched by check bonuses", async () => {
+    const p = await values();
     const ev = await liveEvent();
+    // Its values were locked in before No kill was retired.
+    const [old] = await db.insert(payoutTypes).values({ name: "No kill (old)", trigger: "no_kill", active: false }).returning();
+    const snap = await currentValues(db, ids.type!);
+    await db.update(events).set({ payoutRule: { ...snap, payouts: [...snap.payouts, { id: old!.id, name: "No kill", trigger: "no_kill", recipients: "voice", amount: 3 }] } }).where(eq(events.id, ev.id));
     await recordTick(db, ev.id, 0, [A], 1);
     await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 2 });
     await autoCloseEvent(db, ev.id);
     await settleEvent(db, on, ev.id);
     // On time 1×2, No kill 3.
     expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)!.balance).toBe(5);
-    await setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5 });
-    await settleEvent(db, on, ev.id);
-    expect((await asArchived(ev.id, () => allBalances(db))).byMember.get(A)!.balance).toBe(1 + 5 + 3);
+    void p;
+  });
+
+  describe("single award raids", () => {
+    /** A batphone raid for Zladen whose type pays Kill 10 (Zladen 25) and No Kill 4; On time is set too but can't pay. */
+    async function batphoneRaid() {
+      await ensureStarterPayoutTypes(db);
+      const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
+      const ev = (await popMob(db, officer, on, "Zladen", true)).event!;
+      expect(ev.singleAward).toBe(true);
+      await saveEventTypePayouts(db, officer, on, ev.templateId!, [
+        { payoutTypeId: p.Kill!, amount: 10 },
+        { payoutTypeId: p["No Kill"]!, amount: 4 },
+        { payoutTypeId: p["On time"]!, amount: 1 },
+        { payoutTypeId: p.Hourly!, amount: 2 },
+      ]);
+      await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: ev.templateId!, payoutTypeId: p.Kill!, amount: 25 }]);
+      await startEvent(db, ev.id, TZ);
+      return (await getEvent(db, ev.id))!;
+    }
+    const balance = async (eventId: number, who: string) => (await asArchived(eventId, () => allBalances(db))).byMember.get(who)?.balance ?? 0;
+
+    it("pays Kill once to everyone on the rolling attendance when an item is added, and nothing for the checkpoints", async () => {
+      const ev = await batphoneRaid();
+      await recordTick(db, ev.id, 0, [A], 1);
+      // Nothing is decided while it runs.
+      expect(await singleAward(db, ev, await currentValues(db, ev.templateId))).toMatchObject({ outcome: "open", awards: [], ifKill: 25, ifNoKill: 4 });
+      expect(await gridTotals(ev.id)).toEqual({});
+      // The first item reads voice again (Bo joined late) and makes it a kill, whatever the mob's spawn variance.
+      const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Annmain");
+      expect(loot.todRecorded).toBe(true);
+      const [tod] = await pendingKills(db, ev.id);
+      await recordKillVoice(db, tod!.id, [B], false);
+      const now = (await getEvent(db, ev.id))!;
+      expect(now.endedAt).not.toBeNull(); // the fight is over: no more voice reads
+      expect(rollingAttendance((await eventView(db, ev.id))!.ticks).map((x) => x.memberId).sort()).toEqual([A, B]);
+      expect(await gridTotals(ev.id)).toEqual({ [A]: 25, [B]: 25 });
+      expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+      // /event kill on top of the item doesn't pay twice, and a second kill is refused.
+      await recordKill(db, officer, on, now);
+      await expect(recordKill(db, officer, on, now)).rejects.toThrow(/already recorded/);
+      await settleEvent(db, on, ev.id);
+      expect([await balance(ev.id, A), await balance(ev.id, B)]).toEqual([25, 25]);
+      expect((await ledger()).filter((r) => r.reason === "payout").map((r) => r.label)).toEqual(["Kill", "Kill"]);
+      // The item was a mistake and so was the kill: at close it's a No Kill.
+      await removeEventLoot(db, officer, on, loot.loot.id);
+      const [k] = (await eventView(db, ev.id))!.ticks.filter((t) => t.kind === "kill");
+      await removeKill(db, officer, on, k!.id);
+      await autoCloseEvent(db, ev.id);
+      await settleEvent(db, on, ev.id);
+      expect([await balance(ev.id, A), await balance(ev.id, B)]).toEqual([4, 4]);
+      expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+    });
+
+    it("pays No Kill to everyone when it closes with a time of death but no item or kill", async () => {
+      const ev = await batphoneRaid();
+      await recordTick(db, ev.id, 0, [A], 1);
+      // Zladen has no spawn variance; a single award raid takes its time of death anyway.
+      const tod = await recordTod(db, b, on, "Zladen");
+      expect(tod.todRecorded).toBe(true);
+      const [t] = await pendingKills(db, ev.id);
+      await recordKillVoice(db, t!.id, [A, B], false);
+      expect(await gridTotals(ev.id)).toEqual({}); // still open: an item can come until it closes
+      await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 2 });
+      expect(await bonusChecks(db, (await getEvent(db, ev.id))!)).toEqual([]);
+      await autoCloseEvent(db, ev.id);
+      expect(await gridTotals(ev.id)).toEqual({ [A]: 8, [B]: 8 });
+      await setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5 });
+      expect(await gridTotals(ev.id)).toEqual({ [A]: 9, [B]: 9 });
+      expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+      expect((await archiveWithAwards(db, on, ev.id))!.written).toBe(4);
+      expect((await allBalances(db)).byMember.get(B)!.balance).toBe(9);
+      const rec = (await attendanceWorth(db, (await getEvent(db, ev.id))!))!.recorded!;
+      expect(Object.values(rec[A]!).reduce((n, x) => n + x, 0)).toBe(9);
+    });
+
+    it("members go on or off the one attendance list, and it stops reading voice after the death", async () => {
+      const ev = await batphoneRaid();
+      await db.update(events).set({ channelId: "1", panelMessageId: "1", threadId: "1", todNoteAt: new Date() }).where(eq(events.id, ev.id));
+      await recordTick(db, ev.id, 0, [A], 1);
+      await setRollingAttendance(db, b, on, ev.id, B, true);
+      await setRollingAttendance(db, b, on, ev.id, B, true); // already there: nothing changes
+      expect(rollingAttendance((await eventView(db, ev.id))!.ticks).map((x) => [x.memberId, x.source])).toEqual([[A, "voice"], [B, "self"]]);
+      await recordTod(db, b, on, "Zladen");
+      const [t] = await pendingKills(db, ev.id);
+      await recordKillVoice(db, t!.id, [A, B], false);
+      // Off means off every voice read; back on restores what the bot found.
+      await setRollingAttendance(db, a, on, ev.id, A, false);
+      expect(rollingAttendance((await eventView(db, ev.id))!.ticks).map((x) => x.memberId)).toEqual([B]);
+      await setRollingAttendance(db, a, on, ev.id, A, true);
+      expect(rollingAttendance((await eventView(db, ev.id))!.ticks).map((x) => [x.memberId, x.source])).toEqual([[A, "voice"], [B, "voice"]]);
+      await expect(setRollingAttendance(db, a, on, ev.id, B, false)).rejects.toThrow(/officers/);
+      // The death was recorded half an hour in; two hours in, the raid takes no hourly check.
+      expect((await getEvent(db, ev.id))!.endedAt).not.toBeNull();
+      await db.update(events).set({ startAt: new Date(Date.now() - 125 * 60_000), endedAt: new Date(Date.now() - 95 * 60_000) }).where(eq(events.id, ev.id));
+      const now = (await getEvent(db, ev.id))!;
+      expect(nextEventStep(now, on.settings, timedTickCount((await eventView(db, ev.id))!.ticks, now))?.kind).not.toBe("tick");
+    });
+
+    it("a raid that started with only the old No kill value still pays it as No Kill", async () => {
+      const ev = await batphoneRaid();
+      const [old] = await db.insert(payoutTypes).values({ name: "No kill (old)", trigger: "no_kill", active: false }).returning();
+      const snap = await currentValues(db, ev.templateId);
+      await db.update(events).set({ payoutRule: { ...snap, payouts: [...snap.payouts.filter((x) => x.trigger !== "tod"), { id: old!.id, name: "No kill", trigger: "no_kill", recipients: "voice", amount: 3 }] } }).where(eq(events.id, ev.id));
+      await recordTick(db, ev.id, 0, [A], 1);
+      await autoCloseEvent(db, ev.id);
+      await settleEvent(db, on, ev.id);
+      expect(await balance(ev.id, A)).toBe(3);
+      expect((await ledger()).map((r) => r.label)).toEqual(["No Kill"]);
+    });
+
+    it("moves old No kill values to No Kill for single award types only", async () => {
+      await ensureStarterPayoutTypes(db);
+      const [single] = await db.insert(eventTemplates).values({ name: "Single Raid Event", singleAward: true }).returning();
+      const [hourly] = await db.insert(eventTemplates).values({ name: "Hourly Raid" }).returning();
+      const [old] = await db.insert(payoutTypes).values({ name: "Old no kill", trigger: "no_kill", sortOrder: 3 }).returning();
+      await db.insert(eventTypePayouts).values([{ eventTypeId: single!.id, payoutTypeId: old!.id, amount: 6 }, { eventTypeId: hourly!.id, payoutTypeId: old!.id, amount: 6 }]);
+      await ensureStarterPayoutTypes(db);
+      const list = await listPayoutTypes(db);
+      expect(list.map((x) => x.name)).toEqual(["On time", "Hourly", "Kill", "No Kill"]);
+      const noKill = list.find((x) => x.trigger === "tod")!.id;
+      const rows = await db.select().from(eventTypePayouts).where(eq(eventTypePayouts.payoutTypeId, noKill));
+      expect(rows.map((r) => [r.eventTypeId, r.amount])).toEqual([[single!.id, 6]]);
+    });
   });
 
   it("puts bonuses on one check or all of them, one per check", async () => {
@@ -508,7 +637,7 @@ describe("event awards", () => {
     await values();
     await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
     const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
-    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p["Time of death"]!, amount: 7 }, { payoutTypeId: p["On time"]!, amount: 1 }, { payoutTypeId: p.Kill!, amount: 10 }]);
+    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p["No Kill"]!, amount: 7 }, { payoutTypeId: p["On time"]!, amount: 1 }, { payoutTypeId: p.Kill!, amount: 10 }]);
     const ev = await liveEvent();
     await recordTick(db, ev.id, 0, [A, B], 2);
     const preview = async () => (await eventDkp(db, (await getEvent(db, ev.id))!)).totals.map((t) => [t.characterName, t.total]);
@@ -576,8 +705,8 @@ describe("items, hand awards and balances", () => {
   it("counts points only once the event is archived, with one audit entry per change", async () => {
     await values();
     const audits = async (action: string) => (await db.select().from(auditLog).where(eq(auditLog.action, action))).length;
-    // Four event type values and one mob value: one entry each.
-    expect(await audits("event_type_payouts.changed")).toBe(4);
+    // Three event type values and one mob value: one entry each.
+    expect(await audits("event_type_payouts.changed")).toBe(3);
     expect(await audits("mob_payouts.changed")).toBe(1);
     const ev = await liveEvent({}, [[b, ids.bo!]]);
     await recordTick(db, ev.id, 0, [A, B], 2);
@@ -598,16 +727,16 @@ describe("items, hand awards and balances", () => {
       ["Bodru", 6, 3],
     ]);
     await autoCloseEvent(db, ev.id);
-    // On time for both, and No kill (3) for everyone who attended, since nothing was killed.
-    expect((await archiveWithAwards(db, on, ev.id))!.written).toBe(4);
+    // On time for both.
+    expect((await archiveWithAwards(db, on, ev.id))!.written).toBe(2);
     expect((await getEvent(db, ev.id))!.status).toBe("archived");
-    expect(await audits("dkp.award")).toBe(4);
+    expect(await audits("dkp.award")).toBe(2);
     bal = await allBalances(db);
-    expect(bal.byMember.get(A)!.balance).toBe(9);
-    expect(bal.byMember.get(B)).toEqual({ earned: 9, spent: 3, balance: 6 });
+    expect(bal.byMember.get(A)!.balance).toBe(6);
+    expect(bal.byMember.get(B)).toEqual({ earned: 6, spent: 3, balance: 3 });
     const after = await eventDkp(db, (await getEvent(db, ev.id))!);
     expect(after.pending).toBe(false);
-    expect(after.totals.find((t) => t.characterName === "Bodru")).toMatchObject({ total: 9, spent: 3 });
+    expect(after.totals.find((t) => t.characterName === "Bodru")).toMatchObject({ total: 6, spent: 3 });
   });
 
   it("takes an event's points back when it's deleted, and the ledger stays append-only", async () => {
@@ -650,7 +779,6 @@ describe("items, hand awards and balances", () => {
     await setCheckBonus(db, officer, on, ev.id, "1", { kind: "multiplier", value: 2 });
     await addEventLoot(db, officer, on, ev.id, "Robe", "Annalt", undefined, 3);
     await adjustDkp(db, officer, on, "Annalt", -10, "Left early");
-    // Closed, so No kill is known too.
     await autoCloseEvent(db, ev.id);
     const shape = (rows: Transaction[]) => rows.map((r) => [r.type, r.source, r.multiplier, r.amount, r.characterName, r.event?.id ?? null]).sort((x, y) => String(x).localeCompare(String(y)));
     const before = await memberTransactions(db, on.settings, A);
@@ -659,7 +787,6 @@ describe("items, hand awards and balances", () => {
         { type: "On time", source: "attendance", multiplier: null, amount: 1, characterName: "Annalt", event: { id: ev.id } },
         { type: "On time", source: "bonus", multiplier: null, amount: 4, characterName: "Annalt", event: { id: ev.id } },
         { type: "Hourly: Hour 1", source: "attendance", multiplier: 2, amount: 4, characterName: "Annalt", event: { id: ev.id } },
-        { type: "No kill", source: "attendance", multiplier: null, amount: 3, characterName: "Annalt", event: { id: ev.id } },
         { type: "Robe", source: "item_purchase", multiplier: null, amount: -3, characterName: "Annalt", event: { id: ev.id } },
         { type: "Adjustment", source: "officer", multiplier: null, amount: -10, characterName: "Annalt", event: null },
       ] as unknown as Transaction[]),
@@ -667,7 +794,7 @@ describe("items, hand awards and balances", () => {
     // Only the adjustment counts already; the rest waits for the event's archive.
     const archiveAt = ev.startAt.getTime() + on.settings.events.archiveDays * 86_400_000;
     for (const r of before.rows) expect(r.pendingUntil?.getTime() ?? null).toBe(r.event ? archiveAt : null);
-    expect((await memberTransactions(db, on.settings, B)).rows.map((r) => r.type)).toEqual(["On time", "On time", "No kill"]);
+    expect((await memberTransactions(db, on.settings, B)).rows.map((r) => r.type)).toEqual(["On time", "On time"]);
 
     const when = (rows: Transaction[]) => rows.map((r) => `${r.at.toISOString()} ${r.type} ${r.source}`).sort();
     await archiveWithAwards(db, on, ev.id);

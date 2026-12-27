@@ -140,6 +140,7 @@ export async function saveEventTypeAction(_: ActionState, fd: FormData): Promise
         description: str(fd, "description"),
         mobLink: (str(fd, "mobLink") ?? "none") as MobLink,
         awardsDkp: fd.get("awardsDkp") === "on",
+        singleAward: fd.get("singleAward") === "on",
         createLevel: (str(fd, "createLevel") ?? "officer") as CreateLevel,
       }),
     );

@@ -60,6 +60,8 @@ import {
   reminderMemberIds,
   setEventDiscord,
   setSignup,
+  setRollingAttendance,
+  rollingAttendance,
   setTickAttendance,
   signupCharacters,
   signupLabel,
@@ -88,6 +90,8 @@ const ID = {
   pick: (id: number, s: SignupStatus) => `ev:pick:${id}:${s}`,
   attendance: (id: number) => `ev:att:${id}`,
   ticks: (id: number) => `ev:ticks:${id}`,
+  /** A single award raid's My attendance: on or off its one attendance list. */
+  rolling: (id: number, on: boolean) => `ev:roll:${id}:${on ? "on" : "off"}`,
   pause: (id: number) => `ev:pause:${id}`,
   resume: (id: number) => `ev:resume:${id}`,
   stop: (id: number) => `ev:stop:${id}`,
@@ -120,7 +124,7 @@ function untilCheck(at: Date, now: Date) {
 /** What everyone reads in the channel when a raid is paused, resumed or ended. */
 export function raidControlMessage(op: "pause" | "resume" | "end", r: Pick<Awaited<ReturnType<typeof controlRaid>>, "event" | "next"> & Partial<Pick<Awaited<ReturnType<typeof controlRaid>>, "final">>, by: string, now = new Date()) {
   const { event: ev, next } = r;
-  if (op === "end") return `⏹️ **${ev.title}** was ended by ${by}. ${r.final ? `Taking a final attendance (${r.final.label}) from voice now; none after that.` : "No more hourly attendance."} Items and **My attendance** stay open until it closes <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>.`;
+  if (op === "end") return `⏹️ **${ev.title}** was ended by ${by}. ${r.final ? `Taking a final attendance (${r.final.label}) from voice now; none after that.` : ev.singleAward ? "No more attendance is read from voice." : "No more hourly attendance."} Items and **My attendance** stay open until it closes <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>.`;
   if (op === "pause") return `⏸️ **${ev.title}** was paused by ${by}.${next ? ` ${next.label} attendance is taken ${untilCheck(next.at, now)} after it resumes.` : ""}`;
   return `▶️ **${ev.title}** was resumed by ${by}.${next ? ` ${next.label} attendance is in ${untilCheck(next.at, now)}, <t:${unix(next.at)}:t>.` : ""}`;
 }
@@ -147,7 +151,8 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
   const next = dkp ? nextCheck(ev, timedTickCount(view.ticks, ev), now) : null;
   if (next && ev.checksPausedAt) lines.push(`⏸️ Paused <t:${unix(ev.checksPausedAt)}:R>. ${next.label} attendance is taken ${untilCheck(next.at, now)} after the raid resumes.`);
-  else if (next && next.idx > 0) lines.push(`⏱️ ${next.label} attendance <t:${unix(next.at)}:t>`);
+  // A single award raid has one attendance list: no hourly checks to announce.
+  else if (next && next.idx > 0 && !ev.singleAward) lines.push(`⏱️ ${next.label} attendance <t:${unix(next.at)}:t>`);
   if (dkp && ev.mobId && view.mobTimed) {
     lines.push(
       ev.todAt
@@ -177,7 +182,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
     embed.addFields({ name: `Items ${view.loot.length}`, value: clip(view.loot.map((l) => `${l.url ? `[${l.name}](<${l.url}>)` : l.name}${l.characterName ? ` → ${l.characterName}` : ""}`).join("\n")) });
   }
   if (view.ticks.length) {
-    embed.addFields({ name: "Attendance", value: clip(view.ticks.map((t) => `${t.label}: ${t.attendees.length}`).join(" · ")) });
+    embed.addFields({ name: "Attendance", value: ev.singleAward ? `${rollingAttendance(view.ticks).length} at the raid` : clip(view.ticks.map((t) => `${t.label}: ${t.attendees.length}`).join(" · ")) });
   }
   if (ev.threadId) embed.addFields({ name: "Discussion", value: `<#${ev.threadId}>` });
   const footer = [`${by.going.length} going${ev.signupCap ? ` of ${ev.signupCap}` : ""}`];
@@ -199,7 +204,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
       ? new ButtonBuilder().setCustomId(ID.resume(ev.id)).setLabel("Resume Raid").setStyle(ButtonStyle.Success)
       : new ButtonBuilder().setCustomId(ID.pause(ev.id)).setLabel("Pause Event").setStyle(ButtonStyle.Secondary),
     // A batphone raid's channel says "Stop Raid", so nobody takes it for the hourly raid's button.
-    new ButtonBuilder().setCustomId(ID.stop(ev.id)).setLabel(ev.batphone ? "Stop Raid" : "Stop Hourly Raid").setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(ID.stop(ev.id)).setLabel(ev.batphone || ev.singleAward ? "Stop Raid" : "Stop Hourly Raid").setStyle(ButtonStyle.Danger),
   );
   const components = !dkp ? (signupsOpen(ev, now) ? [signupRow] : []) : signupsOpen(ev, now) ? [signupRow, attendanceRow] : next ? [controlRow, attendanceRow] : [attendanceRow];
   return { embeds: [embed], components, allowedMentions: { parse: [] as never[] } };
@@ -352,9 +357,15 @@ export class EventRunner {
       const label = view?.ticks.find((t) => t.id === k.id)?.label ?? checkpointLabel(k);
       const channel = await this.channelOf(ev);
       const icon = k.kind === "tick" ? "📋 Final attendance:" : "☠️";
+      // A single award raid: the read joined its one attendance list.
+      const rolling = ev.singleAward && view ? rollingAttendance(view.ticks).length : null;
       await post(
         channel,
-        missed
+        rolling !== null
+          ? missed
+            ? `☠️ **${label}** was recorded while the bot was offline, so voice wasn't read. If you were at the raid, add yourself with **My attendance** in the panel above.`
+            : `☠️ **${label}** recorded. Attendance updated from voice: ${rolling} at the raid. Missed? Use **My attendance** in the panel above.`
+          : missed
           ? `${icon} **${label}** was recorded while the bot was offline, so voice wasn't read. If you were there, add yourself with **My attendance** in the panel above.`
           : `${icon} **${label}** recorded: ${r.recorded} in voice. Missed it? Use **My attendance** in the panel above.`,
         [],
@@ -661,6 +672,20 @@ export class EventRunner {
     if (!result) return;
     const channel = await this.channelOf(ev);
     const label = idx === 0 ? "On time" : `Hour ${idx}`;
+    if (ev.singleAward) {
+      // One rolling attendance: the start is announced, later reads just join it.
+      if (idx === 0) {
+        await post(
+          channel,
+          missed
+            ? `📋 Attendance for **${ev.title}** couldn't be read from voice because the bot was offline. If you were at the raid, add yourself with **My attendance** in the panel above.`
+            : `📋 Attendance for **${ev.title}** started: ${result.recorded} in voice. It's read again when the mob's death is recorded. Missed? Use **My attendance** in the panel above.`,
+          [],
+          messageNonce("k", ev.id, idx),
+        );
+      }
+      return;
+    }
     const text = missed
       ? `📋 **${label}** attendance was missed because the bot was offline. If you were there, add yourself with **My attendance** in the panel above.`
       : `📋 **${label}** attendance taken: ${result.recorded} in voice. Missed it? Use **My attendance** in the panel above.`;
@@ -921,6 +946,22 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     const [ticks, mine] = await Promise.all([ctx.run((db) => listTicks(db, eventId)), ctx.run((db) => myTickIds(db, eventId, interaction.user.id))]);
     if (!ticks.length) throw new UserError("No attendance has been taken yet.");
     if (ev.status === "archived" || ev.status === "cancelled") throw new UserError("That event is over.");
+    if (ev.singleAward) {
+      // One attendance list for the whole raid: no checkpoints to pick from, just the raid itself.
+      const there = mine.length > 0;
+      await interaction.reply({
+        ...ephemeral,
+        content: there ? `You're on the attendance for **${ev.title}**.` : `You're not on the attendance for **${ev.title}**. Were you there?`,
+        components: [
+          new ActionRowBuilder<ButtonBuilder>().addComponents(
+            there
+              ? new ButtonBuilder().setCustomId(ID.rolling(eventId, false)).setLabel(clip(`I wasn't at ${ev.title}`, 80)).setStyle(ButtonStyle.Secondary)
+              : new ButtonBuilder().setCustomId(ID.rolling(eventId, true)).setLabel(clip(`I was at ${ev.title}`, 80)).setStyle(ButtonStyle.Success),
+          ),
+        ],
+      });
+      return;
+    }
     const menu = new StringSelectMenuBuilder()
       .setCustomId(ID.ticks(eventId))
       .setPlaceholder("Checkpoints you were at")
@@ -938,6 +979,14 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
       components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)],
     });
     return;
+  }
+
+  if (interaction.isButton() && action === "roll") {
+    await interaction.deferUpdate();
+    const on = extra === "on";
+    await ctx.run((db) => setRollingAttendance(db, actor, ctx.guild, eventId, interaction.user.id, on));
+    await interaction.editReply({ content: on ? `Saved. You're on the attendance for **${ev.title}**.` : `Saved. You're off the attendance for **${ev.title}**.`, components: [] });
+    return redraw();
   }
 
   if (interaction.isStringSelectMenu() && action === "ticks") {

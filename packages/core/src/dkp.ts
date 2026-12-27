@@ -43,7 +43,7 @@ import {
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
-import { canEditEvent, requireDkpEvent, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, timedTickCount, TOD_IDX, type EventRow, channelName } from "./events";
+import { canEditEvent, requireDkpEvent, endSingleRaid, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, timedTickCount, TOD_IDX, type EventRow, channelName } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
@@ -59,24 +59,30 @@ export type PayoutType = typeof payoutTypes.$inferSelect;
  * clear trigger point, either a time from the event's start or a Discord
  * command. Officers set what each pays per event type and raid mob.
  */
-/** "manual" (Officer award) was dropped from the list (Dustin, 2026-12-21); hand awards pick no payout. */
-export const PAYOUT_ORDER: PayoutTrigger[] = ["on_time", "hourly", "no_kill", "kill", "tod"];
+/**
+ * "manual" (Officer award) was dropped from the list (Dustin, 2026-12-21); hand awards pick no payout.
+ * The old "No kill" (no_kill) was dropped too and Time of death (tod) became "No Kill" (Dustin, 2026-12-27):
+ * a single award raid pays it to everyone on its attendance when it closes without a kill.
+ */
+export const PAYOUT_ORDER: PayoutTrigger[] = ["on_time", "hourly", "kill", "tod"];
+/** The payouts a single award raid has: one of the two, once, to everyone on its attendance. */
+export const SINGLE_AWARD_TRIGGERS: PayoutTrigger[] = ["kill", "tod"];
 
 export const PAYOUT_NAME: Record<PayoutTrigger, string> = {
   on_time: "On time",
   hourly: "Hourly",
-  no_kill: "No kill",
+  no_kill: "No kill (retired)",
   kill: "Kill",
-  tod: "Time of death",
+  tod: "No Kill",
   manual: "Officer award",
 };
 
 export const PAYOUT_DESCRIPTION: Record<PayoutTrigger, string> = {
   on_time: "Pays once at the event's start time. The bot reads who is in voice then.",
   hourly: "Pays at each hourly check after the start (Hour 1 at start + 1h, Hour 2 at start + 2h, and so on). Stopping the raid over 30 minutes after the last check takes one final check, which pays the same. The bot reads who is in voice at each one.",
-  no_kill: "Pays once when the event closes on its own, 24 hours after the start, if no kill was recorded. Goes to everyone who attended.",
-  kill: "Pays each time /event kill [mob] is run in the event's thread (or a kill is recorded on the event page), at that mob's value, to whoever is in voice right then. /tod and items don't record kills.",
-  tod: "Only for mobs with a spawn variance. Pays once per event, when the first /tod for the event's mob or the first /event item add records its time of death. Goes to whoever is in voice right then.",
+  no_kill: "Retired. Older events that started with it still pay it when they close without a kill.",
+  kill: "Single award raids: pays once, to everyone on the raid's attendance, when an item is added or /event kill is run (never both). Other raids: pays each time /event kill [mob] is run in the event's thread (or a kill is recorded on the event page), at that mob's value, to whoever is in voice right then; /tod and items don't record kills there.",
+  tod: "Single award raids: pays once, to everyone on the raid's attendance, when the raid closes 24 hours after its start with no item and no kill. Other raids: only for mobs with a spawn variance, pays once per event when the first /tod for the event's mob or the first /event item add records its time of death, to whoever is in voice right then.",
   manual: "Never pays on its own. An officer picks it under Give an award on the event page, and the amount fills in from its value.",
 };
 
@@ -147,6 +153,12 @@ export async function ensureFixedPayoutTypes(db: Tx) {
   await db.transaction(async (tx) => {
     // Retire the rest, freeing their names, and move their values to the fixed payout where it has none.
     for (const r of rows.filter((x) => !keepIds.has(x.id))) {
+      // The old "No kill" paid single award raids that closed without a kill: its values become those types' No Kill values, where they have none.
+      const noKill = r.trigger === "no_kill" ? keep.get("tod") : undefined;
+      if (noKill) {
+        await tx.execute(sql`insert into event_type_payouts (guild_id, event_type_id, payout_type_id, amount) select guild_id, event_type_id, ${noKill.id}, amount from event_type_payouts where payout_type_id = ${r.id} and coalesce(amount, 0) > 0 and event_type_id in (select id from event_templates where single_award) on conflict (event_type_id, payout_type_id) do update set amount = excluded.amount where coalesce(event_type_payouts.amount, 0) = 0`);
+        await tx.execute(sql`insert into mob_payout_values (guild_id, mob_id, event_type_id, payout_type_id, amount) select guild_id, mob_id, event_type_id, ${noKill.id}, amount from mob_payout_values where payout_type_id = ${r.id} and event_type_id in (select id from event_templates where single_award) on conflict do nothing`);
+      }
       const k = keep.get(r.trigger);
       if (k) {
         await tx.execute(sql`insert into event_type_payouts (guild_id, event_type_id, payout_type_id, amount) select guild_id, event_type_id, ${k.id}, amount from event_type_payouts where payout_type_id = ${r.id} on conflict do nothing`);
@@ -497,7 +509,10 @@ export async function recordKill(db: Tx, actor: Actor, guild: GuildLike, ev: Eve
   if (!killWorth(await valuesOf(db, ev), mobId)) {
     throw new UserError("This event type and mob pairing doesn't have a configured DKP payout, so no kill was recorded.");
   }
+  // A single award raid pays one award: one kill is all it takes.
+  if (ev.singleAward && (await killCount(db, ev.id))) throw new UserError("This raid's kill is already recorded. A single award raid pays one Kill award, to everyone on its attendance.");
   const tick = await insertKill(db, ev, mobId);
+  await endSingleRaid(db, ev);
   await recordAudit(db, actor, {
     type: "event",
     action: "event.kill",
@@ -671,7 +686,13 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot, 
   const kills = ticks.filter((t) => t.kind === "kill" && !t.voicePending);
   // "No kill" pays once the event is over (closed, or being archived now).
   const over = ev.status === "closed" || ev.status === "archived";
-  for (const p of snap.payouts) {
+  if (ev.singleAward) {
+    // One award, once, to everyone on the rolling attendance; its checkpoints pay nothing themselves.
+    const single = await singleAward(db, ev, snap, ticks);
+    for (const a of single.awards) pay(a.payoutTypeId, null, everyone, a.amount, a.label);
+    if (single.awards.length && single.flat) pay(null, null, everyone, single.flat, "Bonus: Attendance");
+  }
+  for (const p of ev.singleAward ? [] : snap.payouts) {
     // The amount at a check, with that check's multiplier (or the one on all checks).
     const at = (idx: number, mobId: number | null | undefined) => multiplied(amountFor(snap, p, mobId), bonusFor(ev, idx));
     // Everyone in voice or manually added at that check or kill (the only option now).
@@ -696,7 +717,7 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot, 
     }
   }
   // Flat bonuses: an extra award at each check they're on, to whoever is on that check.
-  for (const t of ticks) {
+  for (const t of ev.singleAward ? [] : ticks) {
     const b = bonusFor(ev, t.idx);
     if (b?.kind === "flat" && !t.voicePending) pay(null, t.id, byTick.get(t.id) ?? [], b.value, `Bonus: ${checkpointLabel({ idx: t.idx }, t.mobId ? mobNames.get(t.mobId) : null)}`);
   }
@@ -707,6 +728,51 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot, 
     byKey.set(k, prev ? { ...prev, amount: prev.amount + a.amount } : a);
   }
   return [...byKey.values()];
+}
+
+export interface SingleAward {
+  /** kill = an item or a kill was recorded; no_kill = closed without either; open = still running, nothing decided. */
+  outcome: "kill" | "no_kill" | "open";
+  /** What everyone on the attendance gets, the raid's multiplier included. Empty while open, or when the value is 0. */
+  awards: { payoutTypeId: number; label: string; amount: number }[];
+  /** A flat bonus on the raid: paid once more to everyone, with the award. */
+  flat: number;
+  /** While open: what No Kill would pay if the raid closes as it stands. */
+  ifNoKill: number;
+  /** While open: what Kill would pay. */
+  ifKill: number;
+}
+
+/**
+ * A single award raid's one award (Dustin, 2026-12-27): Kill once an item is
+ * added or a kill is recorded (never both), else No Kill when it closes, 24
+ * hours after its start. Only the bonus on the whole raid applies: a
+ * multiplier on the award, a flat amount once on top.
+ */
+export async function singleAward(db: Tx, ev: EventRow, snap: PayoutSnapshot, ticks?: { kind: string; mobId: number | null }[]): Promise<SingleAward> {
+  ticks ??= await db.select({ kind: eventTicks.kind, mobId: eventTicks.mobId }).from(eventTicks).where(eq(eventTicks.eventId, ev.id)).orderBy(asc(eventTicks.idx));
+  const kill = ticks.find((t) => t.kind === "kill");
+  const [{ n: items } = { n: 0 }] = await db.select({ n: sql<number>`count(*)::int` }).from(eventLoot).where(eq(eventLoot.eventId, ev.id));
+  const bonus = ev.bonuses[ALL_CHECKS] ?? null;
+  const list = (trigger: PayoutTrigger, mobId: number | null, label: (p: SnapshotPayout) => string) =>
+    snap.payouts
+      .filter((p) => p.trigger === trigger)
+      .map((p) => ({ payoutTypeId: p.id, label: label(p), amount: multiplied(amountFor(snap, p, mobId), bonus) }))
+      .filter((a) => a.amount);
+  const killAwards = list("kill", kill?.mobId ?? ev.mobId, (p) => p.name);
+  // No Kill is the payout that used to be Time of death; a raid that started before the change may only hold the old "No kill".
+  const newer = list("tod", ev.mobId, () => PAYOUT_NAME.tod);
+  const noKillAwards = newer.length ? newer : list("no_kill", ev.mobId, () => PAYOUT_NAME.tod);
+  const sum = (a: { amount: number }[]) => a.reduce((n, x) => n + x.amount, 0);
+  const over = ev.status === "closed" || ev.status === "archived";
+  const outcome = kill || items ? "kill" : over ? "no_kill" : "open";
+  return {
+    outcome,
+    awards: outcome === "kill" ? killAwards : outcome === "no_kill" ? noKillAwards : [],
+    flat: bonus?.kind === "flat" ? bonus.value : 0,
+    ifNoKill: sum(noKillAwards),
+    ifKill: sum(killAwards),
+  };
 }
 
 function awardKey(a: { payoutTypeId: number | null; tickId: number | null; memberId: string }) {
@@ -835,6 +901,8 @@ export interface BonusCheck {
 
 /** An event's attendance checks a bonus can go on: the ones taken, in order, then the On time and hourly ones still to come. */
 export async function bonusChecks(db: Tx, ev: EventRow): Promise<BonusCheck[]> {
+  // A single award raid has one award, so a bonus goes on the whole raid ("All checks") only.
+  if (ev.singleAward) return [];
   const ticks = await listTicks(db, ev.id);
   const counts = new Map(
     ticks.length
@@ -884,8 +952,10 @@ function checkPays(snap: PayoutSnapshot, trigger: PayoutTrigger, mobId: number |
 export interface AttendanceWorth {
   /** Checkpoint id → what being on it pays, bonuses included. */
   ticks: Record<number, number>;
-  /** Paid once to everyone who is on any checkpoint (No kill). */
-  everyone: { payoutTypeId: number; label: string; amount: number }[];
+  /** Paid once to everyone who is on any checkpoint (No kill; a single award raid's award and flat bonus, which has no payout). */
+  everyone: { payoutTypeId: number | null; label: string; amount: number }[];
+  /** A single award raid: its award as it stands. */
+  single?: SingleAward;
   /** Member id → awards given by hand at this event. */
   hand: Record<string, number>;
   /**
@@ -910,13 +980,23 @@ export async function attendanceWorth(db: Tx, ev: EventRow): Promise<AttendanceW
   const ticks = await listTicks(db, ev.id);
   const todPays = !!ev.todAt && (ev.todSource === "tod" || ev.todSource === "item") && !ev.deletedChecks.includes(TOD_IDX);
   const worth: AttendanceWorth = { ticks: {}, everyone: [], hand: {}, recorded: null };
+  const single = ev.singleAward ? await singleAward(db, ev, snap, ticks) : null;
+  if (single) {
+    worth.single = single;
+    worth.everyone = single.awards.map((a) => ({ ...a }));
+    if (single.awards.length && single.flat) worth.everyone.push({ payoutTypeId: null, label: "Bonus", amount: single.flat });
+  }
   for (const t of ticks) {
+    if (single) {
+      worth.ticks[t.id] = 0;
+      continue;
+    }
     const trigger = triggerOf(t.idx);
     const bonus = bonusFor(ev, t.idx);
     worth.ticks[t.id] = trigger === "tod" && !todPays ? (bonus?.kind === "flat" ? bonus.value : 0) : checkPays(snap, trigger, t.kind === "kill" ? t.mobId : ev.mobId, bonus).pays;
   }
   const over = ev.status === "closed" || ev.status === "archived";
-  for (const p of snap.payouts) {
+  for (const p of single ? [] : snap.payouts) {
     let amount = 0;
     if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) amount = amountFor(snap, p, ev.mobId);
     // A time of death from before it had its own checkpoint.
@@ -938,7 +1018,7 @@ export async function attendanceWorth(db: Tx, ev: EventRow): Promise<AttendanceW
       .groupBy(dkpLedger.memberId, dkpLedger.tickId, dkpLedger.payoutTypeId);
     for (const r of rows) {
       const mine = (worth.recorded[r.memberId] ??= {});
-      const key = r.tickId !== null ? String(r.tickId) : `p${r.payoutTypeId}`;
+      const key = r.tickId !== null ? String(r.tickId) : `p${r.payoutTypeId ?? "bonus"}`;
       mine[key] = (mine[key] ?? 0) + r.total;
     }
   }
@@ -996,7 +1076,7 @@ export async function setCheckBonus(db: Tx, actor: Actor, guild: GuildLike, even
     const snap = snapshotOf(ev) ?? (await currentValues(tx, ev.templateId));
     const after = { bonuses };
     const lines = all
-      ? (["on_time", "hourly", "kill", "tod"] as const)
+      ? (ev.singleAward ? (["kill", "tod"] as const) : (["on_time", "hourly", "kill", "tod"] as const))
           .map((t) => ({ name: PAYOUT_NAME[t], ...checkPays(snap, t, ev.mobId, bonuses[ALL_CHECKS] ?? null) }))
           // Time of death only pays for some mobs: leave it out when it's worth nothing.
           .filter((l) => l.name !== PAYOUT_NAME.tod || l.base > 0)

@@ -7,7 +7,6 @@ import { PermissionError, UserError } from "./errors";
 import { canEditEvent, requireDkpEvent, finalCheckIdx, listTicks, nextCheck, tickLabel, timedTickCount, type EventRow } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { canCreateEventType } from "./event-taxonomy";
-import { POP_EVENT_TYPE } from "./pop";
 import { formatSpan } from "./timers";
 
 type GuildLike = { settings: Pick<GuildSettings, "features"> };
@@ -41,11 +40,9 @@ export function requireRaidControl(actor: Actor, guild: GuildLike, ev: EventRow)
   if (ev.endedAt) throw new UserError("This raid was already ended.");
 }
 
-/** Single-target raids (what a batphone opens) have no hourly DKP, so they get no final check (Dustin, 2026-12-23). One retyped to an hourly raid does. */
-export async function takesFinalCheck(db: Tx, ev: Pick<EventRow, "templateId">) {
-  if (!ev.templateId) return true;
-  const [type] = await db.select({ name: eventTemplates.name }).from(eventTemplates).where(eq(eventTemplates.id, ev.templateId));
-  return type?.name.toLowerCase() !== POP_EVENT_TYPE.toLowerCase();
+/** Single award raids (what a batphone opens) have no hourly DKP, so they get no final check (Dustin, 2026-12-23). One retyped to an hourly raid does. */
+export async function takesFinalCheck(_db: Tx, ev: Pick<EventRow, "singleAward">) {
+  return !ev.singleAward;
 }
 
 /**
@@ -119,7 +116,7 @@ export async function changeEventType(db: Tx, actor: Actor, guild: GuildLike, ev
   await db
     .update(events)
     // A running event takes the new type's current payout values.
-    .set({ templateId: type.id, panelDirtyAt: new Date(), discordEventSyncedAt: null, updatedAt: new Date(), ...(ev.status === "live" ? { payoutRule: {}, payoutDirtyAt: new Date() } : {}) })
+    .set({ templateId: type.id, singleAward: ev.awardsDkp && type.singleAward, panelDirtyAt: new Date(), discordEventSyncedAt: null, updatedAt: new Date(), ...(ev.status === "live" ? { payoutRule: {}, payoutDirtyAt: new Date() } : {}) })
     .where(eq(events.id, ev.id));
   await recordAudit(db, actor, {
     type: "event",

@@ -281,6 +281,13 @@
       "when": 1798334898251,
       "tag": "0039_icon_recheck_reset",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798383700000,
+      "tag": "0040_single_award_raids",
+      "breakpoints": true
     }
   ]
 }

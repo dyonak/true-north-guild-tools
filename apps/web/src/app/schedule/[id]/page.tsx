@@ -84,7 +84,9 @@ async function Kills({ view, viewer }: { view: EventView; viewer: Viewer }) {
           </ActionForm>
         ) : null}
         <p className="muted small">
-          A kill notes who is in voice when it&apos;s recorded. In Discord: /event kill in the event&apos;s thread. /tod and items don&apos;t record kills.
+          {ev.singleAward
+            ? "This raid pays one Kill award to everyone on its attendance. Adding an item makes it a kill already; recording one here does the same and reads voice once more. In Discord: /event kill in the event's thread."
+            : "A kill notes who is in voice when it's recorded. In Discord: /event kill in the event's thread. /tod and items don't record kills."}
         </p>
       </div>
     </>
@@ -120,7 +122,7 @@ async function Bonus({ event: ev, people, viewer }: { event: EventRow; people: {
               <label>
                 Bonus on
                 <select name="check" defaultValue={ALL_CHECKS}>
-                  <option value={ALL_CHECKS}>All checks (including later ones)</option>
+                  <option value={ALL_CHECKS}>{ev.singleAward ? "The raid's award" : "All checks (including later ones)"}</option>
                   {checks.map((c) => (
                     <option key={c.key} value={c.key}>
                       {c.label} · {c.people === null ? "upcoming" : `${c.people} ${c.people === 1 ? "person" : "people"}`}
@@ -131,7 +133,7 @@ async function Bonus({ event: ev, people, viewer }: { event: EventRow; people: {
               <label>
                 Type
                 <select name="kind" defaultValue="flat">
-                  <option value="flat">Flat (added at each check)</option>
+                  <option value="flat">{ev.singleAward ? "Flat (added once to the award)" : "Flat (added at each check)"}</option>
                   <option value="multiplier">Multiplier</option>
                   <option value="remove">Remove bonus</option>
                 </select>
@@ -142,7 +144,9 @@ async function Bonus({ event: ev, people, viewer }: { event: EventRow; people: {
               </label>
               <Submit className="secondary">Save bonus</Submit>
             </div>
-            <p className="muted small">A check&apos;s own bonus replaces the one on all checks. In Discord: /event bonus in the event&apos;s thread.</p>
+            <p className="muted small">
+              {ev.singleAward ? "Applies to the Kill or No Kill award, whichever the raid ends with." : "A check's own bonus replaces the one on all checks."} In Discord: /event bonus in the event&apos;s thread.
+            </p>
           </ActionForm>
         ) : (
           <p className="muted small">The event is archived, so its bonuses are final.</p>

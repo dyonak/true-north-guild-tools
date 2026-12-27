@@ -309,9 +309,10 @@ function EventTypeForm({ type }: { type?: EventType }) {
       </div>
       {/* Keyed on the saved values so the fields show them after a save (the form otherwise keeps its first defaults). */}
       <EventTypeOptions
-        key={type ? `${mobLinkOf(type)}:${type.awardsDkp}:${type.createLevel}` : "new"}
+        key={type ? `${mobLinkOf(type)}:${type.awardsDkp}:${type.singleAward}:${type.createLevel}` : "new"}
         mobLink={type ? mobLinkOf(type) : "none"}
         awardsDkp={type?.awardsDkp ?? true}
+        singleAward={type?.singleAward ?? false}
         createLevel={type?.createLevel ?? "officer"}
         links={MOB_LINKS.map((l) => ({ value: l, label: MOB_LINK_LABEL[l] }))}
         linksNoDkp={MOB_LINKS.map((l) => ({ value: l, label: MOB_LINK_LABEL_NO_DKP[l] }))}
@@ -340,6 +341,7 @@ function EventTypesSection({ types }: { types: EventType[] }) {
             <strong>{t.name}</strong>
             {!t.active ? <span className="badge">retired</span> : null}
             {!t.awardsDkp ? <span className="badge nodkp">no DKP</span> : null}
+            {t.singleAward ? <span className="badge">single award</span> : null}
             <span className="badge">{CREATE_LEVEL_LABEL[t.createLevel].toLowerCase()}</span>
             {mobLinkOf(t) === "required" ? <span className="badge">mob required</span> : mobLinkOf(t) === "optional" ? <span className="badge">mob optional</span> : null}
             {t.description ? <span className="muted small"> · {t.description}</span> : null}
