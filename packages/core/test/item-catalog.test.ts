@@ -1,9 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { auditLog, items, mobItems, type Db } from "@tn/db";
+import { auditLog, eventLoot, events, items, mobItems, type Db } from "@tn/db";
 import {
   addMob,
   applyItemRescan,
+  deleteItem,
+  itemUsage,
+  itemUsageText,
   itemRescanUrl,
   formatDrop,
   gameLink,
@@ -147,5 +150,29 @@ describe("rescanning an item", () => {
     const [audit] = await db.select().from(auditLog).where(eq(auditLog.action, "item.rescanned"));
     expect(audit!.summary).toBe("Lee rescanned Mirage from the wiki (1 stat, 1 dropper, 1 new general mob)");
     expect(itemRescanUrl({ name: "No Link", wikiUrl: null })).toBe("https://monstersandmemories.miraheze.org/wiki/No_Link");
+  });
+});
+
+describe("deleting an item", () => {
+  it("Guild Leaders delete it; loot records stay by name with their DKP", async () => {
+    const [item] = await db.insert(items).values({ name: "Mirage" }).returning();
+    const mob = await addMob(db, officer, { name: "Lady Elana Torvald" });
+    await db.insert(mobItems).values({ mobId: mob.id, itemId: item!.id });
+    const [ev] = await db.insert(events).values({ title: "Raid night", startAt: new Date() }).returning();
+    await db.insert(eventLoot).values({ eventId: ev!.id, itemId: item!.id, name: "Mirage", characterName: "Rhaegar", cost: 40 });
+    expect(await itemUsage(db, item!.id)).toEqual({ loot: 1, gearSlots: 0, droppers: 1 });
+    expect(itemUsageText({ loot: 1, gearSlots: 2, droppers: 0 })).toBe("It is used in 1 raid loot record (kept, with the name and DKP unchanged), 2 gear set slots (emptied).");
+    expect(itemUsageText({ loot: 0, gearSlots: 0, droppers: 0 })).toBe("It isn't used anywhere.");
+
+    await expect(deleteItem(db, member, item!.id)).rejects.toThrow(/Only Guild Leaders and Guild Admins/);
+    await expect(deleteItem(db, officer, item!.id)).rejects.toThrow(/Only Guild Leaders and Guild Admins/);
+    await deleteItem(db, leader, item!.id);
+    expect(await getItem(db, item!.id)).toBeUndefined();
+    expect(await db.select().from(mobItems)).toHaveLength(0);
+    const [loot] = await db.select().from(eventLoot);
+    expect(loot).toMatchObject({ itemId: null, name: "Mirage", characterName: "Rhaegar", cost: 40 });
+    const [audit] = await db.select().from(auditLog).where(eq(auditLog.action, "item.deleted"));
+    expect(audit!.summary).toBe("Lee deleted Mirage from the item list");
+    await expect(deleteItem(db, leader, item!.id)).rejects.toThrow(/isn't on the item list/);
   });
 });

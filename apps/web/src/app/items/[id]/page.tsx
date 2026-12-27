@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { dkpVisible, formatDate, gameLink, getItem, getItemIcon, itemDrops, itemSiteLinks, itemWins } from "@tn/core";
+import { dkpVisible, formatDate, gameLink, getItem, getItemIcon, itemDrops, itemSiteLinks, itemUsage, itemUsageText, itemWins } from "@tn/core";
 import { CopyGameLink } from "@/components/CopyGameLink";
 import { ItemCard } from "@/components/ItemLink";
 import { RaidIcon } from "@/components/RaidIcon";
 import { scoped } from "@/lib/site";
 import { requireItems } from "@/lib/viewer";
 import { RescanItem } from "@/components/RescanItem";
+import { DeleteItem } from "@/components/DeleteItem";
 
 export default async function ItemPage({ params }: { params: Promise<{ id: string }> }) {
   const viewer = await requireItems();
@@ -17,6 +18,7 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
   const hasIcon = !!item.iconId && !!(await scoped((db) => getItemIcon(db, item.iconId!)));
   const wins = await scoped((db) => itemWins(db, item.id));
   const showCost = dkpVisible(viewer.guild, viewer.access);
+  const usage = viewer.access.canManageSystem ? itemUsageText(await scoped((db) => itemUsage(db, item.id))) : "";
   const link = item.gameLinkId ? gameLink(item.name, item.gameLinkId) : null;
 
   return (
@@ -27,10 +29,9 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
       <div className="item-top">
         <h1>{item.name}</h1>
         <div className="row" style={{ alignItems: "center" }}>
-          {viewer.access.canManageSystem ? (
-            <RescanItem itemId={item.id} />
-          ) : null}
+          {viewer.access.canManageSystem ? <RescanItem itemId={item.id} /> : null}
           <CopyGameLink link={link} />
+          {viewer.access.canManageSystem ? <DeleteItem itemId={item.id} name={item.name} usage={usage} /> : null}
         </div>
       </div>
 

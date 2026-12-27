@@ -8,6 +8,7 @@ import {
   createCharacter,
   createGearSet,
   deleteGearSet,
+  deleteItem,
   dueItemImport,
   failIcon,
   featureEnabled,
@@ -130,6 +131,15 @@ describe("gear sets", () => {
     expect(Object.keys(view.slots).sort()).toEqual(["chest", "finger1"]);
     expect(await getGearSet(db, fighter, 9999)).toBeUndefined();
     expect(await getGearSet(db, 9999, null)).toBeUndefined();
+  });
+
+  it("a deleted item leaves its slot empty and the rest of the set alone", async () => {
+    await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "chest", itemId: ids.plate });
+    await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "finger1", itemId: ids.band });
+    const r = await deleteItem(db, actorFor("900000000000000001", ["member"], "Lee"), ids.plate);
+    expect(r.usage.gearSlots).toBe(1);
+    const view = (await getGearSet(db, fighter, null))!;
+    expect(Object.keys(view.slots)).toEqual(["finger1"]);
   });
 
   it("only takes items that fit the slot and the character's class and race", async () => {
