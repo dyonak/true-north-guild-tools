@@ -4,6 +4,7 @@ import { featureEnabled, gameClassCode, gameRaceCode, getGearSet } from "@tn/cor
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { GearBoard } from "@/components/GearBoard";
 import { GearSetTags, NewGearSet } from "@/components/GearSetTags";
+import { ShareGearSet } from "@/components/ShareGearSet";
 import { deleteGearSetAction, renameGearSetAction } from "@/lib/gear-actions";
 import { scoped } from "@/lib/site";
 import { requireGearSets } from "@/lib/viewer";
@@ -36,6 +37,7 @@ export default async function GearSetPage({ params, searchParams }: { params: Pr
       <div className="gear-sets-bar">
         <GearSetTags characterId={character.id} sets={sets} current={set} />
         {canEdit ? <NewGearSet characterId={character.id} /> : null}
+        {canEdit ? <ShareGearSet characterId={character.id} setId={set.id} setName={set.name} /> : null}
       </div>
 
       <GearBoard

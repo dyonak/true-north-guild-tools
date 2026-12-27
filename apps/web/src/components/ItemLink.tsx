@@ -9,7 +9,7 @@ function Row({ s }: { s: ItemStat }) {
   return (
     <div className="ic-row">
       <span className="ic-label">{s.label}</span>
-      <span>{s.value}</span>
+      <span className={/^-\d/.test(s.value.trim()) ? "ic-neg" : undefined}>{s.value}</span>
     </div>
   );
 }
@@ -52,7 +52,7 @@ export function ItemCard({ item, variant = "hover" }: { item: CardItem; variant?
       {attrs.length ? (
         <span className="ic-attrs">
           {attrs.map((s) => (
-            <span key={s.label} className="ic-attr">
+            <span key={s.label} className={s.value.trim().startsWith("-") ? "ic-attr neg" : "ic-attr"}>
               <span className="ic-label">{s.label}</span> {s.value}
             </span>
           ))}

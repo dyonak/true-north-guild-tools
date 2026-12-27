@@ -194,6 +194,7 @@ details.fold > .fold-body { padding: 0.25rem 0 1rem; }
 .ic-label { color: var(--muted); }
 .ic-attrs { display: flex !important; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
 .ic-attr { white-space: nowrap; color: var(--ok); }
+.ic-attr.neg, .ic-neg { color: var(--danger); }
 .ic-attr .ic-label { color: var(--muted); }
 .ic-meta { color: var(--muted); }
 .ic-foot { display: flex !important; flex-direction: column; border-top: 1px solid var(--border); padding-top: 0.35rem; color: var(--muted); }
@@ -592,3 +593,5 @@ dialog.gear-dialog { width: min(44rem, 94vw); overflow: visible; margin-top: 8vh
   .gear-slot-box img, .gear-slot-box .gear-noicon { width: 34px !important; height: 34px !important; }
   .gear-slot-label { font-size: 0.6rem; }
 }
+.gear-share select { width: 100%; margin: 0.5rem 0; }
+.gear-share .msg { margin: 0.5rem 0 0; }

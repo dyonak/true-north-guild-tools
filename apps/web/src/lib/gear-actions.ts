@@ -1,8 +1,11 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { createGearSet, deleteGearSet, renameGearSet, setGearSlot, UserError, type GearItem } from "@tn/core";
+import { loadConfig } from "@tn/config";
+import { createGearSet, deleteGearSet, queueGearShare, renameGearSet, setGearSlot, UserError, type GearItem } from "@tn/core";
+import { guildSiteUrl, platformDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
+import { shareChannelsFor, type ShareChannel } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
 import { requireGearSets } from "@/lib/viewer";
 
@@ -59,4 +62,36 @@ export async function deleteGearSetAction(_: ActionState, fd: FormData): Promise
   }, PATHS);
   if (to && !state.error) redirect(to);
   return state;
+}
+
+/** The Discord channels the signed-in person can share a gear set into (asked for when the Share dialog opens). */
+export async function gearShareChannelsAction(): Promise<{ error: string } | { channels: ShareChannel[] }> {
+  try {
+    const v = await requireGearSets();
+    return { channels: await shareChannelsFor(v.guild, v.discordId) };
+  } catch (err) {
+    if (err && typeof err === "object" && "digest" in err) throw err;
+    console.error(err);
+    return { error: "Discord's channel list couldn't be read just now. Try again in a minute." };
+  }
+}
+
+/** Queues a gear set to be posted by the bot in a channel the person can send to. */
+export async function shareGearSetAction(input: { characterId: number; setId: number | null; channelId: string }): Promise<{ error: string } | { ok: string }> {
+  const state = await runAction(async () => {
+    const v = await requireGearSets();
+    let channels: ShareChannel[];
+    try {
+      channels = await shareChannelsFor(v.guild, v.discordId);
+    } catch (err) {
+      console.error(err);
+      throw new UserError("Discord's channel list couldn't be read just now. Try again in a minute.");
+    }
+    const channel = channels.find((c) => c.id === input.channelId);
+    if (!channel) throw new UserError("You can't send messages in that channel. Pick another.");
+    const siteUrl = await guildSiteUrl(platformDb(), v.guild, loadConfig());
+    await scoped((db) => queueGearShare(db, v.actor, { characterId: input.characterId, setId: input.setId, channelId: channel.id, siteUrl }));
+    return `Sent to #${channel.name}. It shows up there in a few seconds.`;
+  });
+  return state.error ? { error: state.error } : { ok: state.ok ?? "Sent." };
 }

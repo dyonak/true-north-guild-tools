@@ -10,6 +10,7 @@ export interface GuildMemberResponse {
   avatar: string | null;
   roles: string[];
   joined_at: string;
+  communication_disabled_until?: string | null;
 }
 
 /** Reads the signed-in user's membership in a Discord server with their own OAuth token (guilds.members.read). */
@@ -25,7 +26,7 @@ export async function botTokenFor(guild: GuildContext): Promise<string> {
 }
 
 /** The server's role list, shared by logins and the Settings tab; read at most every five minutes. */
-const serverRoles = new DiscordCache<{ id: string; name: string; position: number; managed: boolean }[]>(5 * 60_000);
+const serverRoles = new DiscordCache<{ id: string; name: string; position: number; managed: boolean; permissions: string }[]>(5 * 60_000);
 
 /** The guild's Discord roles (bot token), cached per guild for five minutes; the last list is kept if Discord is rate-limiting. */
 export async function guildRoles(guild: GuildContext) {

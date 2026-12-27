@@ -35,3 +35,5 @@ export * from "./timers";
 export * from "./gear-math";
 export * from "./gear-sets";
 export * from "./item-icons";
+export * from "./discord-perms";
+export * from "./discord-shares";
