@@ -12,6 +12,7 @@ import {
   StringSelectMenuBuilder,
   type ButtonInteraction,
   type Guild,
+  type ModalSubmitInteraction,
   type GuildTextBasedChannel,
   type StringSelectMenuInteraction,
   type TextChannel,
@@ -87,6 +88,7 @@ import {
 } from "@tn/core";
 import type { BotContext } from "./context";
 import { log } from "./log";
+import { handleItemForms, ITEM_ACTIONS, ITEM_ID } from "./event-items";
 
 /** Custom ids: ev:<action>:<eventId>[:<extra>] */
 const ID = {
@@ -154,7 +156,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
   if (!dkp) {
     if (ev.status === "live") lines.push(`**Active** · this channel is removed <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   } else if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
-  else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/event item add\` in the discussion thread.`);
+  else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with **Add Item** below, or \`/event item add\` in the discussion thread.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
   const next = dkp ? nextCheck(ev, timedTickCount(view.ticks, ev), now) : null;
   if (next && ev.checksPausedAt) lines.push(`⏸️ Paused <t:${unix(ev.checksPausedAt)}:R>. ${next.label} attendance is taken ${untilCheck(next.at, now)} after the raid resumes.`);
@@ -224,18 +226,24 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
     new ButtonBuilder().setCustomId(ID.kill(ev.id)).setLabel("Add Kill").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(ID.noKill(ev.id)).setLabel("Add No-Kill").setStyle(ButtonStyle.Secondary),
   );
+  // Items can be recorded while the raid is live, on every raid type: a form each, so they work where people can't send messages.
+  const itemRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(ITEM_ID.add(ev.id)).setLabel("Add Item").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(ITEM_ID.remove(ev.id)).setLabel("Delete Item").setStyle(ButtonStyle.Danger).setDisabled(!view.loot.length),
+  );
+  const items = ev.status === "live" ? [itemRow] : [];
   const started = ev.status === "live" || ev.status === "closed";
   const components = !dkp
     ? signupsOpen(ev, now)
       ? [signupRow]
       : []
     : signupsOpen(ev, now)
-      ? [signupRow, attendanceRow]
+      ? [signupRow, ...items, attendanceRow]
       : ev.singleAward
         ? started
-          ? [outcomeRow, attendanceRow]
+          ? [outcomeRow, ...items, attendanceRow]
           : [attendanceRow]
-        : [...(next ? [controlRow] : []), ...(ev.status === "live" ? [attemptRow] : []), attendanceRow];
+        : [...(next ? [controlRow] : []), ...(ev.status === "live" ? [attemptRow] : []), ...items, attendanceRow];
   return { embeds: [embed], components, allowedMentions: { parse: [] as never[] } };
 }
 
@@ -882,7 +890,7 @@ export class EventRunner {
 
 const ephemeral = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] as never[] } } as const;
 
-export async function handleEventInteraction(ctx: BotContext, runner: EventRunner | undefined, interaction: ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached">) {
+export async function handleEventInteraction(ctx: BotContext, runner: EventRunner | undefined, interaction: ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached"> | ModalSubmitInteraction<"cached">) {
   const [, action, rawId, extra] = interaction.customId.split(":");
   const eventId = Number(rawId);
   const actor = ctx.actorFor(interaction.member);
@@ -893,6 +901,10 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     const fresh = await ctx.run((db) => getEvent(db, eventId));
     if (fresh && runner) await runner.refreshPanel(fresh).catch((e) => log.error("panel refresh failed", e));
   };
+
+  if (ITEM_ACTIONS.has(action ?? "")) return handleItemForms(ctx, actor, ev, interaction, action!, extra, redraw);
+  // Everything below is a button or a pick list.
+  if (interaction.isModalSubmit()) return;
 
   if (interaction.isButton() && action === "signup") {
     // A panel that hasn't been redrawn yet can still show the buttons for a moment after the start.
