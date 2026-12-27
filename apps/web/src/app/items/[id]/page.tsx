@@ -1,13 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { dkpVisible, formatDate, gameLink, getItem, itemDrops, itemSiteLinks, itemWins } from "@tn/core";
-import { ActionForm, Submit } from "@/components/ActionForm";
 import { CopyGameLink } from "@/components/CopyGameLink";
 import { ItemCard } from "@/components/ItemLink";
 import { RaidIcon } from "@/components/RaidIcon";
 import { scoped } from "@/lib/site";
 import { requireItems } from "@/lib/viewer";
-import { rescanItemAction } from "../actions";
+import { RescanItem } from "@/components/RescanItem";
 
 export default async function ItemPage({ params }: { params: Promise<{ id: string }> }) {
   const viewer = await requireItems();
@@ -28,10 +27,7 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
         <h1>{item.name}</h1>
         <div className="row" style={{ alignItems: "center" }}>
           {viewer.access.canManageSystem ? (
-            <ActionForm action={rescanItemAction} className="rescan">
-              <input type="hidden" name="itemId" value={item.id} />
-              <Submit className="secondary">Rescan</Submit>
-            </ActionForm>
+            <RescanItem itemId={item.id} />
           ) : null}
           <CopyGameLink link={link} />
         </div>

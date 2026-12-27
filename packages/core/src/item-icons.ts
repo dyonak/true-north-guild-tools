@@ -7,7 +7,8 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { gearSetItems, itemIcons, items, type Tx } from "@tn/db";
-import { UserError } from "./errors";
+import { recordAudit, type Actor } from "./audit";
+import { PermissionError, UserError } from "./errors";
 import { WIKI_HOSTS } from "./wiki-loot";
 import { currentItemImport, iconIdFromRow, iconImportStarted, startItemImport } from "./item-import";
 
@@ -52,6 +53,14 @@ async function fetchPicture(url: string): Promise<{ contentType: string; data: s
   const bytes = Buffer.from(await res.arrayBuffer());
   if (!bytes.length || bytes.length > MAX_ICON_BYTES) throw new UserError("The picture's size is wrong for an icon.");
   return { contentType, data: bytes.toString("base64") };
+}
+
+export type IconSource = "miraheze" | "mmwiki";
+export const ICON_SOURCE_LABEL: Record<IconSource, string> = { miraheze: "Miraheze Wiki", mmwiki: "MnM Wiki" };
+
+/** Fetches an icon's picture from one named wiki (a Rescan asks each wiki for its own). */
+export function fetchIconFrom(source: IconSource, iconId: string) {
+  return fetchPicture(source === "mmwiki" ? mmWikiIconUrl(iconId) : iconFileUrl(iconId));
 }
 
 /**
@@ -200,4 +209,56 @@ export async function startIconImportOnce(db: Tx): Promise<boolean> {
   if (running && !running.doneAt) return false;
   await startItemImport(db, { discordId: null, name: "System", source: "system", access: null }, "icons");
   return true;
+}
+
+/** An icon a Rescan found for an item on one wiki, with its freshly fetched picture. */
+export interface RescannedIcon {
+  source: IconSource;
+  iconId: string;
+  file: { contentType: string; data: string };
+}
+
+/**
+ * Stores the icons a Rescan just fetched (replacing any older picture) and
+ * points the item at one. With one icon, that's it. When the two wikis have
+ * different icons, the item keeps the one it had if that's among them, else
+ * takes the icon of the wiki it came from, and the choices are returned so the
+ * person who ran the Rescan can pick.
+ */
+export async function saveRescannedIcons(db: Tx, actor: Actor, itemId: number, found: RescannedIcon[]): Promise<{ iconId: string | null; choices: { source: IconSource; iconId: string }[] }> {
+  if (!actor.access?.canManageSystem) throw new PermissionError("Only Guild Leaders and Guild Admins can rescan items.");
+  const [item] = await db.select({ id: items.id, iconId: items.iconId, wikiUrl: items.wikiUrl }).from(items).where(eq(items.id, itemId));
+  if (!item) throw new UserError("That item isn't on the item list.");
+  const distinct = found.filter((f, i) => found.findIndex((o) => o.iconId === f.iconId) === i);
+  for (const f of distinct) {
+    await db
+      .insert(itemIcons)
+      .values({ iconId: f.iconId, ...f.file, fetchedAt: new Date(), attempts: 1 })
+      .onConflictDoUpdate({ target: itemIcons.iconId, set: { ...f.file, error: null, fetchedAt: new Date() } });
+  }
+  if (!distinct.length) return { iconId: item.iconId, choices: [] };
+  const own: IconSource | null = item.wikiUrl?.includes(WIKI_HOSTS.mmwiki) ? "mmwiki" : item.wikiUrl?.includes(WIKI_HOSTS.miraheze) ? "miraheze" : null;
+  const pick = distinct.find((f) => f.iconId === item.iconId) ?? distinct.find((f) => f.source === own) ?? distinct[0]!;
+  await db.update(items).set({ iconId: pick.iconId, iconWantedAt: null, iconCheckedAt: new Date(), updatedAt: new Date() }).where(eq(items.id, item.id));
+  return { iconId: pick.iconId, choices: distinct.length > 1 ? distinct.map(({ source, iconId }) => ({ source, iconId })) : [] };
+}
+
+/** The person who ran a Rescan picks which wiki's icon the item shows. */
+export async function chooseItemIcon(db: Tx, actor: Actor, itemId: number, iconId: string) {
+  if (!actor.access?.canManageSystem) throw new PermissionError("Only Guild Leaders and Guild Admins can pick an item's icon.");
+  const [item] = await db.select({ id: items.id, name: items.name, iconId: items.iconId }).from(items).where(eq(items.id, itemId));
+  if (!item) throw new UserError("That item isn't on the item list.");
+  const [pic] = await db.select({ has: sql<boolean>`${itemIcons.data} is not null` }).from(itemIcons).where(eq(itemIcons.iconId, iconId));
+  if (!pic?.has) throw new UserError("That icon isn't one we hold. Rescan the item again.");
+  if (item.iconId === iconId) return;
+  await db.update(items).set({ iconId, updatedAt: new Date() }).where(eq(items.id, item.id));
+  await recordAudit(db, actor, {
+    type: "system",
+    action: "item.icon_chosen",
+    summary: `${actor.name} picked the icon for ${item.name}`,
+    entityType: "item",
+    entityId: item.id,
+    before: { iconId: item.iconId },
+    after: { iconId },
+  });
 }
