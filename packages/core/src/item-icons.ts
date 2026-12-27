@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { gearSetItems, itemIcons, items, type Tx } from "@tn/db";
 import { UserError } from "./errors";
+import { WIKI_HOSTS } from "./wiki-loot";
 import { currentItemImport, iconIdFromRow, iconImportStarted, startItemImport } from "./item-import";
 
 /** Wait between icon pictures: a few a minute, so the whole set trickles in over some hours. */
@@ -32,15 +33,39 @@ export function iconFileUrl(iconId: string) {
   return `https://${ICON_HOST}/monstersandmemorieswiki/${hash[0]}/${hash.slice(0, 2)}/${encodeURIComponent(file)}`;
 }
 
-/** Fetches one icon picture. Throws a UserError when the wiki doesn't have it or sends something that isn't a picture. */
-export async function fetchIconFile(iconId: string): Promise<{ contentType: string; data: string }> {
-  const res = await fetch(iconFileUrl(iconId), { headers: { "User-Agent": USER_AGENT, Accept: "image/png,image/*" }, signal: AbortSignal.timeout(15_000), redirect: "follow" });
+/** Where monstersandmemories.wiki serves an icon's picture (the address its item pages use). */
+export function mmWikiIconUrl(iconId: string) {
+  return `https://${WIKI_HOSTS.mmwiki}/api/icons/proxy?id=${encodeURIComponent(iconId)}&size=128&v=2`;
+}
+
+/** Where to ask for an icon's picture, likeliest first: each wiki names its own uploads differently (Custom_… is monstersandmemories.wiki's). */
+export function iconSources(iconId: string) {
+  const urls = [iconFileUrl(iconId), mmWikiIconUrl(iconId)];
+  return /^Custom_/i.test(iconId) ? urls.reverse() : urls;
+}
+
+async function fetchPicture(url: string): Promise<{ contentType: string; data: string }> {
+  const res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "image/png,image/*" }, signal: AbortSignal.timeout(15_000), redirect: "follow" });
   if (!res.ok) throw new UserError(`The wiki answered ${res.status} ${res.statusText}.`.trim());
   const contentType = (res.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (!/^image\/(png|webp|jpeg|gif)$/.test(contentType)) throw new UserError("The wiki didn't send a picture.");
   const bytes = Buffer.from(await res.arrayBuffer());
   if (!bytes.length || bytes.length > MAX_ICON_BYTES) throw new UserError("The picture's size is wrong for an icon.");
   return { contentType, data: bytes.toString("base64") };
+}
+
+/**
+ * Fetches one icon picture, from whichever wiki has it. Throws a UserError
+ * when neither does (or sends something that isn't a picture).
+ */
+export async function fetchIconFile(iconId: string): Promise<{ contentType: string; data: string }> {
+  const [first, second] = iconSources(iconId) as [string, string];
+  try {
+    return await fetchPicture(first);
+  } catch (err) {
+    if (!(err instanceof UserError)) throw err;
+    return fetchPicture(second);
+  }
 }
 
 /** The next icon to fetch, if one is due: those in a gear set first, then the oldest. */
@@ -111,8 +136,8 @@ export function iconNameQuery(itemName: string) {
 }
 
 /** The next item whose icon name someone is waiting on, oldest ask first. */
-export async function nextIconNameCheck(db: Tx): Promise<{ id: number; name: string } | undefined> {
-  const [row] = await db.select({ id: items.id, name: items.name }).from(items).where(and(isNotNull(items.iconWantedAt), isNull(items.iconId))).orderBy(asc(items.iconWantedAt)).limit(1);
+export async function nextIconNameCheck(db: Tx): Promise<{ id: number; name: string; wikiUrl: string | null } | undefined> {
+  const [row] = await db.select({ id: items.id, name: items.name, wikiUrl: items.wikiUrl }).from(items).where(and(isNotNull(items.iconWantedAt), isNull(items.iconId))).orderBy(asc(items.iconWantedAt)).limit(1);
   return row;
 }
 
@@ -123,12 +148,20 @@ export async function nextIconNameCheck(db: Tx): Promise<{ id: number; name: str
  */
 export async function saveIconName(db: Tx, item: { id: number; name: string }, rows: Record<string, unknown>[]): Promise<string | null> {
   const row = rows.find((r) => String(r.page_name ?? "").trim().toLowerCase() === item.name.toLowerCase()) ?? (rows.length === 1 ? rows[0] : undefined);
-  const iconId = row ? iconIdFromRow(row) : null;
+  return saveItemIconId(db, item.id, row ? iconIdFromRow(row) : null);
+}
+
+/**
+ * Records a look for one item's icon name: the name when one was found (from
+ * either wiki), and that the look happened. Returns the icon name when its
+ * picture still has to be fetched.
+ */
+export async function saveItemIconId(db: Tx, itemId: number, iconId: string | null): Promise<string | null> {
   if (iconId) await db.insert(itemIcons).values({ iconId }).onConflictDoNothing();
   await db
     .update(items)
     .set({ ...(iconId ? { iconId } : {}), iconWantedAt: null, iconCheckedAt: new Date() })
-    .where(eq(items.id, item.id));
+    .where(eq(items.id, itemId));
   return iconId ? await iconToFetchNow(db, iconId) : null;
 }
 
@@ -142,10 +175,10 @@ async function iconToFetchNow(db: Tx, iconId: string) {
  * What's still missing for one item's icon, right after the item was added
  * from a link: its icon name (look it up), or just the picture.
  */
-export async function iconNeedsFor(db: Tx, itemId: number): Promise<{ item: { id: number; name: string }; lookUpName: boolean; fetch: string | null } | undefined> {
-  const [item] = await db.select({ id: items.id, name: items.name, iconId: items.iconId }).from(items).where(eq(items.id, itemId));
+export async function iconNeedsFor(db: Tx, itemId: number): Promise<{ item: { id: number; name: string; wikiUrl: string | null }; lookUpName: boolean; fetch: string | null } | undefined> {
+  const [item] = await db.select({ id: items.id, name: items.name, iconId: items.iconId, wikiUrl: items.wikiUrl }).from(items).where(eq(items.id, itemId));
   if (!item) return undefined;
-  return { item: { id: item.id, name: item.name }, lookUpName: !item.iconId, fetch: item.iconId ? await iconToFetchNow(db, item.iconId) : null };
+  return { item: { id: item.id, name: item.name, wikiUrl: item.wikiUrl }, lookUpName: !item.iconId, fetch: item.iconId ? await iconToFetchNow(db, item.iconId) : null };
 }
 
 /** An icon's picture for serving, or undefined when we don't hold it. */

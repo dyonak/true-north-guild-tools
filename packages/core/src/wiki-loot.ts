@@ -369,6 +369,7 @@ export function parseMmWikiItem(html: string): ItemInfo {
     if (names.length) info.usableClasses = names;
   }
   info.gameLinkId = mmWikiGameLinkId(html);
+  info.iconId = mmWikiIconId(html);
   return info;
 }
 
@@ -383,6 +384,16 @@ export function mmWikiGameLinkId(html: string): string | null {
   const m = /\\?"item_link_id\\?":\\?"([^"\\]*)\\?"/.exec(html.slice(start, start + 4000));
   const id = m?.[1] ?? "";
   return /^[0-9a-fA-F]{24}$/.test(id) ? id.toLowerCase() : null;
+}
+
+/** The page's own icon name (icon_id in the same record as item_link_id), e.g. Custom_1792168243338295. */
+export function mmWikiIconId(html: string): string | null {
+  const start = html.search(/\\?"item\\?":\{\\?"id\\?":/);
+  if (start < 0) return null;
+  // Stop at _fieldTimes, which repeats every field name with a date.
+  const record = html.slice(start, start + 4000).split("_fieldTimes")[0]!;
+  const id = /\\?"icon_id\\?":\\?"([^"\\]*)\\?"/.exec(record)?.[1] ?? "";
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(id) ? id : null;
 }
 
 /**
