@@ -107,12 +107,17 @@ export async function lookupItemInfo(wikiUrl: string): Promise<{ info: ItemInfo 
   }
 }
 
-/** Reads many item pages a few at a time. */
-export async function lookupItems<T extends { wikiUrl: string }>(list: T[], concurrency = 4) {
+/**
+ * Reads many item pages a few at a time. With `budgetMs`, no new page is
+ * started once that long has passed, so a slow wiki can't keep a Rescan going
+ * for minutes; pages not started are simply not in the result.
+ */
+export async function lookupItems<T extends { wikiUrl: string }>(list: T[], concurrency = 4, budgetMs = Infinity) {
   const out: { item: T; result: Awaited<ReturnType<typeof lookupItemInfo>> }[] = [];
+  const stopAt = Date.now() + budgetMs;
   let next = 0;
   async function worker() {
-    while (next < list.length) {
+    while (next < list.length && Date.now() < stopAt) {
       const item = list[next++]!;
       out.push({ item, result: await lookupItemInfo(item.wikiUrl) });
     }

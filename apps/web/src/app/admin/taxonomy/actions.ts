@@ -155,18 +155,23 @@ export async function saveEventTypeAction(_: ActionState, fd: FormData): Promise
  * Reads loot from the wiki and stores it, adds the loot to the item list, and
  * reads each new item's stats from its own wiki page. Returns a sentence for the officer.
  */
+/** How long a mob's Rescan keeps starting item page reads (each read has its own 15 second limit on top). */
+const ITEM_READ_BUDGET_MS = 25_000;
+
 async function readLoot(actor: Parameters<typeof saveMobLoot>[1], id: number, name: string, wikiUrl: string, refresh = false) {
   const result = await lookupMobLoot(wikiUrl);
   await scoped((db) => saveMobLoot(db, actor, id, result));
   if ("error" in result) return `Saved ${name}, but its loot couldn't be read: ${result.error}`;
   const toRead = await scoped((db) => recordLootItems(db, actor, name, result.loot, { refresh, mobId: id }));
-  const read = await lookupItems(toRead);
+  // A slow wiki mustn't keep the button spinning: stop starting item pages after a while and say what's left.
+  const read = await lookupItems(toRead, 4, ITEM_READ_BUDGET_MS);
   await scoped(async (db) => {
     for (const r of read) await saveItemInfo(db, r.item.id, r.result);
   });
   const failed = read.filter((r) => "error" in r.result).length;
+  const left = toRead.length - read.length;
   const n = result.loot.length;
-  return `Saved ${name} with ${n} loot item${n === 1 ? "" : "s"} from the wiki${read.length ? `; read stats for ${read.length - failed} item${read.length - failed === 1 ? "" : "s"}` : ""}${failed ? ` (${failed} couldn't be read)` : ""}.`;
+  return `Saved ${name} with ${n} loot item${n === 1 ? "" : "s"} from the wiki${read.length ? `; read stats for ${read.length - failed} item${read.length - failed === 1 ? "" : "s"}` : ""}${failed ? ` (${failed} couldn't be read)` : ""}.${left ? ` The wiki was slow, so ${left} item${left === 1 ? " was" : "s were"} left for next time: run Rescan again to read ${left === 1 ? "it" : "them"}.` : ""}`;
 }
 
 function hours(fd: FormData, key: string): number | null {

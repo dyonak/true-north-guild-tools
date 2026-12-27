@@ -595,3 +595,8 @@ dialog.gear-dialog { width: min(44rem, 94vw); overflow: visible; margin-top: 8vh
 }
 .gear-share select { width: 100%; margin: 0.5rem 0; }
 .gear-share .msg { margin: 0.5rem 0 0; }
+.icon-choices { display: flex; gap: 0.6rem; margin-top: 0.5rem; }
+.icon-choice { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 0.2rem; padding: 0.5rem 0.8rem; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); font-size: 0.85rem; }
+.icon-choice:hover:not(:disabled), .icon-choice:focus-visible { border-color: var(--accent); }
+.icon-choice.current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.icon-choice img { image-rendering: auto; border-radius: 4px; }

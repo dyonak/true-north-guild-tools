@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { auditLog, items, type Db } from "@tn/db";
 import { eq } from "drizzle-orm";
-import { listItems, parseMirahezeItem, parseMmWikiItem, recordLootItems, saveItemInfo } from "../src/index";
+import { listItems, lookupItems, parseMirahezeItem, parseMmWikiItem, recordLootItems, saveItemInfo } from "../src/index";
 import { actorFor, guildDb, setupDb, teardownDb } from "./helpers";
 
 // Shaped like the Mirage page on monstersandmemories.wiki (Dec 2026).
@@ -90,6 +90,14 @@ beforeEach(async () => {
 afterAll(teardownDb);
 
 describe("item list", () => {
+  it("stops starting item page reads once its time budget is spent", async () => {
+    // These addresses aren't wiki pages, so each read fails at once without leaving the machine.
+    const list = [{ wikiUrl: "https://example.invalid/a" }, { wikiUrl: "https://example.invalid/b" }, { wikiUrl: "https://example.invalid/c" }];
+    expect(await lookupItems(list, 2, 0)).toEqual([]);
+    const all = await lookupItems(list, 2);
+    expect(all.map((r) => "error" in r.result)).toEqual([true, true, true]);
+  });
+
   it("adds loot to the shared item list once and remembers every mob that drops it", async () => {
     const loot = [
       { name: "Mirage", url: "https://monstersandmemories.wiki/items/mirage", section: "Notable Loot" },

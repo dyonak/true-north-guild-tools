@@ -40,6 +40,8 @@ import {
   nextIconNameCheck,
   saveIconName,
   wantGearIcons,
+  chooseItemIcon,
+  saveRescannedIcons,
   iconSources,
   mmWikiIconId,
   saveItemIconId,
@@ -408,6 +410,46 @@ describe("item icons", () => {
     // Saving the name found on the page makes its picture the next thing to fetch.
     expect(await saveItemIconId(db, ids.kukri, "Custom_1792168243338295")).toBe("Custom_1792168243338295");
     expect(await iconNeedsFor(db, ids.kukri)).toMatchObject({ lookUpName: false, fetch: "Custom_1792168243338295" });
+  });
+
+  it("a Rescan stores fresh icons, and asks which to use when the wikis differ", async () => {
+    const leader = actorFor("900000000000000001", ["member"], "Lea");
+    const png = (text: string) => ({ contentType: "image/png", data: Buffer.from(text).toString("base64") });
+    await expect(saveRescannedIcons(db, officer, ids.kukri, [])).rejects.toBeInstanceOf(PermissionError);
+    // Neither wiki has one: nothing changes.
+    expect(await saveRescannedIcons(db, leader, ids.kukri, [])).toEqual({ iconId: null, choices: [] });
+    // One wiki has one: it's used, no question.
+    expect(await saveRescannedIcons(db, leader, ids.kukri, [{ source: "miraheze", iconId: "Itemicon0188AA", file: png("old") }])).toEqual({ iconId: "Itemicon0188AA", choices: [] });
+    // Both have the same icon: still no question, and the picture is replaced by the fresh one.
+    const same = [
+      { source: "mmwiki" as const, iconId: "Itemicon0188AA", file: png("fresh") },
+      { source: "miraheze" as const, iconId: "Itemicon0188AA", file: png("fresh") },
+    ];
+    expect(await saveRescannedIcons(db, leader, ids.kukri, same)).toEqual({ iconId: "Itemicon0188AA", choices: [] });
+    expect((await getItemIcon(db, "Itemicon0188AA"))!.bytes.toString()).toBe("fresh");
+    // They differ: the item keeps what it had, and both are offered.
+    const both = [
+      { source: "mmwiki" as const, iconId: "Custom_1792168243338295", file: png("mm") },
+      { source: "miraheze" as const, iconId: "Itemicon0188AA", file: png("mh") },
+    ];
+    expect(await saveRescannedIcons(db, leader, ids.kukri, both)).toEqual({
+      iconId: "Itemicon0188AA",
+      choices: [
+        { source: "mmwiki", iconId: "Custom_1792168243338295" },
+        { source: "miraheze", iconId: "Itemicon0188AA" },
+      ],
+    });
+    await expect(chooseItemIcon(db, officer, ids.kukri, "Custom_1792168243338295")).rejects.toBeInstanceOf(PermissionError);
+    await expect(chooseItemIcon(db, leader, ids.kukri, "Nope")).rejects.toThrow(/isn't one we hold/);
+    await chooseItemIcon(db, leader, ids.kukri, "Custom_1792168243338295");
+    expect(await iconNeedsFor(db, ids.kukri)).toMatchObject({ lookUpName: false, fetch: null });
+    const [chosen] = await db.select().from(items).where(eq(items.id, ids.kukri));
+    expect(chosen!.iconId).toBe("Custom_1792168243338295");
+    const log = await db.select().from(auditLog).where(eq(auditLog.action, "item.icon_chosen"));
+    expect(log.map((a) => [a.type, a.summary])).toEqual([["system", "Lea picked the icon for Kukri of Blazing Flames"]]);
+    // An item with no icon yet takes the icon of the wiki it came from.
+    await db.update(items).set({ iconId: null, wikiUrl: "https://monstersandmemories.wiki/items/kukri-of-blazing-flames" }).where(eq(items.id, ids.kukri));
+    expect((await saveRescannedIcons(db, leader, ids.kukri, [...both].reverse())).iconId).toBe("Custom_1792168243338295");
   });
 
   it("opening a gear set asks for another look at icons its items are missing", async () => {
