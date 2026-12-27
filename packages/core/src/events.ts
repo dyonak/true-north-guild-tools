@@ -34,15 +34,19 @@ export const KILL_IDX_BASE = 100;
 /** The time of death checkpoint (one per event, mobs with a spawn variance). */
 export const TOD_IDX = 99;
 
+/** No Kill checkpoints (failed attempts at an hourly raid) are numbered from here (200 = No Kill 1). */
+export const NOKILL_IDX_BASE = 200;
+
 export function tickLabel(idx: number) {
   if (idx === TOD_IDX) return "Time of death";
+  if (idx >= NOKILL_IDX_BASE) return `No Kill ${idx - NOKILL_IDX_BASE + 1}`;
   if (idx >= KILL_IDX_BASE) return `Kill ${idx - KILL_IDX_BASE + 1}`;
   return idx === 0 ? "On time" : `Hour ${idx}`;
 }
 
 /** "Kill 2: Zladen" for a kill with a known mob, else the plain label. */
 export function checkpointLabel(t: { idx: number; missed?: boolean }, mobName?: string | null) {
-  const base = t.idx >= KILL_IDX_BASE && mobName ? `${tickLabel(t.idx)}: ${mobName}` : tickLabel(t.idx);
+  const base = t.idx >= KILL_IDX_BASE && t.idx < NOKILL_IDX_BASE && mobName ? `${tickLabel(t.idx)}: ${mobName}` : tickLabel(t.idx);
   return t.missed ? `${base} (missed)` : base;
 }
 

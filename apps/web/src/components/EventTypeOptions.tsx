@@ -51,7 +51,7 @@ export function EventTypeOptions({
         {dkp ? (
           <label
             className="check"
-            title="For one mob, such as a batphone raid. Members see one attendance list, not checkpoints. Everyone on it gets one award: Kill when an item is added or /event kill is run, else No Kill when the raid closes 24 hours after its start. On time and Hourly don't pay."
+            title="For one mob, such as a batphone raid. Members see one attendance list, not checkpoints. Everyone on it gets one award, Kill or No Kill, as the raid is marked with its buttons; unmarked, it's a No Kill when the raid closes 24 hours after its start. On time and Hourly don't pay."
           >
             <input type="checkbox" name="singleAward" defaultChecked={singleAward} /> Single award raid
           </label>

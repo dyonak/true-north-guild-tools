@@ -26,11 +26,55 @@ function Op({ id, op, label, confirm, className = "secondary" }: { id: number; o
   );
 }
 
+/** A single award raid's one award: Kill or No Kill, switchable until the event is archived. */
+function Outcome({ ev }: { ev: EventRow }) {
+  const open = ev.status === "live" || ev.status === "closed";
+  const marked = ev.outcome === "kill" ? "Kill" : ev.outcome === "no_kill" ? "No Kill" : null;
+  return (
+    <>
+      <h2>Kill or No Kill</h2>
+      <div className="panel">
+        <p>
+          {marked ? (
+            <>
+              Marked <strong>{marked}</strong>.
+            </>
+          ) : ev.status === "live" ? (
+            "Not marked yet. If nobody marks it, it becomes a No Kill when the raid closes."
+          ) : (
+            <>
+              Nobody marked it, so it closed as a <strong>No Kill</strong>.
+            </>
+          )}
+        </p>
+        {open ? (
+          <div className="row">
+            {(["kill", "no_kill"] as const).map((o) => (
+              <ActionForm key={o} action={killAction}>
+                <input type="hidden" name="op" value="outcome" />
+                <input type="hidden" name="eventId" value={ev.id} />
+                <input type="hidden" name="outcome" value={o} />
+                <Submit className={ev.outcome === o ? "small" : "secondary small"}>{o === "kill" ? "Kill" : "No Kill"}</Submit>
+              </ActionForm>
+            ))}
+          </div>
+        ) : null}
+        <p className="muted small">
+          Everyone on the attendance gets that one award. Pressed the wrong one? Press the other until the event is archived. The first press ends the
+          raid and reads voice once more. In Discord: the Kill and No Kill buttons, or /event kill and /event nokill. Items never decide it.
+        </p>
+      </div>
+    </>
+  );
+}
+
 /** Kills recorded at an event, for the people who can record them. Shown only where a kill pays. */
 async function Kills({ view, viewer }: { view: EventView; viewer: Viewer }) {
   const ev = view.event;
+  if (ev.singleAward) return <Outcome ev={ev} />;
   const { pays, mobs } = await scoped((db) => eventKills(db, ev));
   if (!pays) return null;
+  const officer = viewer.access.isOfficer;
   const kills = view.ticks.filter((t) => t.kind === "kill");
   const open = ev.status === "live" || ev.status === "closed";
   return (
@@ -83,10 +127,17 @@ async function Kills({ view, viewer }: { view: EventView; viewer: Viewer }) {
             </div>
           </ActionForm>
         ) : null}
+        {ev.status === "live" && officer ? (
+          <ActionForm action={killAction}>
+            <input type="hidden" name="op" value="nokill" />
+            <input type="hidden" name="eventId" value={ev.id} />
+            <Submit className="secondary">Record a no kill</Submit>
+          </ActionForm>
+        ) : null}
         <p className="muted small">
-          {ev.singleAward
-            ? "This raid pays one Kill award to everyone on its attendance. Adding an item makes it a kill already; recording one here does the same and reads voice once more. In Discord: /event kill in the event's thread."
-            : "A kill notes who is in voice when it's recorded. In Discord: /event kill in the event's thread. /tod and items don't record kills."}
+          A kill or a no kill (a failed attempt) notes who is in voice when it&apos;s recorded, and a raid can have several of each. In Discord: the Add
+          Kill and Add No-Kill buttons, or /event kill and /event nokill in the event&apos;s thread. /tod and items don&apos;t record either. A no kill
+          is removed by deleting its checkpoint under Attendance.
         </p>
       </div>
     </>

@@ -43,7 +43,7 @@ import {
 import type { Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
-import { canEditEvent, requireDkpEvent, endSingleRaid, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, timedTickCount, TOD_IDX, type EventRow, channelName } from "./events";
+import { canEditEvent, requireDkpEvent, endSingleRaid, NOKILL_IDX_BASE, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, timedTickCount, TOD_IDX, type EventRow, channelName } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
@@ -81,8 +81,8 @@ export const PAYOUT_DESCRIPTION: Record<PayoutTrigger, string> = {
   on_time: "Pays once at the event's start time. The bot reads who is in voice then.",
   hourly: "Pays at each hourly check after the start (Hour 1 at start + 1h, Hour 2 at start + 2h, and so on). Stopping the raid over 30 minutes after the last check takes one final check, which pays the same. The bot reads who is in voice at each one.",
   no_kill: "Retired. Older events that started with it still pay it when they close without a kill.",
-  kill: "Single award raids: pays once, to everyone on the raid's attendance, when an item is added or /event kill is run (never both). Other raids: pays each time /event kill [mob] is run in the event's thread (or a kill is recorded on the event page), at that mob's value, to whoever is in voice right then; /tod and items don't record kills there.",
-  tod: "Single award raids: pays once, to everyone on the raid's attendance, when the raid closes 24 hours after its start with no item and no kill. Other raids: only for mobs with a spawn variance, pays once per event when the first /tod for the event's mob or the first /event item add records its time of death, to whoever is in voice right then.",
+  kill: "Single award raids: pays once, to everyone on the raid's attendance, when the raid is marked Kill (the Kill button or /event kill). Other raids: pays each time Add Kill is pressed or /event kill [mob] is run (or a kill is recorded on the event page), at that mob's value, to whoever is in voice right then. /tod and items never record kills.",
+  tod: "Single award raids: pays once, to everyone on the raid's attendance, when the raid is marked No Kill (the No Kill button or /event nokill), or closes 24 hours after its start without being marked. Other raids: pays each time Add No-Kill is pressed or /event nokill is run, for a failed attempt, to whoever is in voice right then. /tod and items never record one.",
   manual: "Never pays on its own. An officer picks it under Give an award on the event page, and the amount fills in from its value.",
 };
 
@@ -493,6 +493,7 @@ async function raidMobByName(db: Tx, name: string) {
 export async function recordKill(db: Tx, actor: Actor, guild: GuildLike, ev: EventRow, mobName?: string | null) {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
   requireDkpEvent(ev, "kills");
+  if (ev.singleAward) throw new UserError("A single award raid has one award: mark it Kill or No Kill instead.");
   if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can record a kill.");
   if (ev.status !== "live") throw new UserError(ev.status === "scheduled" ? "Kills can be recorded once the event has started." : "This event is closed, so kills can't be added.");
   let mobId = ev.mobId;
@@ -509,10 +510,7 @@ export async function recordKill(db: Tx, actor: Actor, guild: GuildLike, ev: Eve
   if (!killWorth(await valuesOf(db, ev), mobId)) {
     throw new UserError("This event type and mob pairing doesn't have a configured DKP payout, so no kill was recorded.");
   }
-  // A single award raid pays one award: one kill is all it takes.
-  if (ev.singleAward && (await killCount(db, ev.id))) throw new UserError("This raid's kill is already recorded. A single award raid pays one Kill award, to everyone on its attendance.");
   const tick = await insertKill(db, ev, mobId);
-  await endSingleRaid(db, ev);
   await recordAudit(db, actor, {
     type: "event",
     action: "event.kill",
@@ -596,6 +594,66 @@ export async function insertTodTick(db: Tx, ev: Pick<EventRow, "id" | "deletedCh
     .returning();
   if (tick) await db.update(events).set({ panelDirtyAt: new Date(), payoutDirtyAt: new Date() }).where(eq(events.id, ev.id));
   return tick ?? null;
+}
+
+/** What the No Kill payout pays each person at this event, before any bonus. */
+export function noKillWorth(snap: PayoutSnapshot, mobId: number | null) {
+  return snap.payouts.filter((p) => p.trigger === "tod").reduce((n, p) => n + amountFor(snap, p, mobId), 0);
+}
+
+/**
+ * Marks a single award raid Kill or No Kill (the panel's buttons, the event
+ * page, /event kill, /event nokill). Marking it again switches it, until the
+ * event is archived. The first mark of a running raid ends it and reads voice
+ * once more for its rolling attendance. Officers and the event's creator
+ * (whoever sent the batphone).
+ */
+export async function setSingleOutcome(db: Tx, actor: Actor, guild: GuildLike, ev: EventRow, outcome: "kill" | "no_kill") {
+  if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
+  requireDkpEvent(ev, "kills");
+  if (!ev.singleAward) throw new UserError("Only single award raids are marked Kill or No Kill as a whole.");
+  if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can mark this raid Kill or No Kill.");
+  if (ev.status === "scheduled") throw new UserError("This raid hasn't started yet.");
+  if (ev.status !== "live" && ev.status !== "closed") throw new UserError("This event is archived, so its award is final.");
+  const word = outcome === "kill" ? "Kill" : "No Kill";
+  if (ev.outcome === outcome) return { changed: false, read: false, word, from: null as string | null };
+  await db.update(events).set({ outcome, panelDirtyAt: new Date(), payoutDirtyAt: new Date(), lastActivityAt: new Date(), updatedAt: new Date() }).where(eq(events.id, ev.id));
+  // The fight is over: one more voice read (unless a time of death already took it), and no more after that.
+  const tick = ev.status === "live" ? await insertTodTick(db, ev, ev.mobId) : null;
+  await endSingleRaid(db, ev);
+  const from = ev.outcome === "kill" ? "Kill" : ev.outcome === "no_kill" ? "No Kill" : null;
+  await recordAudit(db, actor, {
+    type: "event",
+    action: "event.outcome",
+    summary: `${actor.name} marked ${ev.title} ${word}${from ? ` (was ${from})` : ""}`,
+    entityType: "event",
+    entityId: ev.id,
+    before: { outcome: ev.outcome },
+    after: { outcome },
+  });
+  return { changed: true, read: !!tick, word, from };
+}
+
+/**
+ * Add No-Kill, /event nokill: a failed attempt at a running hourly raid. The
+ * bot reads who is in voice, and they get the No Kill value. A raid can have
+ * several. Officers only. On a single award raid it marks the raid No Kill.
+ */
+export async function recordNoKill(db: Tx, actor: Actor, guild: GuildLike, ev: EventRow) {
+  if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
+  requireDkpEvent(ev, "kills");
+  if (ev.singleAward) throw new UserError("A single award raid has one award: mark it Kill or No Kill instead.");
+  if (!actor.access?.isOfficer) throw new PermissionError("Only officers can record a no kill.");
+  if (ev.status !== "live") throw new UserError(ev.status === "scheduled" ? "A no kill can be recorded once the event has started." : "This event is closed, so a no kill can't be added.");
+  if (!noKillWorth(await valuesOf(db, ev), ev.mobId)) throw new UserError("This event type and mob pairing doesn't have a No Kill DKP value, so no checkpoint was recorded.");
+  const [{ n } = { n: 0 }] = await db
+    .select({ n: sql<number>`coalesce(max(${eventTicks.idx}) - ${NOKILL_IDX_BASE - 1}, 0)::int` })
+    .from(eventTicks)
+    .where(and(eq(eventTicks.eventId, ev.id), eq(eventTicks.kind, "nokill")));
+  const [tick] = await db.insert(eventTicks).values({ eventId: ev.id, idx: NOKILL_IDX_BASE + n, kind: "nokill", mobId: ev.mobId, takenAt: new Date(), voicePending: true }).returning();
+  await db.update(events).set({ panelDirtyAt: new Date(), payoutDirtyAt: new Date() }).where(eq(events.id, ev.id));
+  await recordAudit(db, actor, { type: "event", action: "event.no_kill", summary: `${actor.name} recorded ${checkpointLabel(tick!)} at ${ev.title}`, entityType: "event", entityId: ev.id, after: { tickId: tick!.id } });
+  return { tick: tick! };
 }
 
 /** Kills, the time of death and an ended raid's final hourly check waiting for the bot to read who is in voice. */
@@ -693,6 +751,10 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot, 
     if (single.awards.length && single.flat) pay(null, null, everyone, single.flat, "Bonus: Attendance");
   }
   for (const p of ev.singleAward ? [] : snap.payouts) {
+    // No Kill: each failed attempt recorded with Add No-Kill or /event nokill, to whoever is on it.
+    if (p.trigger === "tod") {
+      for (const t of ticks.filter((x) => x.kind === "nokill" && !x.voicePending)) pay(p.id, t.id, byTick.get(t.id) ?? [], multiplied(amountFor(snap, p, ev.mobId), bonusFor(ev, t.idx)), checkpointLabel({ idx: t.idx }));
+    }
     // The amount at a check, with that check's multiplier (or the one on all checks).
     const at = (idx: number, mobId: number | null | undefined) => multiplied(amountFor(snap, p, mobId), bonusFor(ev, idx));
     // Everyone in voice or manually added at that check or kill (the only option now).
@@ -707,9 +769,9 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot, 
     } else if (p.trigger === "tod" && ev.todAt && (ev.todSource === "tod" || ev.todSource === "item") && !ev.deletedChecks.includes(TOD_IDX)) {
       // Once per event, when /tod or the first item set its time of death (not the rough one from the close).
       // Whoever is on the time of death checkpoint (in voice when it was recorded, or added since).
+      // Only raids that took that checkpoint before No Kill got its own button (Dustin, 2026-12-27) still have one.
       const k = ticks.find((t) => t.kind === "tod");
-      if (k?.voicePending) continue;
-      pay(p.id, k?.id ?? null, k ? who(k.id) : everyone, at(TOD_IDX, ev.mobId), p.name);
+      if (k && !k.voicePending) pay(p.id, k.id, who(k.id), at(TOD_IDX, ev.mobId), p.name);
     } else if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) {
       // Single-target raids: everyone who attended (Dustin, 2026-12-21).
       // Not an attendance check, so check bonuses don't touch it.
@@ -731,7 +793,7 @@ export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot, 
 }
 
 export interface SingleAward {
-  /** kill = an item or a kill was recorded; no_kill = closed without either; open = still running, nothing decided. */
+  /** kill or no_kill = marked so, or (no_kill) closed without being marked; open = still running, not marked. */
   outcome: "kill" | "no_kill" | "open";
   /** What everyone on the attendance gets, the raid's multiplier included. Empty while open, or when the value is 0. */
   awards: { payoutTypeId: number; label: string; amount: number }[];
@@ -744,28 +806,28 @@ export interface SingleAward {
 }
 
 /**
- * A single award raid's one award (Dustin, 2026-12-27): Kill once an item is
- * added or a kill is recorded (never both), else No Kill when it closes, 24
- * hours after its start. Only the bonus on the whole raid applies: a
+ * A single award raid's one award (Dustin, 2026-12-27): Kill or No Kill as it
+ * was marked (the buttons, /event kill, /event nokill; it can be switched
+ * until the event is archived), else No Kill when it closes unmarked, 24
+ * hours after its start. Items never decide it. Only the bonus on the whole raid applies: a
  * multiplier on the award, a flat amount once on top.
  */
 export async function singleAward(db: Tx, ev: EventRow, snap: PayoutSnapshot, ticks?: { kind: string; mobId: number | null }[]): Promise<SingleAward> {
   ticks ??= await db.select({ kind: eventTicks.kind, mobId: eventTicks.mobId }).from(eventTicks).where(eq(eventTicks.eventId, ev.id)).orderBy(asc(eventTicks.idx));
-  const kill = ticks.find((t) => t.kind === "kill");
-  const [{ n: items } = { n: 0 }] = await db.select({ n: sql<number>`count(*)::int` }).from(eventLoot).where(eq(eventLoot.eventId, ev.id));
+  void ticks;
   const bonus = ev.bonuses[ALL_CHECKS] ?? null;
   const list = (trigger: PayoutTrigger, mobId: number | null, label: (p: SnapshotPayout) => string) =>
     snap.payouts
       .filter((p) => p.trigger === trigger)
       .map((p) => ({ payoutTypeId: p.id, label: label(p), amount: multiplied(amountFor(snap, p, mobId), bonus) }))
       .filter((a) => a.amount);
-  const killAwards = list("kill", kill?.mobId ?? ev.mobId, (p) => p.name);
+  const killAwards = list("kill", ev.mobId, (p) => p.name);
   // No Kill is the payout that used to be Time of death; a raid that started before the change may only hold the old "No kill".
   const newer = list("tod", ev.mobId, () => PAYOUT_NAME.tod);
   const noKillAwards = newer.length ? newer : list("no_kill", ev.mobId, () => PAYOUT_NAME.tod);
   const sum = (a: { amount: number }[]) => a.reduce((n, x) => n + x.amount, 0);
   const over = ev.status === "closed" || ev.status === "archived";
-  const outcome = kill || items ? "kill" : over ? "no_kill" : "open";
+  const outcome = ev.outcome === "kill" ? "kill" : ev.outcome === "no_kill" || over ? "no_kill" : "open";
   return {
     outcome,
     awards: outcome === "kill" ? killAwards : outcome === "no_kill" ? noKillAwards : [],
@@ -936,7 +998,7 @@ export async function bonusChecks(db: Tx, ev: EventRow): Promise<BonusCheck[]> {
 }
 
 function triggerOf(idx: number): PayoutTrigger {
-  if (idx === TOD_IDX) return "tod";
+  if (idx === TOD_IDX || idx >= NOKILL_IDX_BASE) return "tod";
   if (idx >= KILL_IDX_BASE) return "kill";
   return idx === 0 ? "on_time" : "hourly";
 }
@@ -993,14 +1055,12 @@ export async function attendanceWorth(db: Tx, ev: EventRow): Promise<AttendanceW
     }
     const trigger = triggerOf(t.idx);
     const bonus = bonusFor(ev, t.idx);
-    worth.ticks[t.id] = trigger === "tod" && !todPays ? (bonus?.kind === "flat" ? bonus.value : 0) : checkPays(snap, trigger, t.kind === "kill" ? t.mobId : ev.mobId, bonus).pays;
+    worth.ticks[t.id] = t.idx === TOD_IDX && !todPays ? (bonus?.kind === "flat" ? bonus.value : 0) : checkPays(snap, trigger, t.kind === "kill" ? t.mobId : ev.mobId, bonus).pays;
   }
   const over = ev.status === "closed" || ev.status === "archived";
   for (const p of single ? [] : snap.payouts) {
     let amount = 0;
     if (p.trigger === "no_kill" && over && !ticks.some((t) => t.kind === "kill")) amount = amountFor(snap, p, ev.mobId);
-    // A time of death from before it had its own checkpoint.
-    if (p.trigger === "tod" && todPays && !ticks.some((t) => t.kind === "tod")) amount = multiplied(amountFor(snap, p, ev.mobId), bonusFor(ev, TOD_IDX));
     if (amount) worth.everyone.push({ payoutTypeId: p.id, label: p.name, amount });
   }
   const hand = await db

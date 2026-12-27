@@ -21,6 +21,8 @@ import {
   createEvent,
   currentValues,
   popMob,
+  recordNoKill,
+  setSingleOutcome,
   rollingAttendance,
   setRollingAttendance,
   singleAward,
@@ -328,21 +330,19 @@ describe("event awards", () => {
     await expect(deleteCheckpoint(db, officer, on, t0!.tick.id)).rejects.toThrow(/over/);
   });
 
-  it("a deleted time of death checkpoint pays nobody and isn't made again", async () => {
+  it("a deleted No Kill checkpoint takes its points with it", async () => {
     await values();
-    await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
     const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
     await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p["No Kill"]!, amount: 7 }, { payoutTypeId: p["On time"]!, amount: 1 }]);
     const ev = await liveEvent();
     await recordTick(db, ev.id, 0, [A], 1);
-    await recordTod(db, b, on, "Zladen");
-    const [tod] = await pendingKills(db, ev.id);
-    await recordKillVoice(db, tod!.id, [A], false);
+    const miss = await recordNoKill(db, officer, on, ev);
+    await recordKillVoice(db, miss.tick.id, [A], false);
     expect(await pageTotals(ev.id)).toEqual({ [A]: 8 });
-    await deleteCheckpoint(db, officer, on, tod!.id);
+    expect(await gridTotals(ev.id)).toEqual({ [A]: 8 });
+    await deleteCheckpoint(db, officer, on, miss.tick.id);
     expect(await pageTotals(ev.id)).toEqual({ [A]: 1 });
     expect(await gridTotals(ev.id)).toEqual({ [A]: 1 });
-    expect((await recordTod(db, b, on, "Zladen")).todRecorded).toBe(false);
   });
 
   it("remembers who was changed by hand, and by whom", async () => {
@@ -448,39 +448,44 @@ describe("event awards", () => {
     }
     const balance = async (eventId: number, who: string) => (await asArchived(eventId, () => allBalances(db))).byMember.get(who)?.balance ?? 0;
 
-    it("pays Kill once to everyone on the rolling attendance when an item is added, and nothing for the checkpoints", async () => {
+    it("pays Kill or No Kill once to everyone on the rolling attendance, as it's marked, and can be switched", async () => {
       const ev = await batphoneRaid();
       await recordTick(db, ev.id, 0, [A], 1);
-      // Nothing is decided while it runs.
+      // Nothing is decided while it runs, and an item decides nothing.
       expect(await singleAward(db, ev, await currentValues(db, ev.templateId))).toMatchObject({ outcome: "open", awards: [], ifKill: 25, ifNoKill: 4 });
-      expect(await gridTotals(ev.id)).toEqual({});
-      // The first item reads voice again (Bo joined late) and makes it a kill, whatever the mob's spawn variance.
       const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Annmain");
-      expect(loot.todRecorded).toBe(true);
-      const [tod] = await pendingKills(db, ev.id);
-      await recordKillVoice(db, tod!.id, [B], false);
-      const now = (await getEvent(db, ev.id))!;
-      expect(now.endedAt).not.toBeNull(); // the fight is over: no more voice reads
+      expect(loot.todRecorded).toBe(false);
+      expect(await gridTotals(ev.id)).toEqual({});
+      expect((await getEvent(db, ev.id))!.endedAt).toBeNull();
+      // Only officers and whoever sent the batphone can mark it.
+      await expect(setSingleOutcome(db, a, on, ev, "kill")).rejects.toThrow(/officers or the event's creator/);
+      await expect(recordKill(db, officer, on, ev)).rejects.toThrow(/Kill or No Kill/);
+      // Kill: voice is read once more (Bo joined late) and the raid ends.
+      expect(await setSingleOutcome(db, officer, on, ev, "kill")).toMatchObject({ changed: true, read: true, word: "Kill", from: null });
+      const [read] = await pendingKills(db, ev.id);
+      await recordKillVoice(db, read!.id, [B], false);
+      let now = (await getEvent(db, ev.id))!;
+      expect(now).toMatchObject({ outcome: "kill" });
+      expect(now.endedAt).not.toBeNull();
       expect(rollingAttendance((await eventView(db, ev.id))!.ticks).map((x) => x.memberId).sort()).toEqual([A, B]);
       expect(await gridTotals(ev.id)).toEqual({ [A]: 25, [B]: 25 });
       expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
-      // /event kill on top of the item doesn't pay twice, and a second kill is refused.
-      await recordKill(db, officer, on, now);
-      await expect(recordKill(db, officer, on, now)).rejects.toThrow(/already recorded/);
+      expect(await setSingleOutcome(db, officer, on, now, "kill")).toMatchObject({ changed: false });
       await settleEvent(db, on, ev.id);
       expect([await balance(ev.id, A), await balance(ev.id, B)]).toEqual([25, 25]);
       expect((await ledger()).filter((r) => r.reason === "payout").map((r) => r.label)).toEqual(["Kill", "Kill"]);
-      // The item was a mistake and so was the kill: at close it's a No Kill.
-      await removeEventLoot(db, officer, on, loot.loot.id);
-      const [k] = (await eventView(db, ev.id))!.ticks.filter((t) => t.kind === "kill");
-      await removeKill(db, officer, on, k!.id);
+      // Pressed by mistake: No Kill switches it, with no second voice read, also after the close.
+      expect(await setSingleOutcome(db, officer, on, now, "no_kill")).toMatchObject({ changed: true, read: false, word: "No Kill", from: "Kill" });
+      expect(await gridTotals(ev.id)).toEqual({ [A]: 4, [B]: 4 });
       await autoCloseEvent(db, ev.id);
+      now = (await getEvent(db, ev.id))!;
+      await setSingleOutcome(db, officer, on, now, "kill");
       await settleEvent(db, on, ev.id);
-      expect([await balance(ev.id, A), await balance(ev.id, B)]).toEqual([4, 4]);
+      expect([await balance(ev.id, A), await balance(ev.id, B)]).toEqual([25, 25]);
       expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
     });
 
-    it("pays No Kill to everyone when it closes with a time of death but no item or kill", async () => {
+    it("pays No Kill to everyone when it closes without being marked", async () => {
       const ev = await batphoneRaid();
       await recordTick(db, ev.id, 0, [A], 1);
       // Zladen has no spawn variance; a single award raid takes its time of death anyway.
@@ -633,7 +638,7 @@ describe("event awards", () => {
     await expect(recordKill(db, officer, on, ev, "Goblin")).rejects.toThrow(/no mob called/);
   });
 
-  it("pays Time of death once, for mobs with variance, when /tod or the first item records it", async () => {
+  it("pays No Kill for each failed attempt recorded by an officer, next to kills, and never from /tod or items", async () => {
     await values();
     await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
     const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
@@ -641,29 +646,41 @@ describe("event awards", () => {
     const ev = await liveEvent();
     await recordTick(db, ev.id, 0, [A, B], 2);
     const preview = async () => (await eventDkp(db, (await getEvent(db, ev.id))!)).totals.map((t) => [t.characterName, t.total]);
+    // A time of death or an item takes no checkpoint and pays nothing.
+    expect((await recordTod(db, b, on, "Zladen")).todRecorded).toBe(false);
+    const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru");
+    expect(loot.todRecorded).toBe(false);
+    expect(await pendingKills(db, ev.id)).toEqual([]);
     expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 1]]);
-    const r = await recordTod(db, b, on, "Zladen");
-    expect(r.todRecorded).toBe(true);
-    // Voice not read yet: nothing for TOD, and no kill was recorded.
-    expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 1]]);
-    const [k] = await pendingKills(db, ev.id);
-    expect(k).toMatchObject({ kind: "tod", idx: 99 });
-    await recordKillVoice(db, k!.id, [B], false);
-    expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 8]]);
-    // A second /tod doesn't pay it again; the first item no longer sets it either.
-    expect((await recordTod(db, a, on, "Zladen")).todRecorded).toBe(false);
-    expect((await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru")).todRecorded).toBe(false);
-    expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 8]]);
+    // Two failed attempts, then the kill: each pays whoever is in voice then.
+    await expect(recordNoKill(db, a, on, ev)).rejects.toThrow(/officers/);
+    const first = await recordNoKill(db, officer, on, ev);
+    expect(first.tick).toMatchObject({ kind: "nokill", idx: 200 });
+    expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 1]]); // voice not read yet
+    await recordKillVoice(db, first.tick.id, [B], false);
+    const second = await recordNoKill(db, officer, on, ev);
+    await recordKillVoice(db, second.tick.id, [A, B], false);
+    expect((await eventView(db, ev.id))!.ticks.map((t) => t.label)).toEqual(["On time", "No Kill 1", "No Kill 2"]);
+    const kill = await recordKill(db, officer, on, ev);
+    await recordKillVoice(db, kill.tick.id, [A], false);
+    expect(await preview()).toEqual([["Annmain", 1 + 7 + 25], ["Bodru", 1 + 7 + 7]]);
+    expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+    await settleEvent(db, on, ev.id);
+    expect((await ledger()).filter((r) => r.memberId === B).map((r) => r.label).sort()).toEqual(["No Kill 1", "No Kill 2", "On time"]);
+    // Where No Kill has no value, none is recorded.
+    await saveEventTypePayouts(db, officer, on, ids.type!, [{ payoutTypeId: p.Kill!, amount: 10 }]);
+    const other = await liveEvent({ title: "Another" });
+    await expect(recordNoKill(db, officer, on, other)).rejects.toThrow(/No Kill DKP value/);
   });
 
-  it("sets the time of death from the first item for a mob with variance", async () => {
+  it("sets the time of death from the first item for a mob with variance, without a checkpoint", async () => {
     await values();
     await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
     const ev = await liveEvent();
     const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru");
     expect(loot.todSet).not.toBeNull();
-    expect(loot.todRecorded).toBe(true);
-    expect((await pendingKills(db, ev.id)).map((t) => t.kind)).toEqual(["tod"]);
+    expect(loot.todRecorded).toBe(false);
+    expect(await pendingKills(db, ev.id)).toEqual([]);
   });
 
   it("does nothing while the feature is off", async () => {

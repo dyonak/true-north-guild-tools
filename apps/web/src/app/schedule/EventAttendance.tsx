@@ -63,7 +63,7 @@ async function CheckpointGrid({ view, viewer, roster }: Props) {
         me={discordId}
         edit={!open ? "none" : officer ? "all" : "own"}
         single={single}
-        checks={ticks.map((t) => ({ id: t.id, label: t.label, worth: single ? 0 : (worth?.ticks[t.id] ?? 0), people: t.attendees.length, kill: t.kind === "kill" }))}
+        checks={ticks.map((t) => ({ id: t.id, label: t.label, worth: single ? 0 : (worth?.ticks[t.id] ?? 0), people: t.attendees.length, kill: t.kind === "kill" || t.kind === "nokill" }))}
         everyone={worth?.everyone ?? []}
         showWorth={!!worth}
         rows={rows}
@@ -74,7 +74,7 @@ async function CheckpointGrid({ view, viewer, roster }: Props) {
         <p className="muted small">
           {single
             ? officer
-              ? "Tick who was at the raid. The bot adds whoever is in voice at the start and when the mob's death is recorded. Attendance can change"
+              ? "Tick who was at the raid. The bot adds whoever is in voice at the start and when the raid is marked Kill or No Kill. Attendance can change"
               : "Tick the box if you were at the raid and the bot missed you. You can change yours"
             : officer
               ? "Tick who was at each checkpoint. Attendance can change"
@@ -87,7 +87,7 @@ async function CheckpointGrid({ view, viewer, roster }: Props) {
       )}
     </>
   ) : (
-    <p className="muted">{ev.status === "archived" ? "No attendance was taken." : single ? "Attendance is taken from voice when the raid starts, and again when the mob's death is recorded." : "Attendance is taken from voice when the event starts, then every hour."}</p>
+    <p className="muted">{ev.status === "archived" ? "No attendance was taken." : single ? "Attendance is taken from voice when the raid starts, and again when it's marked Kill or No Kill." : "Attendance is taken from voice when the event starts, then every hour."}</p>
   );
 }
 
@@ -111,12 +111,12 @@ function SingleAwardNote({ award, live }: { award: NonNullable<Awaited<ReturnTyp
         </>
       ) : award.outcome === "no_kill" ? (
         <>
-          <strong>No Kill.</strong> The raid closed with no item and no kill recorded, so everyone on the attendance gets {paid} DKP.
+          <strong>No Kill.</strong> Everyone on the attendance gets {paid} DKP{live ? ", including anyone added before the event is archived" : ""}.
         </>
       ) : (
         <>
-          <strong>One award for everyone on the attendance.</strong> Kill ({award.ifKill} DKP) once an item is added or a kill is recorded. If neither
-          happens before the raid closes, {AUTO_CLOSE_HOURS} hours after its start, No Kill ({award.ifNoKill} DKP).
+          <strong>One award for everyone on the attendance.</strong> Kill ({award.ifKill} DKP) or No Kill ({award.ifNoKill} DKP), as the raid is marked.
+          If nobody marks it before it closes, {AUTO_CLOSE_HOURS} hours after its start, it&apos;s a No Kill.
         </>
       )}
     </p>

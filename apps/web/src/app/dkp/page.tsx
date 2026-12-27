@@ -32,11 +32,11 @@ const PAYOUT_FOR_MEMBERS: Record<PayoutTrigger, { when: string; who: string } | 
   on_time: { when: "Once, at the event's start time.", who: "Everyone in the voice channel at the start." },
   hourly: { when: `At every full hour after the start, up to ${MAX_TICKS} hours. The clock stops while the raid is paused. If the raid is stopped over 30 minutes after the last check, one final check is taken then.`, who: "Everyone in the voice channel at that check." },
   kill: {
-    when: "Single award raids (one mob, such as a batphone raid): once, when an item is added or a kill is recorded. Other raids: each time an officer or the event's creator records a raid mob kill; one event can have several.",
+    when: "Single award raids (one mob, such as a batphone raid): once, when the raid is marked Kill. Other raids: each time an officer or the event's creator records a raid mob kill; one event can have several.",
     who: "Single award raids: everyone on the raid's attendance. Other raids: everyone in the voice channel when the kill is recorded.",
   },
   tod: {
-    when: `Single award raids: once, if the raid closes (${AUTO_CLOSE_HOURS} hours after it starts) with no item and no kill recorded. Other raids: once per event, when the mob's time of death is first recorded, only for mobs with a variable spawn window.`,
+    when: `Single award raids: once, when the raid is marked No Kill, or closes (${AUTO_CLOSE_HOURS} hours after it starts) without being marked. Other raids: each time an officer records a failed attempt; one event can have several.`,
     who: "Single award raids: everyone on the raid's attendance. Other raids: everyone in the voice channel when it is recorded.",
   },
   no_kill: null,

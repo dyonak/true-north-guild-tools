@@ -69,8 +69,6 @@ export async function dkpGuideValues(db: Tx): Promise<DkpGuideValues> {
         name: mob.name,
         amounts: Object.fromEntries(
           snap.payouts
-            // On other raids No Kill (the time of death payout) only pays for mobs with a spawn variance.
-            .filter((p) => p.trigger !== "tod" || type.singleAward || mob.varianceMinutes > 0)
             .map((p) => [p.id, { amount: amountFor(snap, p, mob.id), own: snap.mobs[String(mob.id)]?.[String(p.id)] !== undefined }]),
         ) as Record<number, GuideAmount>,
       })).filter((r) => Object.values(r.amounts).some((a) => a.amount > 0));

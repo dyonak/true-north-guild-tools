@@ -101,12 +101,15 @@ describe("event channel and panel", () => {
   it("shows the raid controls while it runs", () => {
     const at = (min: number) => new Date(start.getTime() + min * 60_000);
     const panel = (over: Partial<EventView["event"]>, min: number) => renderPanel({ ...view({ status: "live", ...over }), ticks: [{ idx: 0, kind: "tick", label: "On time", attendees: [] }] as unknown as EventView["ticks"] }, ctx, at(min));
-    expect(buttonLabels(panel({}, 5))).toEqual(["Pause Event", "Stop Hourly Raid", "My attendance"]);
+    expect(buttonLabels(panel({}, 5))).toEqual(["Pause Event", "Stop Hourly Raid", "Add Kill", "Add No-Kill", "My attendance"]);
     expect(buttonLabels(panel({ batphone: true }, 5))).toContain("Stop Raid");
+    // A single award raid: Kill and No Kill only, no Pause or Stop, and they stay once it's marked or closed.
+    expect(buttonLabels(panel({ batphone: true, singleAward: true }, 5))).toEqual(["Kill", "No Kill", "My attendance"]);
+    expect(buttonLabels(panel({ singleAward: true, outcome: "kill", endedAt: at(30), status: "closed" }, 40))).toEqual(["✓ Kill", "No Kill", "My attendance"]);
     const paused = panel({ checksPausedAt: at(21) }, 73);
-    expect(buttonLabels(paused)).toEqual(["Resume Raid", "Stop Hourly Raid", "My attendance"]);
+    expect(buttonLabels(paused)).toEqual(["Resume Raid", "Stop Hourly Raid", "Add Kill", "Add No-Kill", "My attendance"]);
     expect(paused.embeds[0]!.toJSON().description).toContain("Hour 1 attendance is taken 39 minutes after the raid resumes");
-    expect(buttonLabels(panel({ endedAt: at(30) }, 40))).toEqual(["My attendance"]);
+    expect(buttonLabels(panel({ endedAt: at(30) }, 40))).toEqual(["Add Kill", "Add No-Kill", "My attendance"]);
   });
 
   it("recognises its own panel before and after the start", () => {

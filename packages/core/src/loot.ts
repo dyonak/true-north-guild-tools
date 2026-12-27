@@ -4,8 +4,8 @@ import type { Access } from "./access";
 import { characters, eventLoot, events, items, members, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import { canEditEvent, endSingleRaid, requireDkpEvent, type EventRow } from "./events";
-import { chargeItem, insertTodTick, MAX_AMOUNT, refundItem } from "./dkp";
+import { canEditEvent, requireDkpEvent, type EventRow } from "./events";
+import { chargeItem, MAX_AMOUNT, refundItem } from "./dkp";
 import { featureEnabled } from "./guild-settings";
 import { saveItemInfo, type Item } from "./items";
 import { inferTod } from "./pop";
@@ -177,11 +177,8 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
   }
   // The first item at a mob's event is when it died, unless someone entered a time of death.
   const todSet = await inferTod(db, ev, "item");
-  // The first item at a running mob event with a spawn variance: the time of death checkpoint (no kill; kills come from /event kill).
-  // A single award raid reads voice again at its first item whatever the mob: that read joins its rolling attendance, and the item makes it a kill.
-  const killed = (todSet || ev.singleAward) && ev.status === "live" ? await insertTodTick(db, ev, ev.mobId) : null;
-  await endSingleRaid(db, ev);
-  if (ev.singleAward) await db.update(events).set({ payoutDirtyAt: new Date() }).where(eq(events.id, eventId));
+  // An item never records a kill, a no kill or an attendance check (Dustin, 2026-12-27): those come from the Kill and No Kill buttons and commands.
+  const killed = null;
   if (item.added) {
     await recordAudit(db, actor, { type: "system", action: "item.added", summary: `${actor.name} added ${item.name} to the item list from its wiki link`, entityType: "item", entityId: item.itemId!, after: { name: item.name, url: item.url } });
   }

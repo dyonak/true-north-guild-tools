@@ -96,8 +96,9 @@ async function applyTod(db: Tx, actor: Actor, guild: GuildLike, mob: typeof mobs
   // A single award raid always takes it: the time of death is where its attendance is read again.
   const forEvent = ev && (mob.varianceMinutes > 0 || ev.singleAward) && ev.startAt.getTime() <= at.getTime() + 60 * 60_000 ? ev : undefined;
   if (forEvent) await db.update(events).set({ todAt: at, todBy: actor.discordId, todSource: "tod", panelDirtyAt: new Date() }).where(eq(events.id, forEvent.id));
-  // A running event: the time of death checkpoint (people in voice now get Time of death payouts), once per event.
-  const killed = forEvent && forEvent.status === "live" ? await insertTodTick(db, forEvent, mob.id) : null;
+  // A running single award raid reads voice again here, for its rolling attendance. Other raids take no checkpoint:
+  // their No Kill comes from Add No-Kill or /event nokill (Dustin, 2026-12-27).
+  const killed = forEvent && forEvent.singleAward && forEvent.status === "live" ? await insertTodTick(db, forEvent, mob.id) : null;
   if (forEvent) await endSingleRaid(db, forEvent);
   await recordAudit(db, actor, {
     type: "timers",

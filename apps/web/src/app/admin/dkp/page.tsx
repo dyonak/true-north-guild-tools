@@ -55,8 +55,8 @@ function GeneralSection({ types, payouts, applies }: { types: EventType[]; payou
       {types.some((t) => t.singleAward) ? (
         <p className="muted small">
           <strong>Single award raids</strong> ({types.filter((t) => t.singleAward).map((t) => t.name).join(", ")}) pay one award to everyone on the
-          raid&apos;s attendance: Kill when an item is added or /event kill is run, else No Kill when the raid closes 24 hours after its start. On
-          time and Hourly don&apos;t apply to them.
+          raid&apos;s attendance: Kill or No Kill, as the raid is marked with its buttons (or /event kill and /event nokill). One nobody marks
+          becomes a No Kill when it closes 24 hours after its start. On time and Hourly don&apos;t apply to them.
         </p>
       ) : null}
       <ActionForm action={saveEventTypePayoutsAction} keepValues>

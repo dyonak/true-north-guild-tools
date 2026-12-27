@@ -867,7 +867,8 @@ export const eventTicks = pgTable(
     idx: integer("idx").notNull(),
     /** tick = an On time or hourly checkpoint; kill = a mob died (people in voice when it was recorded). */
     /** tick = On time/hourly checkpoint; kill = /event kill; tod = time of death from /tod or the first item (mobs with variance, once per event). */
-    kind: text("kind").$type<"tick" | "kill" | "tod">().notNull().default("tick"),
+    /** nokill = a failed attempt at an hourly raid (Add No-Kill, /event nokill), numbered from 200. On a single award raid, tod is the voice read taken when its outcome or time of death is recorded. */
+    kind: text("kind").$type<"tick" | "kill" | "tod" | "nokill">().notNull().default("tick"),
     /** For a kill: the mob that died. */
     mobId: integer("mob_id").references(() => mobs.id, { onDelete: "set null" }),
     /** For a kill, or the final check when a raid is ended: waiting for the bot to read who is in voice. */
