@@ -5,16 +5,18 @@
  * wiki. Icons used in someone's gear set are fetched first.
  */
 import { createHash } from "node:crypto";
-import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { gearSetItems, itemIcons, items, type Tx } from "@tn/db";
 import { UserError } from "./errors";
-import { currentItemImport, iconImportStarted, startItemImport } from "./item-import";
+import { currentItemImport, iconIdFromRow, iconImportStarted, startItemImport } from "./item-import";
 
 /** Wait between icon pictures: a few a minute, so the whole set trickles in over some hours. */
 export const ICON_GAP_MS = 20_000;
 /** Tries before an icon is left as a question mark, and the wait after a failed try (doubling). */
 export const MAX_ICON_ATTEMPTS = 4;
 const ICON_RETRY_MS = 6 * 60 * 60_000;
+/** How often opening a gear set can ask for another look at an icon that isn't there. */
+export const ICON_RECHECK_MS = 60 * 60_000;
 /** Icons are small; anything bigger than this isn't one. */
 const MAX_ICON_BYTES = 300_000;
 const ICON_HOST = "static.wikitide.net";
@@ -61,14 +63,89 @@ export async function saveIcon(db: Tx, iconId: string, file: { contentType: stri
   await db.update(itemIcons).set({ ...file, error: null, fetchedAt: new Date(), attempts: sql`${itemIcons.attempts} + 1` }).where(eq(itemIcons.iconId, iconId));
 }
 
-/** Records a failed fetch; the icon is tried again later, a few times. */
+/**
+ * Records a failed fetch; the icon is tried again later, a few times. After
+ * the last try it's left alone until someone opens a gear set that uses it
+ * (wantGearIcons), at most once per ICON_RECHECK_MS.
+ */
 export async function failIcon(db: Tx, iconId: string, error: string) {
   const [row] = await db.select({ attempts: itemIcons.attempts }).from(itemIcons).where(eq(itemIcons.iconId, iconId));
   const attempts = (row?.attempts ?? 0) + 1;
+  const wait = attempts >= MAX_ICON_ATTEMPTS ? ICON_RECHECK_MS : ICON_RETRY_MS * 2 ** (attempts - 1);
   await db
     .update(itemIcons)
-    .set({ attempts, error: error.slice(0, 300), nextAt: new Date(Date.now() + ICON_RETRY_MS * 2 ** (attempts - 1)) })
+    .set({ attempts, error: error.slice(0, 300), nextAt: new Date(Date.now() + wait) })
     .where(eq(itemIcons.iconId, iconId));
+}
+
+/**
+ * A gear set was opened and these items in it showed no icon: ask for another
+ * look. Items with no icon name get it looked up (once per ICON_RECHECK_MS);
+ * icons whose picture failed are tried again now, including ones that had
+ * been given up on. The bot does the reading, at its usual pace.
+ */
+export async function wantGearIcons(db: Tx, itemIds: number[]) {
+  const ids = [...new Set(itemIds)].filter((n) => Number.isInteger(n) && n > 0);
+  if (!ids.length) return;
+  const since = new Date(Date.now() - ICON_RECHECK_MS);
+  await db
+    .update(items)
+    .set({ iconWantedAt: new Date() })
+    .where(and(inArray(items.id, ids), isNull(items.iconId), isNull(items.iconWantedAt), or(isNull(items.iconCheckedAt), lt(items.iconCheckedAt, since))));
+  await db
+    .update(itemIcons)
+    .set({ attempts: sql`least(${itemIcons.attempts}, ${MAX_ICON_ATTEMPTS - 1})`, nextAt: new Date() })
+    .where(
+      and(
+        isNull(itemIcons.data),
+        sql`${itemIcons.iconId} in (select ${items.iconId} from ${items} where ${inArray(items.id, ids)} and ${items.iconId} is not null)`,
+        sql`(${itemIcons.attempts} < ${MAX_ICON_ATTEMPTS} or ${itemIcons.nextAt} <= now())`,
+      ),
+    );
+}
+
+/** The wiki's item database query for one item's icon name. */
+export function iconNameQuery(itemName: string) {
+  const quoted = itemName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  return `bucket('items').select('page_name','icon_id').where('page_name','${quoted}').limit(5).run()`;
+}
+
+/** The next item whose icon name someone is waiting on, oldest ask first. */
+export async function nextIconNameCheck(db: Tx): Promise<{ id: number; name: string } | undefined> {
+  const [row] = await db.select({ id: items.id, name: items.name }).from(items).where(and(isNotNull(items.iconWantedAt), isNull(items.iconId))).orderBy(asc(items.iconWantedAt)).limit(1);
+  return row;
+}
+
+/**
+ * Saves what the wiki's item database said about one item's icon (rows from
+ * iconNameQuery; none when it doesn't know the item). Returns the icon name
+ * when its picture still has to be fetched.
+ */
+export async function saveIconName(db: Tx, item: { id: number; name: string }, rows: Record<string, unknown>[]): Promise<string | null> {
+  const row = rows.find((r) => String(r.page_name ?? "").trim().toLowerCase() === item.name.toLowerCase()) ?? (rows.length === 1 ? rows[0] : undefined);
+  const iconId = row ? iconIdFromRow(row) : null;
+  if (iconId) await db.insert(itemIcons).values({ iconId }).onConflictDoNothing();
+  await db
+    .update(items)
+    .set({ ...(iconId ? { iconId } : {}), iconWantedAt: null, iconCheckedAt: new Date() })
+    .where(eq(items.id, item.id));
+  return iconId ? await iconToFetchNow(db, iconId) : null;
+}
+
+/** The icon name itself when its picture isn't held yet and hasn't been given up on. */
+async function iconToFetchNow(db: Tx, iconId: string) {
+  const [pic] = await db.select({ has: sql<boolean>`${itemIcons.data} is not null`, attempts: itemIcons.attempts }).from(itemIcons).where(eq(itemIcons.iconId, iconId));
+  return pic && !pic.has && pic.attempts < MAX_ICON_ATTEMPTS ? iconId : null;
+}
+
+/**
+ * What's still missing for one item's icon, right after the item was added
+ * from a link: its icon name (look it up), or just the picture.
+ */
+export async function iconNeedsFor(db: Tx, itemId: number): Promise<{ item: { id: number; name: string }; lookUpName: boolean; fetch: string | null } | undefined> {
+  const [item] = await db.select({ id: items.id, name: items.name, iconId: items.iconId }).from(items).where(eq(items.id, itemId));
+  if (!item) return undefined;
+  return { item: { id: item.id, name: item.name }, lookUpName: !item.iconId, fetch: item.iconId ? await iconToFetchNow(db, item.iconId) : null };
 }
 
 /** An icon's picture for serving, or undefined when we don't hold it. */

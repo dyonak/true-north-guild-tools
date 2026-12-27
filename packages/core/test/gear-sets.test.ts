@@ -35,6 +35,11 @@ import {
   syncMember,
   listCatalog,
   pendingShares,
+  iconNameQuery,
+  iconNeedsFor,
+  nextIconNameCheck,
+  saveIconName,
+  wantGearIcons,
   queueGearShare,
   shareFailed,
   shareSent,
@@ -381,5 +386,41 @@ describe("item icons", () => {
     }
     expect(remaining.has(next)).toBe(false);
     expect(await iconCounts(db)).toMatchObject({ icons: 5, fetched: 4 });
+  });
+
+  it("opening a gear set asks for another look at icons its items are missing", async () => {
+    // The kukri came in from a link: no icon name yet.
+    expect(await nextIconNameCheck(db)).toBeUndefined();
+    expect(await iconNeedsFor(db, ids.kukri)).toEqual({ item: { id: ids.kukri, name: "Kukri of Blazing Flames" }, lookUpName: true, fetch: null });
+    await wantGearIcons(db, [ids.kukri, ids.plate]);
+    expect(await nextIconNameCheck(db)).toEqual({ id: ids.kukri, name: "Kukri of Blazing Flames" });
+    // The wiki's item database doesn't know it: nothing to fetch, and no asking again for an hour.
+    expect(await saveIconName(db, { id: ids.kukri, name: "Kukri of Blazing Flames" }, [])).toBeNull();
+    await wantGearIcons(db, [ids.kukri]);
+    expect(await nextIconNameCheck(db)).toBeUndefined();
+    await db.update(items).set({ iconCheckedAt: new Date(Date.now() - 2 * 60 * 60_000) }).where(eq(items.id, ids.kukri));
+    await wantGearIcons(db, [ids.kukri]);
+    expect((await nextIconNameCheck(db))?.id).toBe(ids.kukri);
+    // Now it does: the name is saved and its picture is the next thing to get.
+    expect(await saveIconName(db, { id: ids.kukri, name: "Kukri of Blazing Flames" }, [{ page_name: "Kukri of Blazing Flames", icon_id: "Itemicon0188AA" }])).toBe("Itemicon0188AA");
+    expect(await nextIconNameCheck(db)).toBeUndefined();
+    expect(await iconNeedsFor(db, ids.kukri)).toMatchObject({ lookUpName: false, fetch: "Itemicon0188AA" });
+
+    // A picture that was given up on is tried again when a gear set with it is opened, at most hourly.
+    for (let i = 0; i < 4; i++) await failIcon(db, "Itemicon0188AA", "The wiki answered 404 Not Found.");
+    expect(await iconNeedsFor(db, ids.kukri)).toMatchObject({ fetch: null });
+    await wantGearIcons(db, [ids.kukri]);
+    expect((await db.select().from(itemIcons).where(eq(itemIcons.iconId, "Itemicon0188AA")))[0]).toMatchObject({ attempts: 4 });
+    await db.update(itemIcons).set({ nextAt: new Date(Date.now() - 1000) }).where(eq(itemIcons.iconId, "Itemicon0188AA"));
+    await wantGearIcons(db, [ids.kukri]);
+    expect((await db.select().from(itemIcons).where(eq(itemIcons.iconId, "Itemicon0188AA")))[0]).toMatchObject({ attempts: 3 });
+    await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "primary", itemId: ids.kukri });
+    expect(await nextIconToFetch(db)).toBe("Itemicon0188AA");
+    // An icon we hold is left alone.
+    await saveIcon(db, "Itemicon0188AA", { contentType: "image/png", data: "eA==" });
+    await wantGearIcons(db, [ids.kukri]);
+    expect(await iconNeedsFor(db, ids.kukri)).toMatchObject({ lookUpName: false, fetch: null });
+
+    expect(iconNameQuery("Bob's \\ Blade")).toBe("bucket('items').select('page_name','icon_id').where('page_name','Bob\\'s \\\\ Blade').limit(5).run()");
   });
 });

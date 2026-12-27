@@ -127,11 +127,14 @@ const chainPage = (drops: WikiItemPage["drops"]): WikiItemPage => ({
 
 describe("reading linked items", () => {
   it("adds the item, its droppers as general mobs with zones, and links them", async () => {
-    expect(await queueItemLinks(db, member, [CHAIN])).toBe(1);
+    const message = { channelId: "400000000000000001", messageId: "400000000000000002" };
+    expect(await queueItemLinks(db, member, [CHAIN], { message })).toBe(1);
     expect(await queueItemLinks(db, member, [CHAIN])).toBe(0); // already waiting
     const job = (await nextScrape(db))!;
-    expect(job).toMatchObject({ kind: "item", url: CHAIN, requestedByName: "Ann" });
-    await applyItemScrape(db, job, chainPage([{ name: "Bone Construct", url: "https://monstersandmemories.wiki/npcs/bone-construct", zone: TOMB }]));
+    // The message that linked it is kept, so the bot can mark it once the item is added.
+    expect(job).toMatchObject({ kind: "item", url: CHAIN, requestedByName: "Ann", ...message });
+    const done = await applyItemScrape(db, job, chainPage([{ name: "Bone Construct", url: "https://monstersandmemories.wiki/npcs/bone-construct", zone: TOMB }]));
+    expect(done).toMatchObject({ added: true });
 
     const [item] = await db.select().from(items);
     expect(item).toMatchObject({ name: "Chain of the Construct", wikiUrl: CHAIN, slot: "WAIST", dropSources: ["Bone Construct"] });
