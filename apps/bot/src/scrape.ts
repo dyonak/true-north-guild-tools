@@ -12,6 +12,8 @@ import {
   nextIconNameCheck,
   nextIconToFetch,
   saveIconName,
+  saveItemIconId,
+  wikiKind,
   saveIcon,
   startIconImportOnce,
   ICON_GAP_MS,
@@ -226,11 +228,7 @@ export class ScrapeRunner {
       const wanted = await this.ctx.run((db) => nextIconNameCheck(db));
       if (wanted) {
         lastIconAt = Date.now();
-        const rows = await wikiSlot(() => fetchBucketRows(iconNameQuery(wanted.name))).catch((err) => {
-          log.warn(`[${this.ctx.guild.slug}] icon name for ${wanted.name} wasn't read: ${(err as Error).message}`);
-          return [];
-        });
-        const found = await this.ctx.run((db) => saveIconName(db, wanted, rows));
+        const found = await this.lookUpIconName(wanted);
         if (found) await this.fetchIcon(found);
         return;
       }
@@ -264,12 +262,32 @@ export class ScrapeRunner {
       if (!need) return;
       let iconId = need.fetch;
       if (need.lookUpName) {
-        const rows = await wikiSlot(() => fetchBucketRows(iconNameQuery(need.item.name)));
-        iconId = await this.ctx.run((db) => saveIconName(db, need.item, rows));
+        iconId = await this.lookUpIconName(need.item);
       }
       if (iconId) await this.fetchIcon(iconId);
     } catch (err) {
       log.warn(`[${this.ctx.guild.slug}] icon for item ${itemId} wasn't read: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Finds one item's icon name: on its own monstersandmemories.wiki page when
+   * that's where the item came from, otherwise (or if the page has none) in
+   * the Miraheze item database. Returns the name when its picture is still to fetch.
+   */
+  private async lookUpIconName(item: { id: number; name: string; wikiUrl: string | null }): Promise<string | null> {
+    try {
+      if (item.wikiUrl && wikiKind(item.wikiUrl) === "mmwiki") {
+        const url = item.wikiUrl;
+        const page = await wikiSlot(() => fetchWikiItem(url));
+        if (page.info.iconId) return await this.ctx.run((db) => saveItemIconId(db, item.id, page.info.iconId!));
+      }
+      const rows = await wikiSlot(() => fetchBucketRows(iconNameQuery(item.name)));
+      return await this.ctx.run((db) => saveIconName(db, item, rows));
+    } catch (err) {
+      log.warn(`[${this.ctx.guild.slug}] icon name for ${item.name} wasn't read: ${(err as Error).message}`);
+      // Counts as a look, so one broken page isn't asked for on every gear set view.
+      return await this.ctx.run((db) => saveItemIconId(db, item.id, null));
     }
   }
 

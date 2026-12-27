@@ -274,6 +274,13 @@
       "when": 1798334093699,
       "tag": "0038_icon_rechecks",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798334898251,
+      "tag": "0039_icon_recheck_reset",
+      "breakpoints": true
     }
   ]
 }

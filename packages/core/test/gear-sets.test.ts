@@ -40,6 +40,9 @@ import {
   nextIconNameCheck,
   saveIconName,
   wantGearIcons,
+  iconSources,
+  mmWikiIconId,
+  saveItemIconId,
   queueGearShare,
   shareFailed,
   shareSent,
@@ -388,12 +391,31 @@ describe("item icons", () => {
     expect(await iconCounts(db)).toMatchObject({ icons: 5, fetched: 4 });
   });
 
+  it("reads an icon name from a monstersandmemories.wiki item page, and knows both wikis' picture addresses", async () => {
+    // The item record as that wiki's pages carry it (Functional Footplates, Dec 2026).
+    const html =
+      String.raw`<img src="/api/icons/proxy?id=Custom_1792168243338295&amp;size=64&amp;v=2" alt="Functional Footplates icon"/>` +
+      String.raw`\"item\":{\"id\":\"functional-footplates\",\"item_name\":\"Functional Footplates\",\"item_link_id\":\"bf89720c57bd5a2df0f27f0e\",\"magic\":true,\"slot\":[\"FEET\"],\"ac\":37,\"race\":[\"ALL\"],\"icon_id\":\"Custom_1792168243338295\",\"link_name\":\"Functional_Footplates\",\"_fieldTimes\":{\"icon_id\":\"2026-11-11T16:58:08.000Z\"}}`;
+    expect(mmWikiIconId(html)).toBe("Custom_1792168243338295");
+    expect(mmWikiIconId(html.replace("Custom_1792168243338295\\\"", "../../etc\\\""))).toBeNull();
+    expect(mmWikiIconId("<html>no item here</html>")).toBeNull();
+    // That wiki's own uploads are asked for there first; everything else on Miraheze first.
+    expect(iconSources("Custom_1792168243338295")).toEqual([
+      "https://monstersandmemories.wiki/api/icons/proxy?id=Custom_1792168243338295&size=128&v=2",
+      iconFileUrl("Custom_1792168243338295"),
+    ]);
+    expect(iconSources("Itemicon0023AB")[0]).toBe(iconFileUrl("Itemicon0023AB"));
+    // Saving the name found on the page makes its picture the next thing to fetch.
+    expect(await saveItemIconId(db, ids.kukri, "Custom_1792168243338295")).toBe("Custom_1792168243338295");
+    expect(await iconNeedsFor(db, ids.kukri)).toMatchObject({ lookUpName: false, fetch: "Custom_1792168243338295" });
+  });
+
   it("opening a gear set asks for another look at icons its items are missing", async () => {
     // The kukri came in from a link: no icon name yet.
     expect(await nextIconNameCheck(db)).toBeUndefined();
-    expect(await iconNeedsFor(db, ids.kukri)).toEqual({ item: { id: ids.kukri, name: "Kukri of Blazing Flames" }, lookUpName: true, fetch: null });
+    expect(await iconNeedsFor(db, ids.kukri)).toMatchObject({ item: { id: ids.kukri, name: "Kukri of Blazing Flames" }, lookUpName: true, fetch: null });
     await wantGearIcons(db, [ids.kukri, ids.plate]);
-    expect(await nextIconNameCheck(db)).toEqual({ id: ids.kukri, name: "Kukri of Blazing Flames" });
+    expect(await nextIconNameCheck(db)).toMatchObject({ id: ids.kukri, name: "Kukri of Blazing Flames" });
     // The wiki's item database doesn't know it: nothing to fetch, and no asking again for an hour.
     expect(await saveIconName(db, { id: ids.kukri, name: "Kukri of Blazing Flames" }, [])).toBeNull();
     await wantGearIcons(db, [ids.kukri]);
