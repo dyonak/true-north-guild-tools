@@ -55,7 +55,7 @@ const featuresSchema = z
     items: z.enum(FEATURE_LEVELS).default("off"),
     /** Points: payout values, awards at events, item costs, and balances on the roster. */
     dkp: z.enum(FEATURE_LEVELS).default("off"),
-    /** Mob timers: Timers on the Schedule tab, the timers channel board, and /track. */
+    /** Mob timers: Timers on the Schedule tab, the timers channel board, and spawn window hourly roles (/role start). */
     timers: z.enum(FEATURE_LEVELS).default("off"),
     /** Gear sets on characters. Starts with Guild Leaders and Guild Admins, so it stays out of the guild's view until it's opened up. */
     gearSets: z.enum(FEATURE_LEVELS).default("leaders"),

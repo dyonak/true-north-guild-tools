@@ -23,9 +23,10 @@ export const batphoneCommand = new SlashCommandBuilder()
 
 const unix = (d: Date) => Math.floor(d.getTime() / 1000);
 
-/** " Tracking stopped for @a, @b." when the command ended anyone's tracking. */
-function trackingNote(closed: { memberId: string }[]) {
-  return closed.length ? ` Tracking stopped for ${closed.map((c) => `<@${c.memberId}>`).join(", ")}.` : "";
+/** " Tracking stopped for @a, @b." when the command ended anyone's spawn-window role, by role name. */
+function trackingNote(closed: { memberId: string; roleName: string }[]) {
+  const roles = [...new Set(closed.map((c) => c.roleName))];
+  return roles.map((role) => ` ${role} stopped for ${closed.filter((c) => c.roleName === role).map((c) => `<@${c.memberId}>`).join(", ")}.`).join("");
 }
 
 async function batphoneChannel(ctx: BotContext): Promise<TextChannel> {

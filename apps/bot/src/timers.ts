@@ -1,16 +1,17 @@
 import { ChannelType, EmbedBuilder, type Message, type TextChannel } from "discord.js";
 import {
-  claimTrackingNotice,
-  closeOverdueTracking,
+  claimRoleNotice,
+  closeOverdueRoles,
   featureEnabled,
-  pendingTrackingNotices,
-  trackingNoticeText,
+  pendingRoleNotices,
+  roleNoticeText,
   eventLines,
   fitLines,
   getTimerBoardState,
   loadTimerBoard,
   saveTimerBoardState,
   TIMER_EVENT_DAYS,
+  roleLines,
   timerLines,
   type TimerBoard,
 } from "@tn/core";
@@ -19,11 +20,17 @@ import { messageNonce } from "./events";
 import { log } from "./log";
 
 /** The board's two embeds: world mob timers, then the next 7 days of events. */
+/** The timers, then (under a gap) the other hourly roles in use, grouped by role. */
+function boardTimerLines(board: TimerBoard) {
+  const roles = roleLines(board);
+  return roles.length ? [...timerLines(board), "", "**Hourly roles**", ...roles] : timerLines(board);
+}
+
 export function boardEmbeds(board: TimerBoard) {
   const timers = new EmbedBuilder()
     .setTitle("⏱️ World mob timers")
     .setColor(0xd4a017)
-    .setDescription(fitLines(timerLines(board), "No mobs have a respawn time yet. Officers set them in Admin > Taxonomy > Mobs."));
+    .setDescription(fitLines(boardTimerLines(board), "No mobs have a respawn time yet. Officers set them in Admin > Taxonomy > Mobs."));
   const events = new EmbedBuilder()
     .setTitle(`📅 Events in the next ${TIMER_EVENT_DAYS} days`)
     .setColor(0x3b82f6)
@@ -37,7 +44,7 @@ export function boardEmbeds(board: TimerBoard) {
  * Keeps one board message in the timers channel (Admin > Settings) and edits
  * it every minute. The message id is saved right after posting, so a restart
  * edits the same message; a deleted message is posted again. Also closes
- * tracking sessions that ran past the time limit.
+ * hourly role sessions that ran past their time limit.
  */
 export class TimerBoardRunner {
   private current?: Promise<void>;
@@ -54,7 +61,7 @@ export class TimerBoardRunner {
     return this.current;
   }
 
-  /** Redraw soon after a /track, /pop or /tod, rather than waiting up to a minute. */
+  /** Redraw soon after a /role, /pop or /tod, rather than waiting up to a minute. */
   soon() {
     setTimeout(() => void this.tick(), 1500);
   }
@@ -67,9 +74,10 @@ export class TimerBoardRunner {
   private async pass() {
     const { ctx } = this;
     const settings = ctx.guild.settings;
-    if ((settings.features.timers ?? "off") === "off") return;
-    await ctx.run((db) => closeOverdueTracking(db, ctx.guild));
+    // Hourly roles run with timers off too: their time limits and "your role ended" DMs come first.
+    await ctx.run((db) => closeOverdueRoles(db, ctx.guild));
     await this.sendTrackingNotices();
+    if ((settings.features.timers ?? "off") === "off") return;
     const channelId = settings.channels.timers;
     if (!channelId) return;
     const board = await ctx.run((db) => loadTimerBoard(db));
@@ -96,21 +104,21 @@ export class TimerBoardRunner {
     await ctx.run((db) => saveTimerBoardState(db, { channelId, messageId: sent.id }));
   }
 
-  /** DMs everyone whose tracking stopped, whatever stopped it. */
+  /** DMs everyone whose hourly role ended, whatever ended it. */
   private async sendTrackingNotices() {
     const { ctx } = this;
-    const pending = await ctx.run((db) => pendingTrackingNotices(db));
+    const pending = await ctx.run((db) => pendingRoleNotices(db));
     for (const n of pending) {
       if (this.stopped) return;
-      if (!(await ctx.run((db) => claimTrackingNotice(db, n.id)))) continue;
+      if (!(await ctx.run((db) => claimRoleNotice(db, n.id)))) continue;
       try {
         const actor = await ctx.actorFromRoster(n.memberId);
-        const content = trackingNoticeText(n, featureEnabled(ctx.guild.settings, "dkp", actor?.access));
+        const content = roleNoticeText(n, featureEnabled(ctx.guild.settings, "dkp", actor?.access));
         const user = await ctx.client.users.fetch(n.memberId);
         await user.send({ content, allowedMentions: { parse: [] }, nonce: messageNonce("tr", n.id), enforceNonce: true });
       } catch (err) {
         // Closed DMs and the like: the session is already marked, so it isn't retried every minute.
-        log.warn(`[${ctx.guild.slug}] tracking DM to ${n.memberId} failed: ${(err as Error).message}`);
+        log.warn(`[${ctx.guild.slug}] hourly role DM to ${n.memberId} failed: ${(err as Error).message}`);
       }
     }
   }

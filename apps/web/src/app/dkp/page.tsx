@@ -7,7 +7,7 @@ import {
   decayRateText,
   dkpGuideText,
   dkpGuideValues,
-  featureEnabled,
+  formatLimit,
   featureInTesting,
   FEATURE_LEVEL_LABEL,
   fillGuideText,
@@ -137,28 +137,44 @@ function MobValues({ values }: { values: DkpGuideValues }) {
   );
 }
 
-function TrackingValues({ values }: { values: DkpGuideValues }) {
-  if (!values.tracking.length) return <p className="muted">No raid mobs pay for tracking yet.</p>;
+/**
+ * The hourly roles that are switched on, straight from DKP Values (new roles
+ * appear by themselves). Only what applies is said: a role with no cap or no
+ * time limit doesn't mention one.
+ */
+function HourlyRoleValues({ values }: { values: DkpGuideValues }) {
+  const facts = (r: { perHour?: number; maxMinutes?: number | null; maxCount?: number | null }, perMob: boolean) =>
+    [
+      r.perHour !== undefined ? `${r.perHour} DKP per hour` : null,
+      r.maxMinutes != null ? `up to ${formatLimit(r.maxMinutes)} at a time` : null,
+      r.maxCount != null ? `${r.maxCount} ${r.maxCount === 1 ? "person" : "people"} at once${perMob ? " per mob" : ""}` : null,
+    ].filter(Boolean);
   return (
-    <div className="panel table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Raid mob</th>
-            <th scope="col" className="dkp-amount">
-              DKP per hour
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {values.tracking.map((m) => (
-            <tr key={m.id}>
-              <td>{m.name}</td>
-              <td className="dkp-amount">{m.perHour}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="panel">
+      <ul className="guide-roles">
+        {values.hourlyRoles.map((r) => {
+          // A role paid only through its mobs' own rates doesn't show "0 DKP per hour".
+          const base = facts({ perHour: r.perHour === 0 && r.mobs.some((m) => m.perHour !== undefined) ? undefined : r.perHour, maxMinutes: r.maxMinutes, maxCount: r.maxCount }, r.requiresMob);
+          const mob = r.windowOnly ? "on a mob, while its spawn window is open" : r.requiresMob ? "on a mob" : null;
+          return (
+            <li key={r.id}>
+              <strong>
+                {r.icon} {r.name}
+              </strong>
+              {base.length || mob ? <>: {[...base, mob].filter(Boolean).join(" · ")}</> : null}
+              {r.mobs.length ? (
+                <ul>
+                  {r.mobs.map((m) => (
+                    <li key={m.id}>
+                      {m.name}: {facts(m, false).join(" · ")}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -219,7 +235,8 @@ export default async function DkpGuidePage() {
   const [values, text] = await scoped(async (db) => [await dkpGuideValues(db), await dkpGuideText(db)] as const);
   const settings = guild.settings;
   const spending = settings.dkp.spending;
-  const showTracking = featureEnabled(settings, "timers", access);
+  // The hourly roles part shows once a role is switched on.
+  const showRoles = values.hourlyRoles.length > 0;
   const canEdit = canEditDkpGuide(guild, access);
   const fills = guidePlaceholders(guild);
   const fill = (s: string) => fillGuideText(s, fills);
@@ -236,7 +253,7 @@ export default async function DkpGuidePage() {
         part("event-payouts", text["event-payouts"], <PayoutTable values={values} />),
         part("attendance", text.attendance),
         part("bonuses", text.bonuses),
-        ...(showTracking ? [part("tracking", text.tracking)] : []),
+        ...(showRoles ? [part("tracking", text.tracking)] : []),
       ],
     },
     {
@@ -265,7 +282,7 @@ export default async function DkpGuidePage() {
       sub: [
         { id: "event-values", title: "Event types", live: <EventTypeValues values={values} /> },
         { id: "mob-values", title: "Raid mobs", live: <MobValues values={values} /> },
-        ...(showTracking ? [{ id: "tracking-values", title: "Tracking", live: <TrackingValues values={values} /> }] : []),
+        ...(showRoles ? [{ id: "hourly-role-values", title: "Hourly roles", live: <HourlyRoleValues values={values} /> }] : []),
       ],
     },
   ].map((s) => ({ ...s, sub: s.sub.filter(shown) }));

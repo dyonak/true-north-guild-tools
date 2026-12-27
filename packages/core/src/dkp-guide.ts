@@ -3,7 +3,8 @@
  * pays right now, read from what officers set in Admin > DKP Values.
  */
 import type { PayoutTrigger, Tx } from "@tn/db";
-import { amountFor, currentValues, ensureFixedPayoutTypes, hasTrackingValue, listPayoutTypes, SINGLE_AWARD_TRIGGERS } from "./dkp";
+import { amountFor, currentValues, ensureFixedPayoutTypes, listPayoutTypes, SINGLE_AWARD_TRIGGERS } from "./dkp";
+import { hasSpawnWindow, listHourlyRoleMobValues, listHourlyRoles, roleIcon } from "./hourly-roles";
 import { listEventTypes } from "./event-taxonomy";
 import { listMobs } from "./mobs";
 
@@ -37,12 +38,25 @@ export interface GuideMobTable {
   mobs: { id: number; name: string; amounts: Record<number, GuideAmount> }[];
 }
 
+export interface GuideHourlyRole {
+  id: number;
+  name: string;
+  perHour: number;
+  maxMinutes: number | null;
+  maxCount: number | null;
+  requiresMob: boolean;
+  windowOnly: boolean;
+  icon: string;
+  /** Mobs whose own rate or limits differ from the role's: only the values that differ are set. */
+  mobs: { id: number; name: string; perHour?: number; maxMinutes?: number; maxCount?: number }[];
+}
+
 export interface DkpGuideValues {
   columns: GuideColumn[];
   eventTypes: GuideEventType[];
   mobTables: GuideMobTable[];
-  /** Raid mobs that pay for tracking their spawn window. */
-  tracking: { id: number; name: string; perHour: number }[];
+  /** The hourly roles that are switched on, each with the mobs that have their own rate (roles that can be set per mob). */
+  hourlyRoles: GuideHourlyRole[];
 }
 
 export async function dkpGuideValues(db: Tx): Promise<DkpGuideValues> {
@@ -50,6 +64,7 @@ export async function dkpGuideValues(db: Tx): Promise<DkpGuideValues> {
   // The payouts' current names and list (No Kill), also before anyone opens DKP Values.
   await ensureFixedPayoutTypes(db);
   const [payouts, types, raidMobs] = await Promise.all([listPayoutTypes(db), listEventTypes(db).then((all) => all.filter((t) => t.awardsDkp)), listMobs(db, { kind: "raid" })]);
+  const [roles, roleValues] = [await listHourlyRoles(db, { enabledOnly: true }), await listHourlyRoleMobValues(db)];
   // The same reading an event takes when it starts, so the page can't disagree with what gets paid.
   const snaps = await Promise.all(
     types.map(async (type) => {
@@ -87,6 +102,27 @@ export async function dkpGuideValues(db: Tx): Promise<DkpGuideValues> {
       amounts: Object.fromEntries(snap.payouts.map((p) => [p.id, p.amount])),
     })),
     mobTables,
-    tracking: raidMobs.filter((m) => hasTrackingValue(m) && (m.trackingPerHour ?? 0) > 0).map((m) => ({ id: m.id, name: m.name, perHour: m.trackingPerHour! })),
+    hourlyRoles: roles.map((r) => ({
+      id: r.id,
+      name: r.name,
+      perHour: r.perHour ?? 0,
+      maxMinutes: r.maxMinutes,
+      maxCount: r.maxCount,
+      requiresMob: r.requiresMob,
+      windowOnly: r.windowOnly,
+      icon: roleIcon(r),
+      mobs: r.mobOverride
+        ? raidMobs.flatMap((m) => {
+            const own = roleValues.find((v) => v.roleId === r.id && v.mobId === m.id);
+            if (!own || own.disabled || (r.windowOnly && !hasSpawnWindow(m))) return [];
+            const diff = {
+              ...(own.perHour !== null && own.perHour !== (r.perHour ?? 0) ? { perHour: own.perHour } : {}),
+              ...(own.maxMinutes !== null && own.maxMinutes !== r.maxMinutes ? { maxMinutes: own.maxMinutes } : {}),
+              ...(own.maxCount !== null && own.maxCount !== r.maxCount ? { maxCount: own.maxCount } : {}),
+            };
+            return Object.keys(diff).length ? [{ id: m.id, name: m.name, ...diff }] : [];
+          })
+        : [],
+    })),
   };
 }

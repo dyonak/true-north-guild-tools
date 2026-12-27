@@ -5,14 +5,14 @@ import { eventCommand } from "./event";
 import { helpCommand } from "./help";
 import { itemCommand } from "./item";
 import { batphoneCommand, popCommand, todCommand } from "./pop";
-import { trackCommand } from "./track";
+import { roleCommand } from "./role";
 import { whoCommand } from "./who";
 
 /**
  * The one command list. Every bot connection, the shared DKPHall bot and any
  * guild's own bot, registers exactly this set, so they stay in feature parity.
  */
-export const COMMANDS = [characterCommand, whoCommand, itemCommand, popCommand, todCommand, batphoneCommand, eventCommand, dkpCommand, trackCommand, helpCommand];
+export const COMMANDS = [characterCommand, whoCommand, itemCommand, popCommand, todCommand, batphoneCommand, eventCommand, dkpCommand, roleCommand, helpCommand];
 
 export function commandPayload(): RESTPostAPIChatInputApplicationCommandsJSONBody[] {
   return COMMANDS.map((c) => c.toJSON());

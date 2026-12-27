@@ -383,7 +383,17 @@ button.gold:hover { filter: brightness(1.08); }
 .track-form .msg { margin: 0; }
 .track-steps { margin: 0 0 0.75rem; padding-left: 1.25rem; }
 .track-steps li { margin-bottom: 0.35rem; }
-dialog.modal:has(.track-steps) { width: min(34rem, 94vw); }
+dialog.modal:has(.track-steps), dialog.modal.role-modal { width: min(34rem, 94vw); }
+.role-instructions ol, .role-instructions ul { margin: 0 0 0.75rem; padding-left: 1.25rem; }
+.role-instructions li { margin-bottom: 0.35rem; }
+.guide-roles { margin: 0; padding-left: 1.25rem; }
+.guide-roles > li { margin-bottom: 0.5rem; }
+.guide-roles ul { margin: 0.25rem 0 0; padding-left: 1.25rem; color: var(--muted); }
+.pill { display: inline-block; margin-left: 0.5rem; padding: 0 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); }
+.pill-on { color: #4ade80; border-color: #4ade80; }
+.pill-off { color: var(--muted); }
+.hourly-role-switches { margin-top: 0.75rem; gap: 0.75rem; align-items: flex-start; }
+.hourly-role-switches form { margin: 0; }
 .payout-grid td, .payout-grid th { vertical-align: top; }
 .payout-grid td.small { max-width: 34rem; color: var(--muted, #9aa4ae); }
 .payout-grid .group-row th { padding-top: 0.9rem; color: var(--accent-2); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }

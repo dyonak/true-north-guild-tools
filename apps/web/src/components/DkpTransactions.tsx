@@ -28,7 +28,7 @@ const SOURCE: Record<TransactionSource, string> = {
   bonus: "Bonus",
   item_purchase: "Item purchase",
   refund: "Item refund",
-  tracking: "Tracking",
+  tracking: "Hourly Role",
   officer: "Officer",
   correction: "Correction",
   decay: "Decay",

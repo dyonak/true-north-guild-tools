@@ -1,18 +1,13 @@
-import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
-import { characters, dkpLedger, eventTemplates, events, members, mobs, settings as settingsTable, trackingSessions, type Tx } from "@tn/db";
+import { eventTemplates, events, mobs, settings as settingsTable, type Tx } from "@tn/db";
 import type { Access } from "./access";
-import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
-import { PermissionError, UserError } from "./errors";
-import { auditLedgerRows } from "./ledger";
-import { featureEnabled } from "./guild-settings";
+import { openRoleHolders, type RoleHolder } from "./hourly-roles";
 
 type GuildLike = { settings: Pick<GuildSettings, "features"> };
 
 /** How far ahead the timers board lists events. */
 export const TIMER_EVENT_DAYS = 7;
-/** A tracking session left running this long is closed (and paid up to here). */
-export const TRACKING_MAX_HOURS = 12;
 
 // ---------------------------------------------------------------------------
 // Mob timer status
@@ -37,7 +32,6 @@ export interface TimerMob {
   lastDeathAt: Date | null;
   isUp: boolean;
   upAt: Date | null;
-  trackingPerHour: number | null;
 }
 
 export interface MobTimer {
@@ -100,17 +94,8 @@ export function formatSpan(ms: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// The board: timers, who is tracking, and the next 7 days of events
+// The board: timers, who holds an hourly role, and the next 7 days of events
 // ---------------------------------------------------------------------------
-
-export interface Tracker {
-  sessionId: number;
-  memberId: string;
-  name: string;
-  mobId: number;
-  mobName: string;
-  since: Date;
-}
 
 export interface BoardEvent {
   id: number;
@@ -124,7 +109,11 @@ export interface BoardEvent {
 
 export interface TimerBoard {
   timers: MobTimer[];
-  trackers: Tracker[];
+  /**
+   * Everyone signed in to an hourly role, oldest first. A role held on a mob
+   * shows under that mob's timer; the rest are grouped by role under the timers.
+   */
+  holders: RoleHolder[];
   events: BoardEvent[];
   now: Date;
 }
@@ -133,21 +122,9 @@ function seesTests(access: Access | null | undefined) {
   return !!access && (access.isOfficer || access.isGuildAdmin || access.isSuperAdmin);
 }
 
-/** Everyone tracking right now, oldest first. */
-export async function openTrackers(db: Tx): Promise<Tracker[]> {
-  const rows = await db
-    .select({ id: trackingSessions.id, memberId: trackingSessions.memberId, name: members.displayName, mobId: trackingSessions.mobId, mobName: mobs.name, since: trackingSessions.signedInAt })
-    .from(trackingSessions)
-    .innerJoin(mobs, eq(mobs.id, trackingSessions.mobId))
-    .leftJoin(members, eq(members.discordId, trackingSessions.memberId))
-    .where(isNull(trackingSessions.signedOutAt))
-    .orderBy(asc(trackingSessions.signedInAt));
-  return rows.map((r) => ({ sessionId: r.id, memberId: r.memberId, name: r.name ?? r.memberId, mobId: r.mobId, mobName: r.mobName, since: r.since }));
-}
-
 /**
  * What the Timers page and the timers channel show: every active raid mob
- * with a respawn time, who is tracking, and events in the next 7 days
+ * with a respawn time, who holds an hourly role, and events in the next 7 days
  * (running or scheduled). A raid someone stopped is over, so it drops off here
  * while it waits to close. Events that don't award DKP never show here (Dustin, 2026-12-23). Test events only when `includeTests`.
  */
@@ -161,7 +138,6 @@ export async function loadTimerBoard(db: Tx, { now = new Date(), includeTests = 
       lastDeathAt: mobs.lastDeathAt,
       isUp: mobs.isUp,
       upAt: mobs.upAt,
-      trackingPerHour: mobs.trackingPerHour,
     })
     .from(mobs)
     .where(and(eq(mobs.active, true), eq(mobs.kind, "raid"), isNotNull(mobs.respawnMinutes)));
@@ -174,7 +150,7 @@ export async function loadTimerBoard(db: Tx, { now = new Date(), includeTests = 
     .orderBy(asc(events.startAt));
   return {
     timers: sortTimers(mobRows.map((m) => mobTimer(m, now))),
-    trackers: await openTrackers(db),
+    holders: await openRoleHolders(db),
     events: evRows
       .filter((r) => includeTests || !r.ev.testMode)
       .map((r) => ({ id: r.ev.id, title: r.ev.title, startAt: r.ev.startAt, status: r.ev.status, typeName: r.typeName, channelId: r.ev.channelId, testMode: r.ev.testMode })),
@@ -188,210 +164,6 @@ export function boardIncludesTests(access: Access | null | undefined) {
 }
 
 // ---------------------------------------------------------------------------
-// Tracking (/track start, /track stop)
-// ---------------------------------------------------------------------------
-
-/** Points for one session: per-hour value × time, rounded down (6 per hour pays 1 per full 10 minutes). */
-export function trackingPayout(perHour: number | null, ms: number): number {
-  if (!perHour || ms <= 0) return 0;
-  return Math.floor((perHour * Math.floor(ms / 60_000)) / 60);
-}
-
-function requireTimers(guild: GuildLike, actor: Actor) {
-  if (!featureEnabled(guild.settings, "timers", actor.access)) throw new PermissionError("Mob timers aren't turned on for you yet.");
-  if (!actor.access?.isGuildMember) throw new PermissionError("Only guild applicants and members can use this.");
-}
-
-function isOfficer(access: Access | null | undefined) {
-  return !!access && (access.isOfficer || access.isGuildAdmin || access.isSuperAdmin);
-}
-
-/** Mobs that can be tracked (raid mobs with a variance), for autocomplete. */
-export async function suggestTrackableMobs(db: Tx, text: string, limit = 25) {
-  const q = text.trim().replace(/[%_\\]/g, "");
-  return db
-    .select({ id: mobs.id, name: mobs.name })
-    .from(mobs)
-    .where(and(eq(mobs.active, true), eq(mobs.kind, "raid"), isNotNull(mobs.respawnMinutes), sql`${mobs.varianceMinutes} > 0`, q ? ilike(mobs.name, `%${q}%`) : undefined))
-    .orderBy(sql`case when lower(${mobs.name}) like ${`${q.toLowerCase()}%`} then 0 else 1 end`, mobs.name)
-    .limit(limit);
-}
-
-/**
- * /track start: signs someone in to track a mob's spawn window. Only mobs with
- * a variance; not while it's popped, and not before its window opens (when the
- * time of death is known). One mob at a time.
- */
-export async function startTracking(db: Tx, actor: Actor, guild: GuildLike, mobName: string, now = new Date()) {
-  requireTimers(guild, actor);
-  if (!actor.discordId) throw new UserError("Tracking needs a Discord member.");
-  const [mob] = await db
-    .select()
-    .from(mobs)
-    .where(and(eq(mobs.active, true), eq(mobs.kind, "raid"), sql`lower(${mobs.name}) = ${mobName.trim().toLowerCase()}`))
-    .limit(1);
-  if (!mob) throw new UserError(`There's no mob called ${mobName.trim()}. Officers add mobs in Admin > Taxonomy.`);
-  if (mob.respawnMinutes === null || mob.varianceMinutes <= 0) throw new UserError(`${mob.name} has no spawn window to track (it needs a respawn time with a variance).`);
-  const t = mobTimer(mob, now);
-  if (t.status === "popped") throw new UserError(`${mob.name} is already up. Tracking starts again once its time of death is recorded.`);
-  if (t.status === "upcoming") throw new UserError(`${mob.name}'s window isn't open yet. It opens in ${formatSpan(t.at!.getTime() - now.getTime())}.`);
-  const [open] = await db
-    .select({ id: trackingSessions.id, mobName: mobs.name, mobId: trackingSessions.mobId })
-    .from(trackingSessions)
-    .innerJoin(mobs, eq(mobs.id, trackingSessions.mobId))
-    .where(and(eq(trackingSessions.memberId, actor.discordId), isNull(trackingSessions.signedOutAt)));
-  if (open) {
-    throw new UserError(open.mobId === mob.id ? `You're already tracking ${mob.name}.` : `You're tracking ${open.mobName}. Use /track stop first.`);
-  }
-  const [member] = await db.select({ id: members.discordId }).from(members).where(eq(members.discordId, actor.discordId));
-  if (!member) throw new UserError("You aren't on the roster yet. Try again in a minute.");
-  const [session] = await db
-    .insert(trackingSessions)
-    .values({ memberId: actor.discordId, mobId: mob.id, signedInAt: now })
-    .onConflictDoNothing()
-    .returning();
-  if (!session) throw new UserError("You're already tracking a mob. Use /track stop first.");
-  // Tracking is audited as DKP: start (the clock starts), stop (time and payout worked out), then the payment.
-  await recordAudit(db, actor, {
-    type: "timers",
-    action: "tracking.start",
-    summary: `${actor.name} started tracking ${mob.name} (clock started)`,
-    entityType: "tracking_session",
-    entityId: session.id,
-    after: { mobId: mob.id },
-  });
-  return { session, mob, timer: t };
-}
-
-/** Someone's highest-level character (ties by name), or null with none. */
-async function leadCharacter(db: Tx, memberId: string) {
-  const [c] = await db
-    .select({ id: characters.id, name: characters.name })
-    .from(characters)
-    .where(eq(characters.memberId, memberId))
-    .orderBy(sql`${characters.level} desc nulls last`, asc(sql`lower(${characters.name})`))
-    .limit(1);
-  return c ?? null;
-}
-
-export type TrackingCloseReason = "stopped" | "officer" | "popped" | "tod" | "time_limit";
-
-const CLOSE_TEXT: Record<TrackingCloseReason, string> = {
-  stopped: "stopped tracking",
-  officer: "was stopped by an officer",
-  popped: "stopped: the mob popped",
-  tod: "stopped: a time of death was recorded",
-  time_limit: `stopped after ${TRACKING_MAX_HOURS} hours`,
-};
-
-/**
- * Closes one open session at `at` and pays it (while points are on): the
- * mob's tracking value per hour, rounded down, to their highest-level
- * character. Not tied to an event, so it counts right away.
- */
-async function closeSession(db: Tx, actor: Actor, guild: GuildLike, sessionId: number, reason: TrackingCloseReason, at: Date) {
-  return db.transaction(async (tx) => {
-    const [s] = await tx
-      .select({ session: trackingSessions, mobName: mobs.name, perHour: mobs.trackingPerHour, memberName: members.displayName })
-      .from(trackingSessions)
-      .innerJoin(mobs, eq(mobs.id, trackingSessions.mobId))
-      .leftJoin(members, eq(members.discordId, trackingSessions.memberId))
-      .where(and(eq(trackingSessions.id, sessionId), isNull(trackingSessions.signedOutAt)))
-      .for("update", { of: trackingSessions });
-    if (!s) return null;
-    const ms = at.getTime() - s.session.signedInAt.getTime();
-    const pointsOn = (guild.settings.features.dkp ?? "off") !== "off";
-    const amount = pointsOn ? trackingPayout(s.perHour, ms) : null;
-    const lead = await leadCharacter(tx, s.session.memberId);
-    await tx
-      .update(trackingSessions)
-      .set({ signedOutAt: at, closedReason: reason, stoppedBy: reason === "stopped" || reason === "officer" ? actor.discordId : null, characterId: lead?.id ?? null, dkpPaid: amount })
-      .where(eq(trackingSessions.id, sessionId));
-    const who = s.memberName ?? s.session.memberId;
-    const minutes = Math.max(0, Math.floor(ms / 60_000));
-    const payoutText = amount === null ? "" : `: ${formatSpan(ms)} × ${s.perHour ?? 0}/hour = ${amount} DKP`;
-    await recordAudit(tx, actor, {
-      type: "timers",
-      action: "tracking.stop",
-      summary: `${who} ${CLOSE_TEXT[reason]} ${s.mobName} after ${formatSpan(ms)}${reason === "officer" ? ` (${actor.name})` : ""}${payoutText}`,
-      entityType: "tracking_session",
-      entityId: sessionId,
-      after: { mobId: s.session.mobId, minutes, reason, perHour: s.perHour, payout: amount },
-    });
-    if (amount) {
-      const rows = await tx
-        .insert(dkpLedger)
-        .values({ memberId: s.session.memberId, characterId: lead?.id ?? null, amount, reason: "tracking", trackingSessionId: sessionId, label: `Tracking: ${s.mobName}`, note: formatSpan(ms), createdBy: actor.discordId })
-        .returning();
-      await auditLedgerRows(tx, actor, rows, { action: "dkp.tracking_paid", context: `Tracking ${s.mobName} paid` });
-    }
-    return { sessionId, memberId: s.session.memberId, memberName: who, mobName: s.mobName, ms, amount, characterName: lead?.name ?? null };
-  });
-}
-
-/**
- * /track stop: ends your own tracking, or (officers) someone else's. Pass the
- * Discord id of whoever to stop, or null for yourself.
- */
-export async function stopTracking(db: Tx, actor: Actor, guild: GuildLike, targetId: string | null, now = new Date()) {
-  requireTimers(guild, actor);
-  const target = targetId?.trim() || actor.discordId;
-  if (!target) throw new UserError("Tracking needs a Discord member.");
-  const other = target !== actor.discordId;
-  if (other && !isOfficer(actor.access)) throw new PermissionError("Only officers can stop someone else's tracking.");
-  const [open] = await db
-    .select({ id: trackingSessions.id })
-    .from(trackingSessions)
-    .where(and(eq(trackingSessions.memberId, target), isNull(trackingSessions.signedOutAt)));
-  if (!open) throw new UserError(other ? "They aren't tracking anything." : "You aren't tracking anything.");
-  const r = await closeSession(db, actor, guild, open.id, other ? "officer" : "stopped", now);
-  if (!r) throw new UserError("That tracking session just ended.");
-  return r;
-}
-
-/** Closes everyone tracking a mob (it popped, or it died). */
-export async function closeTrackingForMob(db: Tx, actor: Actor, guild: GuildLike, mobId: number, reason: "popped" | "tod", at = new Date()) {
-  const open = await db
-    .select({ id: trackingSessions.id })
-    .from(trackingSessions)
-    .where(and(eq(trackingSessions.mobId, mobId), isNull(trackingSessions.signedOutAt)));
-  const closed = [];
-  for (const s of open) {
-    const r = await closeSession(db, actor, guild, s.id, reason, at);
-    if (r) closed.push(r);
-  }
-  return closed;
-}
-
-/** Sessions left running past the limit are closed at the limit (paid up to there). Run by the bot every minute. */
-export async function closeOverdueTracking(db: Tx, guild: GuildLike, now = new Date()) {
-  const cutoff = new Date(now.getTime() - TRACKING_MAX_HOURS * 3_600_000);
-  const overdue = await db
-    .select({ id: trackingSessions.id, since: trackingSessions.signedInAt })
-    .from(trackingSessions)
-    .where(and(isNull(trackingSessions.signedOutAt), lt(trackingSessions.signedInAt, cutoff)));
-  const closed = [];
-  for (const s of overdue) {
-    const r = await closeSession(db, SYSTEM_ACTOR, guild, s.id, "time_limit", new Date(s.since.getTime() + TRACKING_MAX_HOURS * 3_600_000));
-    if (r) closed.push(r);
-  }
-  return closed;
-}
-
-/** People tracking now, for /track stop's user autocomplete. */
-export async function suggestTrackers(db: Tx, text: string, limit = 25) {
-  const q = text.trim().toLowerCase();
-  const all = await openTrackers(db);
-  return all.filter((t) => !q || t.name.toLowerCase().includes(q) || t.mobName.toLowerCase().includes(q)).slice(0, limit);
-}
-
-/** Someone's recent tracking sessions, newest first (for tests and history). */
-export async function trackingHistory(db: Tx, memberId: string, limit = 20) {
-  return db.select().from(trackingSessions).where(eq(trackingSessions.memberId, memberId)).orderBy(desc(trackingSessions.signedInAt)).limit(limit);
-}
-
-
-// ---------------------------------------------------------------------------
 // The timers channel board (Discord)
 // ---------------------------------------------------------------------------
 
@@ -401,14 +173,30 @@ function stamp(d: Date, now: Date) {
   return Math.abs(d.getTime() - now.getTime()) < 20 * 3_600_000 ? `<t:${unix(d)}:t>` : `<t:${unix(d)}:f>`;
 }
 
+/** Role holders by role name, in name order: [role, icon, people]. */
+function byRole(holders: RoleHolder[]): [string, string, RoleHolder[]][] {
+  const map = new Map<string, RoleHolder[]>();
+  for (const h of holders) map.set(h.roleName, [...(map.get(h.roleName) ?? []), h]);
+  return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([role, people]) => [role, people[0]!.roleIcon, people]);
+}
+
+/** Splits role holders into those on a mob with a timer (shown under it) and the rest (grouped by role below). */
+export function splitHolders(board: Pick<TimerBoard, "timers" | "holders">) {
+  const onBoard = new Set(board.timers.map((t) => t.mob.id));
+  return {
+    onMob: board.holders.filter((h) => h.mobId !== null && onBoard.has(h.mobId)),
+    other: board.holders.filter((h) => h.mobId === null || !onBoard.has(h.mobId)),
+  };
+}
+
 /**
- * One line per mob for the board; trackers are listed under the mob they're on.
+ * One line per mob for the board; the hourly roles held on a mob are listed
+ * under it, one small line per role.
  * Countdowns are Discord relative timestamps (<t:…:R>), which Discord keeps live.
  */
-export function timerLines(board: Pick<TimerBoard, "timers" | "trackers" | "now">): string[] {
+export function timerLines(board: Pick<TimerBoard, "timers" | "holders" | "now">): string[] {
   const { now } = board;
-  const byMob = new Map<number, Tracker[]>();
-  for (const t of board.trackers) byMob.set(t.mobId, [...(byMob.get(t.mobId) ?? []), t]);
+  const { onMob } = splitHolders(board);
   const lines: string[] = [];
   for (const t of board.timers) {
     const name = `**${t.mob.name}**`;
@@ -435,10 +223,16 @@ export function timerLines(board: Pick<TimerBoard, "timers" | "trackers" | "now"
         line = `▫️ ${name} · Unknown (no time of death)`;
     }
     lines.push(line);
-    const trackers = byMob.get(t.mob.id);
-    if (trackers?.length) lines.push(`-# 👁️ Tracking: ${trackers.map((x) => `<@${x.memberId}>`).join(", ")}`);
+    for (const [role, icon, people] of byRole(onMob.filter((h) => h.mobId === t.mob.id))) {
+      lines.push(`-# ${icon} ${role}: ${people.map((x) => `<@${x.memberId}>`).join(", ")}`);
+    }
   }
   return lines;
+}
+
+/** The hourly roles not shown under a timer, one line per role: who holds it (with the mob, if it has one off the board). */
+export function roleLines(board: Pick<TimerBoard, "timers" | "holders">): string[] {
+  return byRole(splitHolders(board).other).map(([role, icon, people]) => `${icon} **${role}**: ${people.map((h) => `<@${h.memberId}>${h.mobName ? ` (${h.mobName})` : ""}`).join(", ")}`);
 }
 
 /** One line per event in the next 7 days. */
@@ -489,65 +283,4 @@ export async function saveTimerBoardState(db: Tx, state: TimerBoardState | null)
     .insert(settingsTable)
     .values({ key: TIMER_BOARD_KEY, value: state })
     .onConflictDoUpdate({ target: [settingsTable.guildId, settingsTable.key], set: { value: state, updatedAt: new Date() } });
-}
-
-// ---------------------------------------------------------------------------
-// "Your tracking stopped" DMs (sent by the bot for every closed session)
-// ---------------------------------------------------------------------------
-
-/** Closed sessions older than this are no longer worth a DM (e.g. after a long outage). */
-export const TRACKING_NOTICE_MAX_AGE_MS = 6 * 3_600_000;
-
-export interface TrackingNotice {
-  id: number;
-  memberId: string;
-  mobName: string;
-  reason: TrackingCloseReason;
-  ms: number;
-  amount: number | null;
-  characterName: string | null;
-}
-
-/** Closed sessions whose DM hasn't gone out yet. */
-export async function pendingTrackingNotices(db: Tx, now = new Date()): Promise<TrackingNotice[]> {
-  const rows = await db
-    .select({ s: trackingSessions, mobName: mobs.name, characterName: characters.name })
-    .from(trackingSessions)
-    .innerJoin(mobs, eq(mobs.id, trackingSessions.mobId))
-    .leftJoin(characters, eq(characters.id, trackingSessions.characterId))
-    .where(and(isNotNull(trackingSessions.signedOutAt), isNull(trackingSessions.notifiedAt), gte(trackingSessions.signedOutAt, new Date(now.getTime() - TRACKING_NOTICE_MAX_AGE_MS))))
-    .orderBy(asc(trackingSessions.signedOutAt));
-  return rows.map((r) => ({
-    id: r.s.id,
-    memberId: r.s.memberId,
-    mobName: r.mobName,
-    reason: (r.s.closedReason ?? "stopped") as TrackingCloseReason,
-    ms: r.s.signedOutAt!.getTime() - r.s.signedInAt.getTime(),
-    amount: r.s.dkpPaid,
-    characterName: r.characterName,
-  }));
-}
-
-/** Marks a session's DM as sent (before sending, so a restart can't send it twice). False if already taken. */
-export async function claimTrackingNotice(db: Tx, id: number): Promise<boolean> {
-  const r = await db
-    .update(trackingSessions)
-    .set({ notifiedAt: new Date() })
-    .where(and(eq(trackingSessions.id, id), isNull(trackingSessions.notifiedAt)))
-    .returning({ id: trackingSessions.id });
-  return r.length > 0;
-}
-
-const NOTICE_REASON: Record<TrackingCloseReason, string> = {
-  stopped: "you stopped it",
-  officer: "an officer stopped it",
-  popped: "the mob popped",
-  tod: "a time of death was recorded",
-  time_limit: `it reached the ${TRACKING_MAX_HOURS}-hour limit`,
-};
-
-/** The DM text. Points are mentioned only when the member can see them. */
-export function trackingNoticeText(n: TrackingNotice, showPoints: boolean) {
-  const points = showPoints && n.amount !== null ? ` You earned **${n.amount}** DKP${n.characterName ? ` on ${n.characterName}` : ""}.` : "";
-  return `👁️ Your tracking of **${n.mobName}** has stopped: ${NOTICE_REASON[n.reason]}. You tracked for ${formatSpan(n.ms)}.${points}`;
 }
