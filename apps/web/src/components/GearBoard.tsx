@@ -55,6 +55,7 @@ export function GearBoard({
   initial,
   canEdit,
   itemsOn,
+  scrapeOn,
   character,
   filterNote,
 }: {
@@ -65,6 +66,7 @@ export function GearBoard({
   canEdit: boolean;
   /** Whether item names can link to item pages (the Items tab is on for this viewer). */
   itemsOn: boolean;
+  scrapeOn: boolean;
   character: { name: string; className: string | null; raceName: string | null; level: number | null };
   /** "Human Fighter": who the picker's list is filtered for, when we know the game's class or race. */
   filterNote: string | null;
@@ -134,6 +136,7 @@ export function GearBoard({
           item={slots[open]}
           canEdit={canEdit}
           itemsOn={itemsOn}
+          scrapeOn={scrapeOn}
           characterId={characterId}
           setId={setId}
           filterNote={filterNote}
@@ -159,6 +162,7 @@ function SlotDialog({
   item,
   canEdit,
   itemsOn,
+  scrapeOn,
   characterId,
   setId,
   filterNote,
@@ -169,6 +173,8 @@ function SlotDialog({
   item: GearItem | undefined;
   canEdit: boolean;
   itemsOn: boolean;
+  /** Whether wiki links this person posts in Discord are read into the item list. */
+  scrapeOn: boolean;
   characterId: number;
   setId: number | null;
   filterNote: string | null;
@@ -270,6 +276,22 @@ function SlotDialog({
           <p className="muted small" style={{ margin: 0 }}>
             {filterNote ? `Only ${label.toLowerCase()} items a ${filterNote} can use are listed.` : `Only ${label.toLowerCase()} items are listed.`}
           </p>
+          <details className="gear-missing small">
+            <summary>Can&apos;t find your item?</summary>
+            {scrapeOn ? (
+              <ol>
+                <li>Make sure the item has a page on the wiki, with its slot{filterNote ? ", classes and races" : ""} filled in. Add it if it isn&apos;t there.</li>
+                <li>Copy the address of that wiki page (not the in-game item link) and post it in any of our Discord channels. The bot reads the page and adds the item, usually within a minute.</li>
+                <li>Search this slot again.</li>
+              </ol>
+            ) : (
+              <p>
+                The item list comes from the wiki. Make sure the item has a wiki page with its slot filled in, then ask a Guild Leader or Guild Admin to add it: item links posted in Discord aren&apos;t being read for
+                your role right now.
+              </p>
+            )}
+            <p className="muted">An item also stays out of this list when its wiki page gives no slot, or says this character&apos;s class or race can&apos;t use it.</p>
+          </details>
         </>
       ) : null}
       {error ? <p className="msg error">{error}</p> : null}

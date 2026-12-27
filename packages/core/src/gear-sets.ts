@@ -4,6 +4,10 @@
  * until it's first edited. Sets are seen by everyone the feature is on for and
  * edited by the character's player (and officers, as with the rest of a
  * character).
+ *
+ * Only a set being added is written to the audit log (a named set created, or
+ * the Default set getting its first item). Slot changes, renames and removals
+ * are not: Dustin found one entry per slot too noisy.
  */
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { gearSetItems, gearSets, itemIcons, items, type Tx } from "@tn/db";
@@ -195,19 +199,10 @@ export async function setGearSlot(
       .from(gearSetItems)
       .innerJoin(items, eq(items.id, gearSetItems.itemId))
       .where(and(eq(gearSetItems.gearSetId, set.id), eq(gearSetItems.slot, slot)));
-    const whose = actor.discordId === character.memberId ? `${character.name}'s` : `${character.name}'s (${character.memberName})`;
     if (input.itemId === null) {
       if (!before) return { setId: set.id, item: null };
       await tx.delete(gearSetItems).where(and(eq(gearSetItems.gearSetId, set.id), eq(gearSetItems.slot, slot)));
       await tx.update(gearSets).set({ updatedAt: new Date() }).where(eq(gearSets.id, set.id));
-      await recordAudit(tx, actor, {
-        type: "roster",
-        action: "gear_set.slot_cleared",
-        summary: `${actor.name} took ${before.name} out of the ${label} slot of ${whose} ${set.name} gear set`,
-        entityType: "gear_set",
-        entityId: set.id,
-        before: { slot, itemId: before.itemId, item: before.name },
-      });
       return { setId: set.id, item: null };
     }
     const [row] = await tx
@@ -226,15 +221,21 @@ export async function setGearSlot(
         .values({ gearSetId: set.id, slot, itemId: row.id })
         .onConflictDoUpdate({ target: [gearSetItems.gearSetId, gearSetItems.slot], set: { itemId: row.id, createdAt: new Date() } });
       await tx.update(gearSets).set({ updatedAt: new Date() }).where(eq(gearSets.id, set.id));
-      await recordAudit(tx, actor, {
-        type: "roster",
-        action: "gear_set.slot_set",
-        summary: `${actor.name} put ${row.name} in the ${label} slot of ${whose} ${set.name} gear set${before ? ` (was ${before.name})` : ""}`,
-        entityType: "gear_set",
-        entityId: set.id,
-        before: before ? { slot, itemId: before.itemId, item: before.name } : null,
-        after: { slot, itemId: row.id, item: row.name },
-      });
+      // The Default set getting its first item is the one slot change that's recorded: it's how that set gets added.
+      if (set.isDefault && !before) {
+        const [{ n } = { n: 0 }] = await tx.select({ n: sql<number>`count(*)::int` }).from(gearSetItems).where(eq(gearSetItems.gearSetId, set.id));
+        if (n === 1) {
+          const whose = actor.discordId === character.memberId ? character.name : `${character.name} (${character.memberName})`;
+          await recordAudit(tx, actor, {
+            type: "roster",
+            action: "gear_set.created",
+            summary: `${actor.name} started the ${set.name} gear set of ${whose}`,
+            entityType: "gear_set",
+            entityId: set.id,
+            after: { characterId: character.id, name: set.name, slot, itemId: row.id, item: row.name },
+          });
+        }
+      }
     }
     return { setId: set.id, item: toGearItem(row) };
   });
@@ -299,15 +300,6 @@ export async function renameGearSet(db: Tx, actor: Actor, input: { characterId: 
   if (name === set.name) return set;
   if (await nameTaken(db, character.id, name, set.id)) throw new UserError(`${character.name} already has a gear set named ${name}.`);
   await db.update(gearSets).set({ name, updatedAt: new Date() }).where(eq(gearSets.id, set.id));
-  await recordAudit(db, actor, {
-    type: "roster",
-    action: "gear_set.renamed",
-    summary: `${actor.name} renamed ${character.name}'s gear set ${set.name} to ${name}`,
-    entityType: "gear_set",
-    entityId: set.id,
-    before: { name: set.name },
-    after: { name },
-  });
   return { ...set, name };
 }
 
@@ -315,13 +307,5 @@ export async function deleteGearSet(db: Tx, actor: Actor, input: { characterId: 
   const character = await editableCharacter(db, actor, input.characterId);
   const set = await namedSet(db, character.id, input.setId);
   await db.delete(gearSets).where(eq(gearSets.id, set.id));
-  await recordAudit(db, actor, {
-    type: "roster",
-    action: "gear_set.deleted",
-    summary: `${actor.name} removed ${character.name}'s gear set ${set.name}`,
-    entityType: "gear_set",
-    entityId: set.id,
-    before: { name: set.name },
-  });
   return set;
 }
