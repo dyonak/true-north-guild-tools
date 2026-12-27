@@ -45,6 +45,7 @@ export default async function GearSetPage({ params, searchParams }: { params: Pr
         initial={slots}
         canEdit={canEdit}
         itemsOn={featureEnabled(viewer.guild.settings, "items", viewer.access)}
+        scrapeOn={featureEnabled(viewer.guild.settings, "itemScraping", viewer.access)}
         character={{ name: character.name, className: character.className, raceName: character.raceName, level: character.level }}
         filterNote={gameClassCode(character.className) || gameRaceCode(character.raceName) ? who : null}
       />

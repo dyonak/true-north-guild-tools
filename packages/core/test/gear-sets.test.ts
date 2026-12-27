@@ -145,17 +145,13 @@ describe("gear sets", () => {
     await expect(createGearSet(db, bob, { characterId: fighter, name: "Mine now", copyDefault: false })).rejects.toBeInstanceOf(PermissionError);
     await setGearSlot(db, officer, { characterId: fighter, setId: null, slot: "chest", itemId: ids.plate });
     await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "chest", itemId: ids.scarab });
-    // Putting the same item in again changes and records nothing.
+    // Putting the same item in again changes nothing.
     await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "chest", itemId: ids.scarab });
     expect((await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "chest", itemId: null })).item).toBeNull();
     await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "chest", itemId: null });
+    // Only the Default set getting its first item is recorded, not each slot change after it.
     const log = await db.select().from(auditLog).where(eq(auditLog.entityType, "gear_set")).orderBy(auditLog.id);
-    expect(log.map((a) => a.type)).toEqual(["roster", "roster", "roster"]);
-    expect(log.map((a) => a.summary)).toEqual([
-      "Olga put Wyrmsbane Plate Breastplate in the Chest slot of Rhaegar's (Alice) Default gear set",
-      "Alice put Scarab Breastplate in the Chest slot of Rhaegar's Default gear set (was Wyrmsbane Plate Breastplate)",
-      "Alice took Scarab Breastplate out of the Chest slot of Rhaegar's Default gear set",
-    ]);
+    expect(log.map((a) => [a.type, a.action, a.summary])).toEqual([["roster", "gear_set.created", "Olga started the Default gear set of Rhaegar (Alice)"]]);
     // Emptied again, the Default set counts as nothing to look at.
     expect((await listGearSetTags(db, [fighter])).get(fighter)![0]).toMatchObject({ isDefault: true, itemCount: 0 });
   });
@@ -186,6 +182,13 @@ describe("gear sets", () => {
     await deleteGearSet(db, alice, { characterId: fighter, setId: fire.id });
     expect((await listGearSetTags(db, [fighter])).get(fighter)!.map((s) => s.name)).toEqual(["Default", "Main tank"]);
     await expect(setGearSlot(db, alice, { characterId: fighter, setId: fire.id, slot: "chest", itemId: ids.plate })).rejects.toThrow(/is gone/);
+    // Sets being added are recorded; slot changes, renames and removals aren't.
+    const log = await db.select().from(auditLog).where(eq(auditLog.entityType, "gear_set")).orderBy(auditLog.id);
+    expect(log.map((a) => a.summary)).toEqual([
+      "Alice started the Default gear set of Rhaegar",
+      "Alice added the gear set Fire resist to Rhaegar (started from the Default set, 2 items)",
+      "Alice added the gear set Tanking to Rhaegar",
+    ]);
   });
 
   it("a new set with no Default set yet starts empty, and a character can't have more than 12", async () => {

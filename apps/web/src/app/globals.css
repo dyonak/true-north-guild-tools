@@ -575,6 +575,11 @@ dialog.gear-dialog { width: min(44rem, 94vw); overflow: visible; margin-top: 8vh
 .gear-search { width: 100%; box-sizing: border-box; }
 .gear-results { list-style: none; margin: 0.5rem 0; padding: 0; height: 17rem; box-sizing: border-box; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
 .gear-results li.muted { padding: 0.6rem; }
+.gear-missing { margin-top: 0.5rem; }
+.gear-missing summary { cursor: pointer; color: var(--accent); }
+.gear-missing ol { margin: 0.4rem 0; padding-left: 1.2rem; }
+.gear-missing li + li { margin-top: 0.25rem; }
+.gear-missing p { margin: 0.4rem 0 0; }
 .gear-results li button { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.6rem; }
 .gear-results li + li { border-top: 1px solid var(--border); }
 .gear-results li button:hover:not(:disabled), .gear-results li button:focus-visible { background: var(--panel-2); }
