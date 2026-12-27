@@ -430,7 +430,7 @@ async function handleDmInteraction(ctx: BotContext, interaction: Interaction, ac
 
 async function handleInteraction(ctx: BotContext, interaction: Interaction, events?: EventRunner, board?: TimerBoardRunner) {
   try {
-    if ((interaction.isButton() || interaction.isStringSelectMenu()) && interaction.inCachedGuild() && interaction.customId.startsWith("ev:")) {
+    if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && interaction.inCachedGuild() && interaction.customId.startsWith("ev:")) {
       await handleEventInteraction(ctx, events, interaction);
       return;
     }

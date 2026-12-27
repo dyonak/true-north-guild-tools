@@ -91,7 +91,7 @@ export const GUIDE_BLOCKS = {
   },
   "winning-items": {
     title: "After you win",
-    text: `1. **Add the item to the event yourself.** The high bidder does this, with \`/event item add\` in the event's Discord channel or thread. Name the item and your character, and put your winning bid in \`cost\`. That is what the item costs you.
+    text: `1. **Add the item to the event yourself.** The high bidder does this, with the **Add Item** button on the event's panel in its Discord channel, or with \`/event item add\` there or in its thread. Name the item and your character, and put your winning bid in DKP (\`cost\` in the command). That is what the item costs you.
 2. Check the bot's reply shows the right cost. If it's wrong, delete the item and add it again. An officer can also fix it for you.
 3. The cost comes out of your balance when the event is archived, together with what you earned there.
 

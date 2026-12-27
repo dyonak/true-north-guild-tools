@@ -4,6 +4,8 @@ import type { BotContext } from "../src/context";
 import { channelName, channelOrderMoves } from "@tn/core";
 import { isPanelOf, levelNote, messageNonce, renderPanel } from "../src/events";
 import { auditNonce } from "../src/audit-feed";
+import { ButtonStyle } from "discord.js";
+import { addItemForm, deleteItemForm, parseCost } from "../src/event-items";
 
 const start = new Date("2026-12-21T02:00:00Z"); // Sun Dec 20, 8 PM Chicago
 
@@ -101,15 +103,45 @@ describe("event channel and panel", () => {
   it("shows the raid controls while it runs", () => {
     const at = (min: number) => new Date(start.getTime() + min * 60_000);
     const panel = (over: Partial<EventView["event"]>, min: number) => renderPanel({ ...view({ status: "live", ...over }), ticks: [{ idx: 0, kind: "tick", label: "On time", attendees: [] }] as unknown as EventView["ticks"] }, ctx, at(min));
-    expect(buttonLabels(panel({}, 5))).toEqual(["Pause Event", "Stop Hourly Raid", "Add Kill", "Add No-Kill", "My attendance"]);
+    expect(buttonLabels(panel({}, 5))).toEqual(["Pause Event", "Stop Hourly Raid", "Add Kill", "Add No-Kill", "Add Item", "Delete Item", "My attendance"]);
     expect(buttonLabels(panel({ batphone: true }, 5))).toContain("Stop Raid");
     // A single award raid: Kill and No Kill only, no Pause or Stop, and they stay once it's marked or closed.
-    expect(buttonLabels(panel({ batphone: true, singleAward: true }, 5))).toEqual(["Kill", "No Kill", "My attendance"]);
+    expect(buttonLabels(panel({ batphone: true, singleAward: true }, 5))).toEqual(["Kill", "No Kill", "Add Item", "Delete Item", "My attendance"]);
     expect(buttonLabels(panel({ singleAward: true, outcome: "kill", endedAt: at(30), status: "closed" }, 40))).toEqual(["✓ Kill", "No Kill", "My attendance"]);
     const paused = panel({ checksPausedAt: at(21) }, 73);
-    expect(buttonLabels(paused)).toEqual(["Resume Raid", "Stop Hourly Raid", "Add Kill", "Add No-Kill", "My attendance"]);
+    expect(buttonLabels(paused)).toEqual(["Resume Raid", "Stop Hourly Raid", "Add Kill", "Add No-Kill", "Add Item", "Delete Item", "My attendance"]);
     expect(paused.embeds[0]!.toJSON().description).toContain("Hour 1 attendance is taken 39 minutes after the raid resumes");
-    expect(buttonLabels(panel({ endedAt: at(30) }, 40))).toEqual(["Add Kill", "Add No-Kill", "My attendance"]);
+    expect(buttonLabels(panel({ endedAt: at(30) }, 40))).toEqual(["Add Kill", "Add No-Kill", "Add Item", "Delete Item", "My attendance"]);
+  });
+
+  it("has a green Add Item and a red Delete Item above My attendance on every live raid", () => {
+    const live = (over: Partial<EventView["event"]>, loot: EventView["loot"] = []) => renderPanel({ ...view({ status: "live", ...over }), loot }, ctx, new Date(start.getTime() + 5 * 60_000));
+    for (const over of [{}, { batphone: true }, { singleAward: true }]) {
+      const rows = live(over).components.map((r) => r.toJSON().components as { label: string; style: number; disabled?: boolean }[]);
+      expect(rows.at(-1)!.map((b) => b.label)).toEqual(["My attendance"]);
+      expect(rows.at(-2)!.map((b) => [b.label, b.style])).toEqual([["Add Item", ButtonStyle.Success], ["Delete Item", ButtonStyle.Danger]]);
+      // Nothing to delete yet.
+      expect(rows.at(-2)![1]!.disabled).toBe(true);
+    }
+    const withLoot = live({}, [{ id: 1, name: "Mirage", url: null, itemId: null, characterName: "Brakk", memberId: "111111111111111111", addedBy: null, createdAt: start }]);
+    expect((withLoot.components.at(-2)!.toJSON().components[1] as { disabled?: boolean }).disabled).toBeFalsy();
+    // Not before the raid starts, once items are locked, or on an event that awards no DKP.
+    expect(buttonLabels(renderPanel(view(), ctx, new Date(start.getTime() - 60_000)))).not.toContain("Add Item");
+    expect(buttonLabels(live({ status: "closed" }))).not.toContain("Add Item");
+    expect(buttonLabels(live({ awardsDkp: false }))).not.toContain("Add Item");
+  });
+
+  it("builds forms Discord accepts", () => {
+    const add = addItemForm(7, { mobName: "Sandlord", items: [{ name: "Mirage", url: null }] }, true).toJSON();
+    expect(add.custom_id).toBe("ev:additemform:7");
+    expect(add.components.map((c) => (c as { label: string }).label)).toEqual(["Dropped by Sandlord", "Or another item", "Winner", "DKP"]);
+    // No mob drops known and DKP not on for this person: just the item and the winner.
+    expect(addItemForm(7, null, false).toJSON().components.map((c) => (c as { label: string }).label)).toEqual(["Item", "Winner"]);
+    const del = deleteItemForm(7, [{ label: "Mirage → Brakk (25 DKP)", value: "1" }]).toJSON();
+    expect(del.custom_id).toBe("ev:delitemform:7");
+    expect(parseCost(" 25 ")).toBe(25);
+    expect(parseCost("")).toBeNull();
+    expect(() => parseCost("lots")).toThrow(/whole number/);
   });
 
   it("recognises its own panel before and after the start", () => {

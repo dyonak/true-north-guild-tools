@@ -99,33 +99,38 @@ export async function handleItem(ctx: BotContext, interaction: ChatInputCommandI
   });
 }
 
+/**
+ * Records an item at an event and returns the public message about it. Shared by
+ * /event item add and the raid panel's Add Item form. `beforeWikiRead` runs
+ * first when a new wiki link has to be read, which can take a while.
+ */
+export async function recordEventItem(ctx: BotContext, actor: Actor, ev: { id: number; title: string }, raw: string, character: string, cost: number | null, beforeWikiRead?: () => Promise<void>) {
+  // A new wiki link: read the page (name and stats) before touching the database.
+  const link = pastedWikiLink(raw);
+  let wiki: WikiLookup | undefined;
+  if (link && !(await ctx.run((db) => itemByUrl(db, link)))) {
+    await beforeWikiRead?.();
+    wiki = await readWikiItem(link);
+  }
+  const r = await ctx.run((db) => addEventLoot(db, actor, ctx.guild, ev.id, raw, character, wiki, cost));
+  const name = r.loot.url ? `[${r.loot.name}](<${r.loot.url}>)` : `**${r.loot.name}**`;
+  const note = r.added ? (wiki?.error ? ` Added to the item list, but its stats couldn't be read: ${wiki.error}` : " Added to the item list.") : r.known ? "" : " (Not in the item list; kept as typed.)";
+  const tod = r.todSet ? ` ☠️ Time of death set to <t:${Math.floor(r.todSet.getTime() / 1000)}:t> from this first item (fix it with \`/tod\` if needed).` : "";
+  // The reply is public, so the reminder waits until points are on for everyone.
+  const remind = r.costMissing && ctx.guild.settings.features.dkp === "everyone";
+  const spent = r.loot.cost ? ` Cost: **${r.loot.cost}**.` : remind ? " ⚠️ No cost was entered, so nothing was charged. If you bid on it, delete it and add it again with your winning bid as the cost." : "";
+  return `💰 ${name} went to **${r.loot.characterName}** <@${r.loot.memberId}> at ${ev.title}.${spent}${note}${tod}`;
+}
+
 /** /event item add and /event item delete, in an event's channel or discussion thread. */
 export async function handleEventItem(ctx: BotContext, interaction: ChatInputCommandInteraction, onChange?: (eventId: number, runNow?: boolean) => Promise<void>) {
   const actor = ctx.actorFor(interaction.member as GuildMember);
   const sub = interaction.options.getSubcommand();
   const ev = await eventHere(ctx, interaction.channelId);
-  let killed = false;
   if (sub === "add") {
     const raw = interaction.options.getString("item", true);
     const character = interaction.options.getString("character", true);
-    // A new wiki link: read the page (name and stats) before touching the database.
-    const link = pastedWikiLink(raw);
-    let wiki: WikiLookup | undefined;
-    if (link && !(await ctx.run((db) => itemByUrl(db, link)))) {
-      await interaction.deferReply();
-      wiki = await readWikiItem(link);
-    }
-    const cost = interaction.options.getInteger("cost");
-    const r = await ctx.run((db) => addEventLoot(db, actor, ctx.guild, ev.id, raw, character, wiki, cost));
-    const name = r.loot.url ? `[${r.loot.name}](<${r.loot.url}>)` : `**${r.loot.name}**`;
-    const note = r.added ? (wiki?.error ? ` Added to the item list, but its stats couldn't be read: ${wiki.error}` : " Added to the item list.") : r.known ? "" : " (Not in the item list; kept as typed.)";
-    const tod = r.todSet ? ` ☠️ Time of death set to <t:${Math.floor(r.todSet.getTime() / 1000)}:t> from this first item (fix it with \`/tod\` if needed).` : "";
-    // The reply is public, so the reminder waits until points are on for everyone.
-    const remind = r.costMissing && ctx.guild.settings.features.dkp === "everyone";
-    const spent = r.loot.cost ? ` Cost: **${r.loot.cost}**.` : remind ? " ⚠️ No cost was entered, so nothing was charged. If you bid on it, delete it and add it again with `cost:` set to your winning bid." : "";
-    const kill = "";
-    killed = r.todRecorded;
-    const content = `💰 ${name} went to **${r.loot.characterName}** <@${r.loot.memberId}> at ${ev.title}.${spent}${note}${tod}${kill}`;
+    const content = await recordEventItem(ctx, actor, ev, raw, character, interaction.options.getInteger("cost"), () => interaction.deferReply().then(() => undefined));
     if (interaction.deferred) await interaction.editReply({ content, allowedMentions: { parse: [] } });
     else await interaction.reply({ content, allowedMentions: { parse: [] } });
   } else {
@@ -136,7 +141,7 @@ export async function handleEventItem(ctx: BotContext, interaction: ChatInputCom
     const r = await ctx.run((db) => removeEventLoot(db, actor, ctx.guild, id));
     await interaction.reply({ content: `🗑️ Deleted **${r.loot.name}**${r.loot.characterName ? ` → **${r.loot.characterName}**` : ""} from ${ev.title}'s items.`, allowedMentions: { parse: [] } });
   }
-  await onChange?.(ev.id, killed);
+  await onChange?.(ev.id);
 }
 
 /** "Item → Character" choices for /event item delete; repeats of the same pair get a number. */
