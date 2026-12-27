@@ -13,7 +13,6 @@ import type { Access } from "./access";
 import { dkpVisible } from "./dkp";
 import { PermissionError, UserError } from "./errors";
 import { AUTO_CLOSE_HOURS } from "./events";
-import { TRACKING_MAX_HOURS } from "./timers";
 
 export interface GuideText {
   title: string;
@@ -65,14 +64,13 @@ export const GUIDE_BLOCKS = {
     text: "Officers can put a bonus on one attendance check or on all of them: either a multiplier (×1.5) or a flat amount (+5). They can also adjust anyone's DKP by hand, up or down. These all show in your history.",
   },
   tracking: {
-    title: "Tracking raid mobs",
-    text: `Some raid mobs spawn at an unknown time inside a window. Watching for one pays by the hour. Once its window is open, click **Start Tracking** on the [Schedule](/schedule) tab or use \`/track start\`, and stay in place with eyes on the spawn.
+    title: "Hourly roles",
+    text: `Some jobs pay by the hour, like tracking a raid mob's spawn window. Officers set these roles up and switch them on when they're needed; the ones in use are listed below. Sign in with a role's **Start** button on the [Schedule](/schedule) tab or \`/role start\`, and follow the instructions it shows you.
 
-- You can track one mob at a time.
-- Tracking stops when you stop it, when the mob pops or its time of death is recorded, or after {trackingHours}. The bot sends you a DM when it does.
+- You can hold one role at a time.
+- A role ends when you stop it (**Stop** or \`/role stop\`), at its time limit, when officers switch it off, or when a raid starts for the mob it's tied to. A spawn window role also ends when the mob pops or its time of death is recorded. The bot sends you a DM when it does.
 - Pay is by the minute, rounded down for each session. At 6 DKP per hour, every full 10 minutes pays 1.
-- It goes to your highest-level character and reaches your balance right away.
-- When the guild moves from a single tracker to “socking” a spawn, the tracker should log out with **Stop Tracking** or \`/track stop\`. That responsibility is now shared among everyone socking.`,
+- It goes to your highest-level character and reaches your balance right away.`,
   },
   spending: { title: "Spending DKP", text: "" },
   bidding: {
@@ -179,7 +177,6 @@ export function guidePlaceholders(guild: GuildLike): Record<string, string> {
     guild: guild.name,
     archiveDays: plural(guild.settings.events.archiveDays, "day"),
     closeHours: plural(AUTO_CLOSE_HOURS, "hour"),
-    trackingHours: plural(TRACKING_MAX_HOURS, "hour"),
   };
 }
 

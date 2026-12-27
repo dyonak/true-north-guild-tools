@@ -32,6 +32,7 @@ export * from "./guide-markdown";
 export * from "./ledger";
 export * from "./welcome";
 export * from "./timers";
+export * from "./hourly-roles";
 export * from "./gear-math";
 export * from "./gear-sets";
 export * from "./item-icons";

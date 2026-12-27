@@ -1,12 +1,26 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
-import { auditLog, dkpLedger, events, members, mobs, trackingSessions, type Db } from "@tn/db";
+import { auditLog, dkpLedger, events, hourlyRoles, members, mobs, trackingSessions, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
-  claimTrackingNotice,
-  closeOverdueTracking,
-  pendingTrackingNotices,
-  trackingNoticeText,
+  claimRoleNotice,
+  closeOverdueRoles,
+  hourlyPayout,
+  listHourlyRoles,
+  pendingRoleNotices,
+  removeHourlyRole,
+  roleLines,
+  roleNoticeText,
+  saveHourlyRole,
+  saveMobHourlyRoleValues,
+  setHourlyRoleEnabled,
+  startEvent,
+  startRole,
+  stopRole,
+  suggestHourlyRoles,
+  suggestRoleHolders,
+  suggestRoleMobs,
+  type RoleHolder,
   createCharacter,
   eventLines,
   fitLines,
@@ -15,15 +29,9 @@ import {
   mobTimer,
   popMob,
   recordTod,
-  saveMobTracking,
   setMobTod,
   sortTimers,
-  startTracking,
-  stopTracking,
-  suggestTrackableMobs,
-  suggestTrackers,
   timerLines,
-  trackingPayout,
   type TimerMob,
 } from "../src/index";
 import { actorFor, setupDb, teardownDb, testSettings } from "./helpers";
@@ -49,8 +57,23 @@ async function backdate(ms: number) {
   for (const s of open) await db.update(trackingSessions).set({ signedInAt: new Date(s.signedInAt.getTime() - ms) }).where(eq(trackingSessions.id, s.id));
 }
 
+/** Tracking is the starter role every guild is seeded with; it is used here like any other role. */
+const startTracking = (d: Db, actor: typeof a, guild: typeof on, mob: string) => startRole(d, actor, guild, { role: "Tracking", mob });
+const stopTracking = stopRole;
+const roleId = async (name: string) => (await listHourlyRoles(db)).find((r) => r.name === name)!.id;
+const mobValues = (id: number, over: Partial<{ perHour: number | null; maxHours: number | null; maxCount: number | null; instructions: string | null; disabled: boolean }>) => ({
+  roleId: id,
+  perHour: null,
+  maxHours: null,
+  maxCount: null,
+  instructions: null,
+  disabled: false,
+  ...over,
+});
+const holder = (over: Partial<RoleHolder>): RoleHolder => ({ sessionId: 1, memberId: A, name: "Ann", roleId: 1, roleName: "Tracking", roleIcon: "👁️", mobId: null, mobName: null, since: new Date(), ...over });
+
 function mob(over: Partial<TimerMob> = {}): TimerMob {
-  return { id: 1, name: "M", respawnMinutes: 600, varianceMinutes: 60, lastDeathAt: null, isUp: false, upAt: null, trackingPerHour: null, ...over };
+  return { id: 1, name: "M", respawnMinutes: 600, varianceMinutes: 60, lastDeathAt: null, isUp: false, upAt: null, ...over };
 }
 
 describe("mob timer status", () => {
@@ -97,7 +120,15 @@ describe("mob timer status", () => {
     expect(formatSpan(30 * H)).toBe("30h");
     expect(formatSpan(75 * H)).toBe("3d 3h");
     const timers = [mobTimer(mob({ id: 9, name: "Zladen", lastDeathAt: ago(8) }), now), mobTimer(mob({ id: 10, name: "Vox", lastDeathAt: ago(10.5) }), now)];
-    const lines = timerLines({ timers, trackers: [{ sessionId: 1, memberId: A, name: "Ann", mobId: 10, mobName: "Vox", since: ago(0.2) }], now });
+    // A role held on a mob with a timer shows under it; the rest are grouped by role below the timers.
+    const holders = [
+      holder({ mobId: 10, mobName: "Vox", since: ago(0.2) }),
+      holder({ sessionId: 2, memberId: B, name: "Bo", roleId: 2, roleName: "Logistics", roleIcon: "⏱️" }),
+      holder({ sessionId: 3, memberId: OFFICER, name: "Olive", roleId: 3, roleName: "Puller", roleIcon: "🏹", mobId: 77, mobName: "Offboard" }),
+    ];
+    const lines = timerLines({ timers, holders, now });
+    expect(lines).toHaveLength(3);
+    expect(roleLines({ timers, holders })).toEqual([`⏱️ **Logistics**: <@${B}>`, `🏹 **Puller**: <@${OFFICER}> (Offboard)`]);
     expect(lines[0]).toContain("Window opens <t:");
     expect(lines[0]).toContain(`<t:${Math.floor((now.getTime() + H) / 1000)}:R>`);
     expect(lines[1]).toContain(`**In window** · closes <t:${Math.floor((now.getTime() + 0.5 * H) / 1000)}:R>`);
@@ -107,10 +138,10 @@ describe("mob timer status", () => {
   });
 
   it("pays per session, rounded down", () => {
-    expect(trackingPayout(6, 9 * 60_000)).toBe(0);
-    expect(trackingPayout(6, 10 * 60_000)).toBe(1);
-    expect(trackingPayout(6, 95 * 60_000)).toBe(9);
-    expect(trackingPayout(null, 5 * H)).toBe(0);
+    expect(hourlyPayout(6, 9 * 60_000)).toBe(0);
+    expect(hourlyPayout(6, 10 * 60_000)).toBe(1);
+    expect(hourlyPayout(6, 95 * 60_000)).toBe(9);
+    expect(hourlyPayout(null, 5 * H)).toBe(0);
   });
 });
 
@@ -133,12 +164,13 @@ describe("tracking", () => {
     ids.vox = v!.id;
     const [x] = await db.insert(mobs).values({ name: "Ixi", respawnMinutes: 600, varianceMinutes: 60, lastDeathAt: new Date() }).returning();
     ids.ixi = x!.id;
-    await saveMobTracking(db, officer, on, ids.zladen, 6);
+    await saveMobHourlyRoleValues(db, officer, on, ids.zladen, [mobValues(await roleId("Tracking"), { perHour: 6 })]);
   });
   afterAll(teardownDb);
 
   it("lists only mobs with a variance, and refuses the rest", async () => {
-    expect((await suggestTrackableMobs(db, "")).map((m) => m.name)).toEqual(["Ixi", "Zladen"]);
+    // Only mobs that can be tracked right now are offered: Ixi's window isn't open, Vox has none.
+    expect((await suggestRoleMobs(db, "Tracking", "")).mobs.map((m) => m.name)).toEqual(["Zladen"]);
     await expect(startTracking(db, a, on, "Vox")).rejects.toThrow(/no spawn window/);
     await expect(startTracking(db, a, on, "Ixi")).rejects.toThrow(/isn't open yet/);
     await expect(startTracking(db, a, timersOff, "Zladen")).rejects.toThrow(/aren't turned on/);
@@ -147,15 +179,15 @@ describe("tracking", () => {
   it("one mob at a time; stop pays the highest-level character, rounded down", async () => {
     await startTracking(db, a, on, "Zladen");
     await backdate(95 * 60_000);
-    await expect(startTracking(db, a, on, "Zladen")).rejects.toThrow(/already tracking Zladen/);
-    expect((await suggestTrackers(db, "")).map((t) => t.memberId)).toEqual([A]);
+    await expect(startTracking(db, a, on, "Zladen")).rejects.toThrow(/already signed in as Tracking on Zladen/);
+    expect((await suggestRoleHolders(db, "")).map((t) => t.memberId)).toEqual([A]);
     const r = await stopTracking(db, a, on, null);
     expect(r.amount).toBe(9);
     const [row] = await db.select().from(dkpLedger);
     expect(row).toMatchObject({ memberId: A, characterId: ids.annMain, amount: 9, reason: "tracking", label: "Tracking: Zladen" });
-    await expect(stopTracking(db, a, on, null)).rejects.toThrow(/aren't tracking/);
+    await expect(stopTracking(db, a, on, null)).rejects.toThrow(/aren't signed in/);
     const audits = await db.select().from(auditLog).where(inArray(auditLog.type, ["dkp", "timers"])).orderBy(auditLog.id);
-    expect(audits.map((x) => `${x.type}:${x.action}`).slice(-3)).toEqual(["timers:tracking.start", "timers:tracking.stop", "dkp:dkp.tracking_paid"]);
+    expect(audits.map((x) => `${x.type}:${x.action}`).slice(-3)).toEqual(["timers:hourly_role.start", "timers:hourly_role.stop", "dkp:dkp.hourly_role_paid"]);
     expect(audits.at(-2)!.summary).toContain("= 9 DKP");
   });
 
@@ -182,13 +214,13 @@ describe("tracking", () => {
     const [s] = await db.select().from(trackingSessions);
     expect(s!.closedReason).toBe("popped");
     // Every stop gets a DM, sent once.
-    const notices = await pendingTrackingNotices(db);
+    const notices = await pendingRoleNotices(db);
     expect(notices).toHaveLength(1);
-    expect(trackingNoticeText(notices[0]!, false)).toContain("Your tracking of **Zladen** has stopped: the mob popped.");
-    expect(trackingNoticeText(notices[0]!, false)).not.toContain("DKP");
-    expect(await claimTrackingNotice(db, notices[0]!.id)).toBe(true);
-    expect(await claimTrackingNotice(db, notices[0]!.id)).toBe(false);
-    expect(await pendingTrackingNotices(db)).toHaveLength(0);
+    expect(roleNoticeText(notices[0]!, false)).toContain("👁️ Your **Tracking** role on **Zladen** has ended: the mob popped.");
+    expect(roleNoticeText(notices[0]!, false)).not.toContain("DKP");
+    expect(await claimRoleNotice(db, notices[0]!.id)).toBe(true);
+    expect(await claimRoleNotice(db, notices[0]!.id)).toBe(false);
+    expect(await pendingRoleNotices(db)).toHaveLength(0);
   });
 
   it("Edit timer sets the time of death like /tod (not future, at most 14 days back)", async () => {
@@ -207,12 +239,108 @@ describe("tracking", () => {
   it("writes no points while points are off, and closes sessions past the limit", async () => {
     await startTracking(db, a, noPoints, "Zladen");
     await backdate(13 * H);
-    const closed = await closeOverdueTracking(db, noPoints);
+    const closed = await closeOverdueRoles(db, noPoints);
     expect(closed).toHaveLength(1);
     expect(closed[0]!.ms).toBe(12 * H);
     expect(await db.select().from(dkpLedger)).toHaveLength(0);
     const [s] = await db.select().from(trackingSessions);
     expect(s).toMatchObject({ closedReason: "time_limit", dkpPaid: null });
+  });
+
+  it("a role made from the settings alone behaves exactly like the starter Tracking role", async () => {
+    const [tracking] = await db.select().from(hourlyRoles).where(eq(hourlyRoles.name, "Tracking"));
+    const { role: scout } = await saveHourlyRole(db, officer, on, { name: "Scout", icon: "🔭", perHour: null, maxHours: 12, maxCount: null, mobOverride: true, requiresMob: true, windowOnly: true, instructions: tracking!.instructions });
+    // Every rule is a setting, so the two rows match apart from name and icon.
+    const rules = ({ perHour, maxMinutes, maxCount, enabled, mobOverride, requiresMob, windowOnly, instructions }: typeof scout) => ({ perHour, maxMinutes, maxCount, enabled, mobOverride, requiresMob, windowOnly, instructions });
+    expect(rules(scout)).toEqual(rules(tracking!));
+    await saveMobHourlyRoleValues(db, officer, on, ids.zladen!, [mobValues(scout.id, { perHour: 6 })]);
+    const scoutOn = (actor: typeof a, mob: string) => startRole(db, actor, on, { role: "Scout", mob });
+    expect((await suggestRoleMobs(db, "Scout", "")).mobs.map((m) => m.name)).toEqual(["Zladen"]);
+    await expect(scoutOn(a, "Vox")).rejects.toThrow(/no spawn window/);
+    await expect(scoutOn(a, "Ixi")).rejects.toThrow(/isn't open yet/);
+    await expect(startRole(db, a, on, { role: "Scout" })).rejects.toThrow(/Scout needs a mob. Pick one in the mob box./);
+    const started = await scoutOn(a, "Zladen");
+    expect(started.instructions).toContain("/pop mob:Zladen batphone:True");
+    await backdate(95 * 60_000);
+    const p = await popMob(db, b, on, "Zladen", false);
+    expect(p.trackingClosed.map((c) => [c.memberId, c.roleName, c.amount])).toEqual([[A, "Scout", 9]]);
+    const [row] = await db.select().from(dkpLedger);
+    expect(row).toMatchObject({ memberId: A, characterId: ids.annMain, amount: 9, reason: "tracking", label: "Scout: Zladen" });
+    const [n] = await pendingRoleNotices(db);
+    expect(roleNoticeText(n!, true)).toBe("🔭 Your **Scout** role on **Zladen** has ended: the mob popped. You were signed in for 1h 35m. You earned **9** DKP on Annmain.");
+    // And the starter role can be removed like any other.
+    await removeHourlyRole(db, officer, on, tracking!.id);
+    expect((await listHourlyRoles(db)).map((r) => r.name)).toEqual(["Scout"]);
+  });
+
+  it("a role with no mob: limits, the on/off switch pays and signs out, one role at a time", async () => {
+    await expect(saveHourlyRole(db, a, on, { name: "Logistics", perHour: 12, maxHours: 2, maxCount: 1, mobOverride: false, requiresMob: false, windowOnly: false })).rejects.toThrow(/Only officers/);
+    const { role } = await saveHourlyRole(db, officer, on, { name: "Logistics", perHour: 12, maxHours: 2, maxCount: 1, mobOverride: false, requiresMob: false, windowOnly: false, instructions: "Run supplies." });
+    await expect(saveHourlyRole(db, officer, on, { name: "logistics", perHour: 1, maxHours: null, maxCount: null, mobOverride: false, requiresMob: false, windowOnly: false })).rejects.toThrow(/already an hourly role/);
+    // The mob box has nothing for it, and a mob typed anyway is left out.
+    expect(await suggestRoleMobs(db, "Logistics", "")).toMatchObject({ none: true, mobs: [] });
+    const r = await startRole(db, a, on, { role: "Logistics", mob: "Zladen" });
+    expect(r).toMatchObject({ mob: null, instructions: "Run supplies.", terms: { perHour: 12, maxMinutes: 120, maxCount: 1 } });
+    await expect(startRole(db, b, on, { role: "Logistics" })).rejects.toThrow(/Logistics is full \(1 spot\): Ann/);
+    await expect(startTracking(db, a, on, "Zladen")).rejects.toThrow(/signed in as Logistics. Use \/role stop first/);
+    // No mob, so a pop doesn't touch it, and neither does a raid starting for some mob.
+    await popMob(db, b, on, "Zladen", false);
+    expect((await suggestRoleHolders(db, "")).map((h) => h.roleName)).toEqual(["Logistics"]);
+    await backdate(30 * 60_000);
+    await expect(setHourlyRoleEnabled(db, a, on, role.id, false)).rejects.toThrow(/Only officers/);
+    const off = await setHourlyRoleEnabled(db, officer, on, "Logistics", false);
+    expect(off.closed.map((c) => [c.memberId, c.amount])).toEqual([[A, 6]]);
+    const [s] = await db.select().from(trackingSessions);
+    expect(s).toMatchObject({ closedReason: "role_disabled", dkpPaid: 6 });
+    await expect(startRole(db, a, on, { role: "Logistics" })).rejects.toThrow(/switched off right now/);
+    expect((await suggestHourlyRoles(db, "")).map((x) => x.name)).toEqual(["Tracking"]);
+    expect((await suggestHourlyRoles(db, "", { all: true })).map((x) => x.name)).toEqual(["Logistics", "Tracking"]);
+    const audits = await db.select().from(auditLog).where(inArray(auditLog.action, ["hourly_role.created", "hourly_role.start", "hourly_role.stop", "dkp.hourly_role_paid", "hourly_role.disabled"])).orderBy(auditLog.id);
+    expect(audits.map((x) => `${x.type}:${x.action}`).slice(-5)).toEqual(["dkp:hourly_role.created", "timers:hourly_role.start", "timers:hourly_role.stop", "dkp:dkp.hourly_role_paid", "dkp:hourly_role.disabled"]);
+    // Past the max time, the session closes at the limit.
+    await setHourlyRoleEnabled(db, officer, on, role.id, true);
+    await startRole(db, b, on, { role: "Logistics" });
+    await backdate(3 * H);
+    const closed = await closeOverdueRoles(db, on);
+    expect(closed.map((c) => [c.memberId, c.ms, c.amount])).toEqual([[B, 2 * H, 24]]);
+  });
+
+  it("per mob: own rate, limits and instructions, off for one mob, and the mob's raid signs its holders out", async () => {
+    const { role } = await saveHourlyRole(db, officer, on, { name: "Puller", perHour: 6, maxHours: null, maxCount: 2, mobOverride: true, requiresMob: true, windowOnly: false, instructions: "Pull {mob}." });
+    await saveMobHourlyRoleValues(db, officer, on, ids.vox!, [mobValues(role.id, { perHour: 30, maxCount: 1, instructions: "Vox needs a monk." })]);
+    // Not a spawn window role: any raid mob, any time.
+    expect((await suggestRoleMobs(db, "Puller", "")).mobs.map((m) => m.name)).toEqual(["Ixi", "Vox", "Zladen"]);
+    const onVox = await startRole(db, a, on, { role: "Puller", mob: "Vox" });
+    expect(onVox).toMatchObject({ instructions: "Vox needs a monk.", terms: { perHour: 30, maxCount: 1 } });
+    // Max in role counts per mob: Vox is full at 1, Ixi still has room.
+    await expect(startRole(db, b, on, { role: "Puller", mob: "Vox" })).rejects.toThrow(/Puller on Vox is full/);
+    expect(await startRole(db, b, on, { role: "Puller", mob: "Ixi" })).toMatchObject({ instructions: "Pull Ixi.", terms: { perHour: 6, maxCount: 2 } });
+    // A pop only ends spawn window roles.
+    expect((await popMob(db, officer, on, "Vox", false)).trackingClosed).toEqual([]);
+    // Switching the role off for Ixi signs out the person there, and nobody else.
+    await backdate(60 * 60_000);
+    await saveMobHourlyRoleValues(db, officer, on, ids.ixi!, [mobValues(role.id, { disabled: true })]);
+    expect((await suggestRoleHolders(db, "")).map((h) => h.memberId)).toEqual([A]);
+    await expect(startRole(db, b, on, { role: "Puller", mob: "Ixi" })).rejects.toThrow(/switched off for Ixi/);
+    expect((await suggestRoleMobs(db, "Puller", "")).mobs.map((m) => m.name)).toEqual(["Vox", "Zladen"]);
+    // A raid for another mob leaves Ann alone; a raid for Vox signs her out.
+    await startTracking(db, b, on, "Zladen");
+    const [other, voxRaid, test] = await db
+      .insert(events)
+      .values([
+        { title: "Ixi raid", startAt: new Date(), mobId: ids.ixi },
+        { title: "Vox raid", startAt: new Date(), mobId: ids.vox },
+        { title: "Vox test", startAt: new Date(), mobId: ids.vox, testMode: true },
+      ])
+      .returning();
+    await startEvent(db, other!.id, "UTC", on);
+    await startEvent(db, test!.id, "UTC", on);
+    expect((await suggestRoleHolders(db, "")).map((h) => h.memberId)).toEqual([A, B]);
+    await startEvent(db, voxRaid!.id, "UTC", on);
+    expect((await suggestRoleHolders(db, "")).map((h) => [h.memberId, h.roleName])).toEqual([[B, "Tracking"]]);
+    const sessions = await db.select().from(trackingSessions).orderBy(trackingSessions.id);
+    expect(sessions.map((x) => [x.closedReason, x.dkpPaid])).toEqual([["raid_started", 30], ["role_disabled", 6], [null, null]]);
+    await db.delete(events).where(inArray(events.id, [other!.id, voxRaid!.id, test!.id]));
   });
 
   it("board lists events in the next 7 days, leaving test events out", async () => {

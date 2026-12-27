@@ -288,6 +288,13 @@
       "when": 1798383700000,
       "tag": "0040_single_award_raids",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798397950208,
+      "tag": "0041_hourly_roles",
+      "breakpoints": true
     }
   ]
 }

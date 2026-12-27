@@ -340,7 +340,7 @@ export default async function SettingsPage() {
                   </option>
                 ))}
               </select>
-              <span className="muted small">Timers on the Schedule tab, the timers channel board, and /track</span>
+              <span className="muted small">Timers on the Schedule tab, the timers channel board, and spawn window hourly roles like Tracking</span>
             </label>
             <label>
               Gear sets

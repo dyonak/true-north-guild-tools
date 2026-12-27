@@ -9,6 +9,7 @@ import { featureEnabled, featureInTesting } from "./guild-settings";
 import { formatDateTime } from "./format";
 import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
 import { getMob } from "./mobs";
+import { closeRolesForRaid } from "./hourly-roles";
 import { reverseEventLedger } from "./ledger";
 
 /** Hourly attendance checkpoints stop after this many hours. */
@@ -1418,12 +1419,14 @@ export async function reminderMemberIds(db: Tx, eventId: number) {
  * Marks an event started and, for a weekly event, creates next week's event
  * from the series settings. Returns the new event, if one was made.
  */
-export async function startEvent(db: Tx, eventId: number, timezone: string): Promise<EventRow | null> {
+export async function startEvent(db: Tx, eventId: number, timezone: string, guild?: { settings: Pick<GuildSettings, "features"> }): Promise<EventRow | null> {
   return db.transaction(async (tx) => {
     const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
     if (!ev || ev.status !== "scheduled") return null;
     await tx.update(events).set({ status: "live", panelDirtyAt: new Date(), payoutDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, eventId));
     await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.started", summary: `${ev.title} started`, entityType: "event", entityId: eventId });
+    // A raid for a mob ends the hourly roles held on that mob (its trackers and the like); other roles carry on.
+    if (guild && ev.mobId !== null && ev.awardsDkp && !ev.testMode) await closeRolesForRaid(tx, guild, ev.mobId);
     return createNextOccurrence(tx, ev, timezone);
   });
 }

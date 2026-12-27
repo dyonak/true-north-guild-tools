@@ -46,8 +46,10 @@ import {
   reverseManual,
   saveEventTypePayouts,
   saveMobPayoutValues,
-  saveMobTracking,
-  hasTrackingValue,
+  hasSpawnWindow,
+  listHourlyRoleMobValues,
+  listHourlyRoles,
+  saveMobHourlyRoleValues,
   bonusChecks,
   setCheckBonus,
   setSignup,
@@ -186,21 +188,25 @@ describe("mob values", () => {
   });
 });
 
-describe("tracking value", () => {
-  it("is editable only on raid mobs with a variance, with an audit entry", async () => {
+describe("hourly role values per mob", () => {
+  it("spawn window roles are editable only on raid mobs with a variance, with an audit entry per value", async () => {
+    const tracking = (await listHourlyRoles(db)).find((r) => r.name === "Tracking")!;
+    const set = (actor: typeof officer, mobId: number, perHour: number | null) => saveMobHourlyRoleValues(db, actor, on, mobId, [{ roleId: tracking.id, perHour, maxHours: null, maxCount: null, instructions: null, disabled: false }]);
     const [noVar] = await db.select().from(mobs).where(eq(mobs.id, ids.zladen!));
-    expect(hasTrackingValue(noVar!)).toBe(false);
-    await expect(saveMobTracking(db, officer, on, ids.zladen!, 6)).rejects.toThrow(/variance/);
+    expect(hasSpawnWindow(noVar!)).toBe(false);
+    await expect(set(officer, ids.zladen!, 6)).rejects.toThrow(/variance/);
     await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
-    await expect(saveMobTracking(db, a, on, ids.zladen!, 6)).rejects.toThrow();
-    expect((await saveMobTracking(db, officer, on, ids.zladen!, 6)).changed).toBe(1);
-    expect((await saveMobTracking(db, officer, on, ids.zladen!, 6)).changed).toBe(0);
-    const [m] = await db.select().from(mobs).where(eq(mobs.id, ids.zladen!));
-    expect(m!.trackingPerHour).toBe(6);
-    const rows = await db.select().from(auditLog).where(eq(auditLog.action, "mob_tracking.changed"));
-    expect(rows.map((r) => r.summary)).toEqual(["Olive changed Zladen's value: Tracking 0 → 6 per hour"]);
+    await expect(set(a, ids.zladen!, 6)).rejects.toThrow();
+    expect((await set(officer, ids.zladen!, 6)).changed).toBe(1);
+    expect((await set(officer, ids.zladen!, 6)).changed).toBe(0);
+    expect((await listHourlyRoleMobValues(db)).map((v) => [v.mobId, v.perHour])).toEqual([[ids.zladen, 6]]);
+    const rows = await db.select().from(auditLog).where(eq(auditLog.action, "mob_hourly_role.changed"));
+    expect(rows.map((r) => r.summary)).toEqual(["Olive changed Zladen's Tracking value: DKP per hour role default → 6"]);
+    // Cleared again, the mob follows the role and its row is gone.
+    expect((await set(officer, ids.zladen!, null)).changed).toBe(1);
+    expect(await listHourlyRoleMobValues(db)).toEqual([]);
     await db.update(mobs).set({ varianceMinutes: 30 }).where(eq(mobs.id, ids.goblin!));
-    await expect(saveMobTracking(db, officer, on, ids.goblin!, 6)).rejects.toThrow(/variance/);
+    await expect(set(officer, ids.goblin!, 6)).rejects.toThrow(/variance/);
   });
 });
 

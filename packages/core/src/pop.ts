@@ -6,7 +6,8 @@ import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { endSingleRaid, type EventRow } from "./events";
 import { featureEnabled, featureInTesting } from "./guild-settings";
-import { closeTrackingForMob, formatSpan } from "./timers";
+import { formatSpan } from "./timers";
+import { closeWindowRolesForMob } from "./hourly-roles";
 
 type GuildLike = { settings: Pick<GuildSettings, "features"> };
 
@@ -88,7 +89,7 @@ async function applyTod(db: Tx, actor: Actor, guild: GuildLike, mob: typeof mobs
   if (mob.respawnMinutes === null) throw new UserError(`${mob.name} has no respawn time, so it has no timer. Officers set one in Admin > Taxonomy > Mobs.`);
   await db.update(mobs).set({ lastDeathAt: at, lastDeathBy: actor.discordId, isUp: false, upAt: null, updatedAt: new Date() }).where(eq(mobs.id, mob.id));
   // Anyone still tracking it stops here: it died.
-  const trackingClosed = await closeTrackingForMob(db, actor, guild, mob.id, "tod");
+  const trackingClosed = await closeWindowRolesForMob(db, actor, guild, mob.id, "tod");
   const ev = await openMobEvent(db, mob.id);
   // A death from well before the event began belongs to an earlier spawn.
   // Only mobs with a spawn variance record a time of death on their raid event (Dustin, 2026-12-21);
@@ -169,7 +170,7 @@ export async function popMob(db: Tx, actor: Actor, guild: GuildLike, mobName: st
     .set({ isUp: true, upAt: mob.isUp && mob.upAt ? mob.upAt : new Date(), updatedAt: new Date() })
     .where(eq(mobs.id, mob.id));
   // The trackers found it: their sessions end now.
-  const trackingClosed = await closeTrackingForMob(db, actor, guild, mob.id, "popped");
+  const trackingClosed = await closeWindowRolesForMob(db, actor, guild, mob.id, "popped");
   let event: EventRow | null = null;
   let existing = false;
   if (batphone) {

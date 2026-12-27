@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 export interface TimerView {
@@ -12,7 +12,31 @@ export interface TimerView {
   closesAt: string | null;
   upAt: string | null;
   lastDeathAt: string | null;
-  trackers: { name: string; since: string }[];
+  /** Who holds an hourly role on this mob, by role. */
+  holders: RoleGroupView[];
+  /** The hourly roles that can be started on this mob right now. */
+  roles: RoleStartView[];
+}
+
+export interface RoleGroupView {
+  role: string;
+  icon: string;
+  people: { name: string; since: string; mob: string | null }[];
+}
+
+/** One hourly role's Start button and popup (for one mob, or for the role alone). */
+export interface RoleStartView {
+  roleId: number;
+  name: string;
+  icon: string;
+  /** The role's instructions (the mob's own where set), already rendered. */
+  instructions: ReactNode;
+  pay: string | null;
+  ends: string;
+}
+
+export interface FreeRoleView extends RoleStartView {
+  people: RoleGroupView["people"];
 }
 
 export interface ActionState {
@@ -59,7 +83,7 @@ function EditTimer({ mobId, mob, lastDeathAt, action }: { mobId: number; mob: st
             Last time of death (your local time)
             <input type="datetime-local" value={value} max={value ? toLocalInput(new Date()) : undefined} onChange={(e) => setValue(e.target.value)} required />
           </label>
-          <p className="muted small">Same as /tod: the timer restarts from this time, and anyone tracking it stops.</p>
+          <p className="muted small">Same as /tod: the timer restarts from this time, and anyone in a spawn window role on it is signed out.</p>
           {state.error ? <p className="msg error">{state.error}</p> : null}
           <div className="modal-actions">
             <button type="button" className="secondary small" onClick={() => setValue(toLocalInput(new Date()))}>
@@ -78,22 +102,21 @@ function EditTimer({ mobId, mob, lastDeathAt, action }: { mobId: number; mob: st
 }
 
 /**
- * Start Tracking (gold) for mobs in window: a modal with what tracking means
- * and how to call the spawn, then signs you in. Stop Tracking (red) signs you
- * out right away.
+ * An hourly role's Start button (gold): a popup with the role's instructions
+ * and how it ends, then signs you in. Stop (red) signs you out right away.
  */
-function TrackButton({ mob, tracking, start, stop }: { mob: string; tracking: boolean; start: Action; stop: Action }) {
+function RoleButton({ role, mob, holding, start, stop }: { role: RoleStartView; mob: string | null; holding: boolean; start: Action; stop: Action }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [startState, startAction, starting] = useActionState(start, {});
   const [stopState, stopAction, stopping] = useActionState(stop, {});
   useEffect(() => {
     if (startState.ok) dialog.current?.close();
   }, [startState.at, startState.ok]);
-  if (tracking) {
+  if (holding) {
     return (
       <form action={stopAction} className="track-form">
         <button className="danger small" disabled={stopping}>
-          {stopping ? "Stopping…" : "Stop Tracking"}
+          {stopping ? "Stopping…" : `Stop ${role.name}`}
         </button>
         {stopState.error ? <span className="msg error small">{stopState.error}</span> : null}
       </form>
@@ -102,29 +125,20 @@ function TrackButton({ mob, tracking, start, stop }: { mob: string; tracking: bo
   return (
     <>
       <button type="button" className="gold small" onClick={() => dialog.current?.showModal()}>
-        Start Tracking
+        Start {role.name}
       </button>
-      <dialog ref={dialog} className="modal">
+      <dialog ref={dialog} className="modal role-modal">
         <form action={startAction}>
-          <input type="hidden" name="mob" value={mob} />
-          <h3 style={{ marginTop: 0 }}>Track {mob}</h3>
-          <p>
-            <strong>Be in place before you start.</strong> Only start tracking once you&apos;re at {mob}&apos;s spawn point with eyes on it. Tracking time
-            counts from now.
-          </p>
-          <p style={{ marginBottom: "0.25rem" }}>When it spawns:</p>
-          <ol className="track-steps">
-            <li>
-              In Discord, type <code>/pop mob:{mob} batphone:True</code>. That marks it up, sends the @everyone batphone, and opens the raid channel.
-            </li>
-            <li>Stay on it and post what you see in the raid channel until the raid arrives.</li>
-            <li>
-              When it dies, record it with <code>/tod mob:{mob}</code>.
-            </li>
-          </ol>
+          <input type="hidden" name="roleId" value={role.roleId} />
+          {mob ? <input type="hidden" name="mob" value={mob} /> : null}
+          <h3 style={{ marginTop: 0 }}>
+            {role.icon} {role.name}
+            {mob ? `: ${mob}` : ""}
+          </h3>
+          {role.instructions ? <div className="role-instructions">{role.instructions}</div> : null}
           <p className="muted small">
-            Your tracking stops on its own when the mob pops, a time of death is recorded, or after 12 hours, and the bot DMs you. Stop it any time with
-            Stop Tracking or <code>/track stop</code>.
+            Your time counts from when you start. {role.pay ? `${role.pay} ` : ""}
+            {role.ends}
           </p>
           {startState.error ? <p className="msg error">{startState.error}</p> : null}
           <div className="modal-actions">
@@ -133,7 +147,7 @@ function TrackButton({ mob, tracking, start, stop }: { mob: string; tracking: bo
               Cancel
             </button>
             <button className="gold" disabled={starting}>
-              {starting ? "Starting…" : "I'm in place, start tracking"}
+              {starting ? "Starting…" : `Start ${role.name}`}
             </button>
           </div>
         </form>
@@ -208,18 +222,24 @@ export function TimersBoard({
   events,
   now: serverNow,
   setTod,
-  myTrackingMobId,
-  startTracking,
-  stopTracking,
+  freeRoles,
+  strays,
+  mine,
+  startRole,
+  stopRole,
 }: {
   timers: TimerView[];
   events: BoardEventView[];
   now: string;
   setTod: Action;
-  /** The mob the viewer is tracking now, if any. */
-  myTrackingMobId: number | null;
-  startTracking: Action;
-  stopTracking: Action;
+  /** Hourly roles that don't need a mob, with who is in each. */
+  freeRoles: FreeRoleView[];
+  /** People in a role on a mob that has no timer above. */
+  strays: RoleGroupView[];
+  /** The hourly role the viewer holds now, if any (one at a time). */
+  mine: { roleId: number; roleName: string; mobId: number | null } | null;
+  startRole: Action;
+  stopRole: Action;
 }) {
   const router = useRouter();
   const [now, setNow] = useState(() => new Date(serverNow).getTime());
@@ -282,24 +302,61 @@ export function TimersBoard({
                   <span className="timer-name">{t.name}</span>
                   <span className="timer-detail" suppressHydrationWarning>{detail(t)}</span>
                   <span className="timer-actions">
-                    {myTrackingMobId === t.id ? (
-                      <TrackButton mob={t.name} tracking start={startTracking} stop={stopTracking} />
-                    ) : myTrackingMobId === null && t.status === "in_window" && t.windowed ? (
-                      <TrackButton mob={t.name} tracking={false} start={startTracking} stop={stopTracking} />
+                    {mine && mine.mobId === t.id
+                      ? t.roles.filter((r) => r.roleId === mine.roleId).map((r) => <RoleButton key={r.roleId} role={r} mob={t.name} holding start={startRole} stop={stopRole} />)
+                      : null}
+                    {mine && mine.mobId === t.id && !t.roles.some((r) => r.roleId === mine.roleId) ? (
+                      <RoleButton role={{ roleId: mine.roleId, name: mine.roleName, icon: "", instructions: null, pay: null, ends: "" }} mob={t.name} holding start={startRole} stop={stopRole} />
                     ) : null}
+                    {mine ? null : t.roles.map((r) => <RoleButton key={r.roleId} role={r} mob={t.name} holding={false} start={startRole} stop={stopRole} />)}
                     <EditTimer mobId={t.id} mob={t.name} lastDeathAt={t.lastDeathAt} action={setTod} />
                   </span>
                 </div>
-                {t.trackers.length ? (
-                  <div className="timer-sub small" suppressHydrationWarning>
-                    👁️ Tracking: {t.trackers.map((x) => `${x.name} (${span(now - Date.parse(x.since))})`).join(", ")}
+                {t.holders.map((g) => (
+                  <div key={g.role} className="timer-sub small" suppressHydrationWarning>
+                    {g.icon} {g.role}: {g.people.map((x) => `${x.name} (${span(now - Date.parse(x.since))})`).join(", ")}
                   </div>
-                ) : null}
+                ))}
               </li>
             ))}
           </ul>
         )}
       </div>
+      {freeRoles.length || strays.length ? (
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Hourly roles</h2>
+          <ul className="timer-list">
+            {freeRoles.map((r) => {
+              const holding = !!mine && mine.roleId === r.roleId && mine.mobId === null;
+              return (
+                <li key={r.roleId} className="timer">
+                  <div className="timer-main">
+                    <span className="timer-name">
+                      {r.icon} {r.name}
+                    </span>
+                    <span className="timer-detail" suppressHydrationWarning>
+                      {r.people.length ? r.people.map((x) => `${x.name}${x.mob ? ` on ${x.mob}` : ""} (${span(now - Date.parse(x.since))})`).join(", ") : "Nobody signed in"}
+                    </span>
+                    <span className="timer-actions">{holding || !mine ? <RoleButton role={r} mob={null} holding={holding} start={startRole} stop={stopRole} /> : null}</span>
+                  </div>
+                </li>
+              );
+            })}
+            {strays.map((g) => (
+              <li key={g.role} className="timer">
+                <div className="timer-main">
+                  <span className="timer-name">
+                    {g.icon} {g.role}
+                  </span>
+                  <span className="timer-detail" suppressHydrationWarning>
+                    {g.people.map((x) => `${x.name}${x.mob ? ` on ${x.mob}` : ""} (${span(now - Date.parse(x.since))})`).join(", ")}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>Next 7 days</h2>
         {events.length === 0 ? (

@@ -698,7 +698,7 @@ export class EventRunner {
   }
 
   private async start(ev: EventRow) {
-    const next = await this.ctx.run((db) => startEvent(db, ev.id, this.ctx.guild.timezone));
+    const next = await this.ctx.run((db) => startEvent(db, ev.id, this.ctx.guild.timezone, this.ctx.guild));
     if (next) log.info(`[${this.ctx.guild.slug}] created next week's event ${next.id} (${next.title})`);
   }
 

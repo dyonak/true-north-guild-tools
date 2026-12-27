@@ -17,7 +17,7 @@ import { log } from "./log";
 import { noteRateLimited, ScrapeRunner } from "./scrape";
 import { WelcomeRunner } from "./welcome";
 import { TimerBoardRunner } from "./timers";
-import { autocompleteTrack, handleTrack } from "./commands/track";
+import { autocompleteRole, handleRole } from "./commands/role";
 import { fullSync, registerSync } from "./sync";
 
 const REFRESH_MS = 60_000;
@@ -449,7 +449,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "pop" || interaction.commandName === "tod") await autocompleteMob(ctx, interaction);
       else if (interaction.commandName === "event") await autocompleteEventType(ctx, interaction);
       else if (interaction.commandName === "dkp") await autocompleteDkp(ctx, interaction);
-      else if (interaction.commandName === "track") await autocompleteTrack(ctx, interaction);
+      else if (interaction.commandName === "role") await autocompleteRole(ctx, interaction);
       return;
     }
     if (interaction.isChatInputCommand()) {
@@ -458,7 +458,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "polarishelp") await handleHelp(ctx, interaction);
       else if (interaction.commandName === "pop") await handlePop(ctx, interaction, events).finally(() => board?.soon());
       else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events).finally(() => board?.soon());
-      else if (interaction.commandName === "track") await handleTrack(ctx, interaction, () => board?.soon());
+      else if (interaction.commandName === "role") await handleRole(ctx, interaction, () => board?.soon());
       else if (interaction.commandName === "batphone") await handleBatphone(ctx, interaction);
       else if (interaction.commandName === "item") await handleItem(ctx, interaction);
       else if (interaction.commandName === "dkp") await handleDkp(ctx, interaction);

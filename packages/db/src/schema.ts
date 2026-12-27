@@ -513,8 +513,6 @@ export const mobs = pgTable(
     /** Respawn timing, for mob timers later. */
     respawnMinutes: integer("respawn_minutes"),
     varianceMinutes: integer("variance_minutes").notNull().default(0),
-    /** DKP per hour for tracking this mob's spawn window (raid mobs with variance); null = 0. Paid per session, rounded down. */
-    trackingPerHour: integer("tracking_per_hour"),
     lastDeathAt: ts("last_death_at"),
     lastDeathBy: discordId("last_death_by"),
     isUp: boolean("is_up").notNull().default(false),
@@ -931,21 +929,87 @@ export const attendance = pgTable(
   (t) => [index("attendance_event_idx").on(t.eventId, t.memberId), memberFk("attendance_member_fk", t, t.memberId)],
 );
 
+/**
+ * Hourly roles (DKP Values > Hourly Roles): jobs members sign in to with
+ * /role start and are paid for by the hour. Officers add them and set every
+ * rule; tracking a spawn window is one built from these settings, not a
+ * special case.
+ */
+export const hourlyRoles = pgTable(
+  "hourly_roles",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    name: text("name").notNull(),
+    /** An emoji shown beside the role on the timers board and in DMs; null = ⏱️. */
+    icon: text("icon"),
+    /** DKP per hour signed in; null = 0. Paid per session, rounded down. */
+    perHour: integer("per_hour"),
+    /** A session is closed (and paid up to here) after this long; null = no limit. */
+    maxMinutes: integer("max_minutes"),
+    /** How many people can hold the role at once (per mob when the session has one); null = no limit. */
+    maxCount: integer("max_count"),
+    /** Officers switch a role off on the fly: nobody can sign in, and everyone in it is signed out. */
+    enabled: boolean("enabled").notNull().default(true),
+    /** Rate and limits can be set per mob (DKP Values > Mob Values). */
+    mobOverride: boolean("mob_override").notNull().default(false),
+    /** Signing in needs a mob. */
+    requiresMob: boolean("requires_mob").notNull().default(false),
+    /** Spawn window rules: only mobs with a variance, only once the window is open, and a pop or time of death signs everyone out. */
+    windowOnly: boolean("window_only").notNull().default(false),
+    /** What to do in the role (guide Markdown; {mob} = the mob's name), shown on sign-in. Null = none. */
+    instructions: text("instructions"),
+    /** Removed roles are kept for their past sessions. */
+    archivedAt: ts("archived_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("hourly_roles_name_uq").on(t.guildId, sql`lower(${t.name})`).where(sql`archived_at is null`),
+  ],
+);
+
+/** A mob's own rate and limits for an hourly role that can be overridden per mob; null = the role's. */
+export const hourlyRoleMobValues = pgTable(
+  "hourly_role_mob_values",
+  {
+    guildId: guildId(),
+    roleId: integer("role_id")
+      .notNull()
+      .references(() => hourlyRoles.id, { onDelete: "cascade" }),
+    mobId: integer("mob_id")
+      .notNull()
+      .references(() => mobs.id, { onDelete: "cascade" }),
+    perHour: integer("per_hour"),
+    maxMinutes: integer("max_minutes"),
+    maxCount: integer("max_count"),
+    /** This mob's own instructions for the role; null = the role's. */
+    instructions: text("instructions"),
+    /** The role is switched off for this mob only. */
+    disabled: boolean("disabled").notNull().default(false),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.roleId, t.mobId] }), index("hourly_role_mob_values_mob_idx").on(t.mobId)],
+);
+
+/** Sign-ins to an hourly role (the table keeps the name it had when tracking was the only one). */
 export const trackingSessions = pgTable(
   "tracking_sessions",
   {
     id: serial("id").primaryKey(),
     guildId: guildId(),
     memberId: discordId("member_id").notNull(),
-    mobId: integer("mob_id")
+    roleId: integer("role_id")
       .notNull()
-      .references(() => mobs.id),
+      .references(() => hourlyRoles.id),
+    /** The mob the role is held on; null for roles that don't need one. */
+    mobId: integer("mob_id").references(() => mobs.id),
     templateId: integer("template_id").references(() => eventTemplates.id),
     signedInAt: ts("signed_in_at").notNull(),
     signedOutAt: ts("signed_out_at"),
-    /** stopped (by themselves), officer, popped, tod, time_limit. */
+    /** stopped (by themselves), officer, popped, tod, time_limit, role_disabled, role_removed, raid_started. */
     closedReason: text("closed_reason"),
-    /** Who ran /track stop (themselves or an officer); null when it closed on its own. */
+    /** Who ran /role stop (themselves or an officer); null when it closed on its own. */
     stoppedBy: discordId("stopped_by"),
     /** The character paid (their highest-level character when the session closed). */
     characterId: integer("character_id").references(() => characters.id, { onDelete: "set null" }),
@@ -1238,6 +1302,8 @@ export const GUILD_TABLES = [
   "event_ticks",
   "tick_attendance",
   "event_interest_nudges",
+  "hourly_roles",
+  "hourly_role_mob_values",
   "tracking_sessions",
   "item_awards",
   "dkp_ledger",
