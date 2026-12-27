@@ -34,6 +34,11 @@ import {
   suggestGearItems,
   syncMember,
   listCatalog,
+  pendingShares,
+  queueGearShare,
+  shareFailed,
+  shareSent,
+  canPostIn,
 } from "../src/index";
 import { actorFor, guildDb, ROLE_IDS, setupDb, teardownDb, testSettings } from "./helpers";
 
@@ -196,6 +201,87 @@ describe("gear sets", () => {
     expect((await getGearSet(db, fighter, first.id))!.slots).toEqual({});
     for (let i = 2; i <= 11; i++) await createGearSet(db, alice, { characterId: fighter, name: `Set ${i}`, copyDefault: false });
     await expect(createGearSet(db, alice, { characterId: fighter, name: "Set 12", copyDefault: false })).rejects.toThrow(/up to 12 gear sets/);
+  });
+
+  it("queues a gear set to share in Discord, for the people who can change it", async () => {
+    const CHANNEL = "400000000000000001";
+    const share = { characterId: fighter, setId: null, channelId: CHANNEL, siteUrl: "https://tn.example/" };
+    await expect(queueGearShare(db, alice, share)).rejects.toThrow(/nothing in it yet/);
+    await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "chest", itemId: ids.plate });
+    await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "finger1", itemId: ids.band });
+    await expect(queueGearShare(db, bob, share)).rejects.toBeInstanceOf(PermissionError);
+    await expect(queueGearShare(db, alice, { ...share, channelId: "general" })).rejects.toThrow(/Pick a channel/);
+
+    const row = await queueGearShare(db, alice, share);
+    expect(row).toMatchObject({ kind: "gear_set", channelId: CHANNEL, requestedBy: ALICE, attempts: 0, doneAt: null });
+    expect(row.payload).toEqual({
+      title: "Rhaegar · Default gear set",
+      url: "https://tn.example/gear/" + fighter,
+      description: `Level 42 Human Fighter\nShared by <@${ALICE}>`,
+      fields: [
+        { name: "Added Stats", value: "HP **+25**\nMana **+5**\nEndurance **0**\nArmor Class **+22**", inline: true },
+        { name: "Attributes", value: "STR **+2**\nSTA **0**\nAGI **0**\nDEX **0**\nINT **0**\nWIS **0**\nCHA **+5**", inline: true },
+        { name: "Resistances", value: "COLD **-4**\nCORR **+3**\nDIS **0**\nELEC **+5**\nFIRE **0**\nHOLY **+2**\nMAG **0**\nPOI **0**", inline: true },
+        { name: "Gear", value: `2 of 21 slots filled · [View the whole gear set](https://tn.example/gear/${fighter})` },
+      ],
+    });
+    // A named set links to itself; an officer can share someone else's.
+    const fire = await createGearSet(db, alice, { characterId: fighter, name: "Fire resist", copyDefault: true });
+    const second = await queueGearShare(db, officer, { ...share, setId: fire.id });
+    expect(second.payload.url).toBe(`https://tn.example/gear/${fighter}?set=${fire.id}`);
+    expect(second.payload.title).toBe("Rhaegar · Fire resist gear set");
+
+    // The bot's side: posted ones and given-up ones leave the queue.
+    expect((await pendingShares(db)).map((r) => r.id)).toEqual([row.id, second.id]);
+    await shareSent(db, row.id, "500000000000000001");
+    await shareFailed(db, second.id, "Discord is down");
+    expect((await pendingShares(db)).map((r) => [r.id, r.attempts, r.error])).toEqual([[second.id, 1, "Discord is down"]]);
+    await shareFailed(db, second.id, "The channel is gone", true);
+    expect(await pendingShares(db)).toEqual([]);
+
+    // Three a minute per person.
+    await queueGearShare(db, alice, share);
+    await queueGearShare(db, alice, share);
+    await expect(queueGearShare(db, alice, share)).rejects.toThrow(/Give it a minute/);
+    // Sharing isn't written to the audit log.
+    expect(await db.select().from(auditLog).where(eq(auditLog.action, "gear_set.shared"))).toEqual([]);
+  });
+
+  it("works out who can post in a Discord channel", () => {
+    const VIEW = 1n << 10n, SEND = 1n << 11n, EMBED = 1n << 14n, ADMIN = 1n << 3n;
+    const SERVER = "100000000000000001";
+    const server = {
+      id: SERVER,
+      ownerId: "300000000000000009",
+      roles: [
+        { id: SERVER, permissions: String(VIEW | SEND) },
+        { id: "r-member", permissions: "0" },
+        { id: "r-officer", permissions: String(EMBED) },
+        { id: "r-admin", permissions: String(ADMIN) },
+      ],
+    };
+    const member = { id: ALICE, roles: ["r-member"] };
+    const off = { id: OFFICER, roles: ["r-member", "r-officer"] };
+    const ow = (id: string, type: number, allow: bigint, deny: bigint) => ({ id, type, allow: String(allow), deny: String(deny) });
+    expect(canPostIn(server, member)).toBe(true);
+    expect(canPostIn(server, member, [], { embeds: true })).toBe(false);
+    expect(canPostIn(server, off, [], { embeds: true })).toBe(true);
+    // Officers-only channel: @everyone can't see it, the officer role can.
+    const officersOnly = [ow(SERVER, 0, 0n, VIEW), ow("r-officer", 0, VIEW, 0n)];
+    expect(canPostIn(server, member, officersOnly)).toBe(false);
+    expect(canPostIn(server, off, officersOnly)).toBe(true);
+    // Read-only announcements: everyone sees, nobody sends, except one member's own overwrite.
+    const readOnly = [ow(SERVER, 0, 0n, SEND), ow(ALICE, 1, SEND, 0n)];
+    expect(canPostIn(server, off, readOnly)).toBe(false);
+    expect(canPostIn(server, member, readOnly)).toBe(true);
+    // A role's allow beats another role's deny; a member's deny beats both.
+    expect(canPostIn(server, off, [ow("r-member", 0, 0n, SEND), ow("r-officer", 0, SEND, 0n)])).toBe(true);
+    expect(canPostIn(server, off, [ow("r-officer", 0, SEND, 0n), ow(OFFICER, 1, 0n, SEND)])).toBe(false);
+    // Administrators and the owner post anywhere; a timed-out member nowhere.
+    expect(canPostIn(server, { id: BOB, roles: ["r-admin"] }, officersOnly, { embeds: true })).toBe(true);
+    expect(canPostIn(server, { id: "300000000000000009", roles: [] }, officersOnly, { embeds: true })).toBe(true);
+    expect(canPostIn(server, { ...member, communicationDisabledUntil: "2027-01-01T00:00:00Z" }, [], { now: new Date("2026-12-27T00:00:00Z") })).toBe(false);
+    expect(canPostIn(server, { ...member, communicationDisabledUntil: "2026-12-01T00:00:00Z" }, [], { now: new Date("2026-12-27T00:00:00Z") })).toBe(true);
   });
 
   it("keeps one guild's gear sets out of another's", async () => {

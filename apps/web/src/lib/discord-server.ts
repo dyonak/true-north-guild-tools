@@ -1,7 +1,7 @@
 import "server-only";
 import type { GuildContext } from "@tn/db";
-import { discordOccurrences, type DiscordRecurrenceRule } from "@tn/core";
-import { botTokenFor, guildRoles } from "./discord";
+import { canPostIn, discordOccurrences, type DiscordRecurrenceRule, type PermMember, type PermOverwrite } from "@tn/core";
+import { botTokenFor, fetchGuildMemberAsBot, guildRoles } from "./discord";
 import { DiscordCache, discordGet as discordRestGet } from "./discord-rest";
 
 export interface DiscordRole {
@@ -22,7 +22,7 @@ async function discordGet<T>(token: string, path: string): Promise<T> {
   return discordRestGet<T>(`Bot ${token}`, path);
 }
 
-type ChannelRow = { id: string; name: string; type: number; parent_id: string | null; position: number };
+type ChannelRow = { id: string; name: string; type: number; parent_id: string | null; position: number; permission_overwrites?: PermOverwrite[] };
 
 /** The server's channel list, shared by the Settings tab and event forms; read at most once a minute per guild. */
 const serverChannels = new DiscordCache<ChannelRow[]>(60_000);
@@ -151,4 +151,57 @@ export async function discordScheduledEvents(guild: GuildContext, from: Date, to
 
 export function discordChannelUrl(guild: GuildContext, channelId: string) {
   return `https://discord.com/channels/${guild.discordGuildId}/${channelId}`;
+}
+
+/** A channel someone can share to, with its category's name for grouping. */
+export interface ShareChannel {
+  id: string;
+  name: string;
+  category: string | null;
+}
+
+/** The server's owner (who can post anywhere whatever their roles say); read at most every five minutes. */
+const serverOwners = new DiscordCache<string | null>(5 * 60_000);
+/** A member's roles as the bot sees them, kept a minute so opening the share dialog twice is one call. */
+const shareMembers = new DiscordCache<PermMember | null>(60_000);
+
+async function permMember(guild: GuildContext, discordId: string): Promise<PermMember | null> {
+  return shareMembers.get(`${guild.id}:${discordId}`, async () => {
+    const m = await fetchGuildMemberAsBot(guild, discordId);
+    return m && { id: discordId, roles: m.roles, communicationDisabledUntil: m.communication_disabled_until ?? null };
+  });
+}
+
+/** A bot token starts with its own user id, base64-encoded. */
+function botUserId(token: string): string | null {
+  const id = Buffer.from(token.split(".")[0] ?? "", "base64").toString("utf8");
+  return /^\d{17,20}$/.test(id) ? id : null;
+}
+
+/**
+ * The text channels a member can share something into: ones where they can
+ * send messages themselves and where the bot can post an embed. Worked out
+ * from the server's roles and channel overwrites (cached reads), plus the
+ * member's own roles. Throws when Discord can't be read.
+ */
+export async function shareChannelsFor(guild: GuildContext, discordId: string): Promise<ShareChannel[]> {
+  if (!guild.discordGuildId) return [];
+  const serverId = guild.discordGuildId;
+  const token = await botTokenFor(guild);
+  const botId = botUserId(token);
+  const [roles, channels, ownerId, member, bot] = await Promise.all([
+    guildRoles(guild),
+    serverChannels.get(guild.id, async () => discordGet<ChannelRow[]>(token, `/guilds/${serverId}/channels`)),
+    serverOwners.get(guild.id, async () => (await discordGet<{ owner_id?: string }>(token, `/guilds/${serverId}`)).owner_id ?? null),
+    permMember(guild, discordId),
+    botId ? permMember(guild, botId) : null,
+  ]);
+  if (!member) return [];
+  const server = { id: serverId, ownerId, roles };
+  const categories = new Map(channels.filter((c) => c.type === 4).map((c) => [c.id, c]));
+  return channels
+    .filter((c) => c.type === 0 || c.type === 5)
+    .filter((c) => canPostIn(server, member, c.permission_overwrites ?? []) && (!bot || canPostIn(server, bot, c.permission_overwrites ?? [], { embeds: true })))
+    .sort((a, b) => (categories.get(a.parent_id ?? "")?.position ?? -1) - (categories.get(b.parent_id ?? "")?.position ?? -1) || a.position - b.position)
+    .map((c) => ({ id: c.id, name: c.name, category: categories.get(c.parent_id ?? "")?.name ?? null }));
 }

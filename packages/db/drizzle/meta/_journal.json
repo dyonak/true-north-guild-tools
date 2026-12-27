@@ -260,6 +260,13 @@
       "when": 1798328638505,
       "tag": "0036_gear_sets",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798332532324,
+      "tag": "0037_discord_shares",
+      "breakpoints": true
     }
   ]
 }

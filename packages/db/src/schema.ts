@@ -1043,6 +1043,39 @@ export const gearSetItems = pgTable(
   (t) => [primaryKey({ columns: [t.gearSetId, t.slot] }), index("gear_set_items_item_idx").on(t.itemId)],
 );
 
+/** What a queued Discord share holds: the embed the bot posts. */
+export interface DiscordSharePayload {
+  title: string;
+  url: string;
+  description: string;
+  fields: { name: string; value: string; inline?: boolean }[];
+  footer?: string;
+}
+
+/**
+ * Things a member asked the site to post in a Discord channel (a gear set so
+ * far). The web app queues a row; the bot posts it and saves the message id.
+ */
+export const discordShares = pgTable(
+  "discord_shares",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    kind: text("kind").notNull(),
+    channelId: discordId("channel_id").notNull(),
+    /** Who asked; the bot checks again that they can send in the channel. */
+    requestedBy: discordId("requested_by").notNull(),
+    payload: jsonb("payload").$type<DiscordSharePayload>().notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    error: text("error"),
+    /** Set once it's posted or given up on. */
+    doneAt: timestamp("done_at", { withTimezone: true }),
+    messageId: discordId("message_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("discord_shares_pending_idx").on(t.guildId).where(sql`${t.doneAt} is null`), index("discord_shares_by_idx").on(t.requestedBy, t.createdAt)],
+);
+
 export const itemAwards = pgTable(
   "item_awards",
   {
@@ -1198,4 +1231,5 @@ export const GUILD_TABLES = [
   "mob_payout_values",
   "gear_sets",
   "gear_set_items",
+  "discord_shares",
 ] as const;
