@@ -1,7 +1,7 @@
 import { inArray } from "drizzle-orm";
 import { DKP_DECAY_FLOOR_MAX, DKP_DECAY_PROTECT_MAX, FEATURE_LEVELS, WELCOME_MESSAGE_MAX } from "@tn/config";
 import Link from "next/link";
-import { currentItemImport, decayStatus, DEFAULT_WELCOME_MESSAGE, FEATURE_LEVEL_LABEL, gameLinkCounts, IMPORT_PAGE_SIZE } from "@tn/core";
+import { currentItemImport, decayStatus, DEFAULT_WELCOME_MESSAGE, FEATURE_LEVEL_LABEL, gameLinkCounts, iconCounts, IMPORT_PAGE_SIZE } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { DkpDecayFields } from "@/components/DkpDecayFields";
@@ -67,7 +67,9 @@ type LinkCounts = { total: number; linked: number };
 
 type ImportRow = Awaited<ReturnType<typeof currentItemImport>>;
 
-function WikiDataPanel({ run, linkCounts }: { run: ImportRow; linkCounts: LinkCounts }) {
+type IconCounts = Awaited<ReturnType<typeof iconCounts>>;
+
+function WikiDataPanel({ run, linkCounts, icons }: { run: ImportRow; linkCounts: LinkCounts; icons: IconCounts }) {
   const running = !!run && !run.doneAt;
   let status: string;
   if (!run) status = "Not run yet.";
@@ -77,6 +79,12 @@ function WikiDataPanel({ run, linkCounts }: { run: ImportRow; linkCounts: LinkCo
       : run.lastError
         ? `Game link pass stopped after ${run.itemsRead} items. ${run.lastError}`
         : `Game links filled in: ${run.itemsRead} items read, ${run.itemsAdded} links added.`;
+  else if (run.phase === "icons")
+    status = running
+      ? `Filling in item icons: ${run.itemsRead} items read, ${run.itemsAdded} given an icon so far.`
+      : run.lastError
+        ? `Icon pass stopped after ${run.itemsRead} items. ${run.lastError}`
+        : `Item icons filled in: ${run.itemsRead} items read, ${run.itemsAdded} given an icon.`;
   else if (running)
     status =
       run.phase === "items"
@@ -100,6 +108,12 @@ function WikiDataPanel({ run, linkCounts }: { run: ImportRow; linkCounts: LinkCo
             <Submit className="secondary small">Fill in game links</Submit>
           </ActionForm>
         ) : null}
+        {!running ? (
+          <ActionForm action={itemImportAction}>
+            <input type="hidden" name="op" value="icons" />
+            <Submit className="secondary small">Fill in item icons</Submit>
+          </ActionForm>
+        ) : null}
       </div>
       <p className="small" style={{ marginBottom: 0 }}>
         {status}
@@ -111,6 +125,12 @@ function WikiDataPanel({ run, linkCounts }: { run: ImportRow; linkCounts: LinkCo
         kept; new drop sources are added as general mobs. Fill in game links reads only each item&apos;s in-game link ID (about 25 minutes), so the Copy to Game buttons
         work. {linkCounts.linked} of {linkCounts.total} items have a game link. Browse, search and rescan items on the{" "}
         <Link href="/items">Items tab</Link>.
+      </p>
+      <p className="muted small" style={{ marginBottom: 0 }}>
+        Fill in item icons reads each item&apos;s icon name, plus its corruption, electric and holy resistances, for gear sets (about 25
+        minutes). It runs by itself once when Gear sets is first switched on; run it again after new items are added. The icon pictures
+        are then fetched one every 20 seconds or so, those used in a gear set first. {icons.named} of {icons.items} items have an icon
+        name; {icons.fetched} of {icons.icons} icon pictures are in.
       </p>
     </div>
   );
@@ -128,7 +148,7 @@ export default async function SettingsPage() {
   const nameOf = (id: string) => names.find((n) => n.id === id)?.name ?? "not on the roster";
   const canEditPeople = access.isGuildAdmin || access.isSuperAdmin;
   const zones = Intl.supportedValuesOf("timeZone");
-  const [importRun, linkCounts, decay] = await scoped((db) => Promise.all([currentItemImport(db), gameLinkCounts(db), decayStatus(db, guild)]));
+  const [importRun, linkCounts, decay, icons] = await scoped((db) => Promise.all([currentItemImport(db), gameLinkCounts(db), decayStatus(db, guild), iconCounts(db)]));
 
   const peopleList = (ids: string[]) =>
     ids.length ? (
@@ -265,7 +285,7 @@ export default async function SettingsPage() {
         <div className="panel">
           <h2 style={{ marginTop: 0 }}>Features</h2>
           <p className="small muted">
-            New features start Off. Roll them out in steps: Guild Admins only, then Officers, then Everyone. Until Everyone, event
+            New features start Off. Roll them out in steps: Guild Admins only, then Guild Leaders and Guild Admins, then Officers, then Everyone. Until Everyone, event
             channels go to the test category and are marked as test events. Item links from Discord: wiki item links posted by
             people in the chosen group are read into the item list, with the mobs that drop them; turning it on also reads the
             last month of messages once. Items tab: the searchable item list and item pages on this site. DKP: values, awards at events, item costs, and balances.
@@ -321,6 +341,17 @@ export default async function SettingsPage() {
                 ))}
               </select>
               <span className="muted small">Timers on the Schedule tab, the timers channel board, and /track</span>
+            </label>
+            <label>
+              Gear sets
+              <select name="feature.gearSets" defaultValue={s.features.gearSets}>
+                {FEATURE_LEVELS.map((l) => (
+                  <option key={l} value={l}>
+                    {FEATURE_LEVEL_LABEL[l]}
+                  </option>
+                ))}
+              </select>
+              <span className="muted small">Gear sets on characters; while not Off, the bot slowly collects item icons</span>
             </label>
           </div>
         </div>
@@ -398,7 +429,7 @@ export default async function SettingsPage() {
         <Submit>Save settings</Submit>
       </ActionForm>
 
-      <WikiDataPanel run={importRun} linkCounts={linkCounts} />
+      <WikiDataPanel run={importRun} linkCounts={linkCounts} icons={icons} />
     </>
   );
 }

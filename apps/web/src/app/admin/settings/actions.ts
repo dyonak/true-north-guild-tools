@@ -119,6 +119,10 @@ export async function itemImportAction(_: ActionState, fd: FormData): Promise<Ac
       await scoped((db) => startItemImport(db, v.actor, "links"));
       return "Started filling in game links. The bot reads the wiki's item list a page of 50 at a time; reload to see progress.";
     }
+    if (op === "icons") {
+      await scoped((db) => startItemImport(db, v.actor, "icons"));
+      return "Started filling in item icons. The bot reads the wiki's item list a page of 50 at a time, then fetches the pictures a few a minute; reload to see progress.";
+    }
     await scoped((db) => startItemImport(db, v.actor));
     return "Started. The bot reads the wiki's item list slowly, about one page of 50 items every 10 to 15 seconds; reload to see progress.";
   }, ["/"]);

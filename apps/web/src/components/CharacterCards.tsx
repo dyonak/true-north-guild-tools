@@ -5,6 +5,7 @@ import {
   CharacterNameInput,
   OriginalOwnerField,
 } from "@/components/CharacterClient";
+import { GearSetTags, NewGearSet } from "@/components/GearSetTags";
 import { RaidIcon } from "@/components/RaidIcon";
 import {
   addKeyAction,
@@ -14,7 +15,7 @@ import {
   removeSkillAction,
   setSkillAction,
 } from "@/lib/character-actions";
-import { cleanOriginalOwner, type listCatalog, type listMemberCharacters } from "@tn/core";
+import { cleanOriginalOwner, type GearSetTag, type listCatalog, type listMemberCharacters } from "@tn/core";
 
 type Catalog = Awaited<ReturnType<typeof listCatalog>>;
 type Char = Awaited<ReturnType<typeof listMemberCharacters>>[number];
@@ -76,12 +77,15 @@ export function CharacterCards({
   canEdit,
   isOfficer,
   memberOptions,
+  gearSets,
 }: {
   characters: Char[];
   catalog: Catalog;
   canEdit: boolean;
   isOfficer: boolean;
   memberOptions?: MemberOption[];
+  /** Each character's gear sets, when gear sets are on for the viewer. */
+  gearSets?: Map<number, GearSetTag[]>;
 }) {
   if (!characters.length) return <p className="muted">No characters yet.</p>;
   const classes = catalog.classes.map(({ id, name }) => ({ id, name }));
@@ -201,6 +205,14 @@ export function CharacterCards({
                   </div>
                 </ActionForm>
               </AddSkillToggle>
+            ) : null}
+
+            {gearSets ? (
+              <>
+                <h4>Gear Sets</h4>
+                <GearSetTags characterId={c.id} sets={gearSets.get(c.id) ?? []} />
+                {canEdit ? <NewGearSet characterId={c.id} /> : null}
+              </>
             ) : null}
           </div>
         );

@@ -287,6 +287,11 @@ function requireGuildMember(actor: Actor) {
   if (!actor.access?.isGuildMember) throw new PermissionError("Only guild applicants and members can manage characters.");
 }
 
+/** Officers manage everyone's characters; anyone else only their own. */
+export function canManageCharactersOf(actor: Actor, ownerId: string) {
+  return canManage(actor, ownerId);
+}
+
 function canManage(actor: Actor, ownerId: string) {
   return actor.access?.isOfficer || actor.discordId === ownerId;
 }

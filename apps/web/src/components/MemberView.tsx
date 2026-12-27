@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { desc, eq } from "drizzle-orm";
-import { computeAccess, dkpVisible, featureEnabled, memberDkp, memberActivity, memberTransactions, durationSince, formatDate, levelLabel, listCatalog, listMembers, memberSummary, timeAgo } from "@tn/core";
+import { computeAccess, dkpVisible, featureEnabled, memberDkp, memberActivity, memberTransactions, durationSince, formatDate, levelLabel, listCatalog, listGearSetTags, listMembers, memberSummary, timeAgo } from "@tn/core";
 import { roleHistory } from "@tn/db";
 import { scoped } from "@/lib/site";
 import { ActionForm, Submit } from "@/components/ActionForm";
@@ -35,6 +35,7 @@ export async function MemberView({
   const showDkp = dkpVisible(viewer.guild, viewer.access);
   const eventsOn = featureEnabled(viewer.guild.settings, "events", viewer.access);
   const itemsOn = featureEnabled(viewer.guild.settings, "items", viewer.access);
+  const gearOn = featureEnabled(viewer.guild.settings, "gearSets", viewer.access);
   const data = await scoped(async (db) => {
     const summary = await memberSummary(db, id);
     if (!summary) return null;
@@ -46,10 +47,11 @@ export async function MemberView({
       showDkp ? memberActivity(db, id) : Promise.resolve(null),
       showDkp ? memberTransactions(db, viewer.guild.settings, id, { page: historyPage }) : Promise.resolve(null),
     ]);
-    return { summary, catalog, memberOptions, history, dkp, activity, transactions };
+    const gearSets = gearOn ? await listGearSetTags(db, summary.characters.map((c) => c.id)) : undefined;
+    return { summary, catalog, memberOptions, history, dkp, activity, transactions, gearSets };
   });
   if (!data) return missing();
-  const { summary, catalog, memberOptions, history, dkp, activity, transactions } = data;
+  const { summary, catalog, memberOptions, history, dkp, activity, transactions, gearSets } = data;
   const pooled = viewer.guild.settings.dkp.spending === "pooled";
   const { member, characters, guildStart } = summary;
   const tz = viewer.guild.timezone;
@@ -124,6 +126,7 @@ export async function MemberView({
         canEdit={canEdit}
         isOfficer={isOfficer}
         memberOptions={memberOptions.map((m) => ({ discordId: m.discordId, displayName: m.displayName }))}
+        gearSets={gearSets}
       />
 
       {dkp && activity && transactions ? (
