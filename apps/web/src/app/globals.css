@@ -200,7 +200,14 @@ details.fold > .fold-body { padding: 0.25rem 0 1rem; }
 .ic-foot { display: flex !important; flex-direction: column; border-top: 1px solid var(--border); padding-top: 0.35rem; color: var(--muted); }
 /* Item page: the same card shown in place, larger. */
 .item-card.panel-card { display: flex; flex-direction: column; gap: 0.6rem; position: static; width: auto; max-width: 560px; padding: 1.1rem 1.3rem; font-size: 1rem; pointer-events: auto; box-shadow: none; }
+.item-card.panel-card { position: relative; top: auto; left: auto; z-index: auto; }
 .item-card.panel-card .ic-name { font-size: 1.35rem; }
+/* On the wide item page panel a stat and its value sit together ("AC 37"), not at opposite edges. */
+.item-card.panel-card .ic-row { justify-content: flex-start; gap: 0.45rem; }
+.item-card.panel-card .ic-icon { position: absolute; top: 1rem; right: 1.2rem; width: 64px; height: 64px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.item-card.panel-card .ic-icon img { display: block; }
+.item-card.panel-card .ic-name, .item-card.panel-card .ic-flags { padding-right: 80px; }
+.item-card:not(.panel-card) .ic-icon { display: none; }
 .item-card.panel-card .ic-flag { font-size: 0.75rem; }
 /* Items tab */
 .items-table-wrap { overflow-x: auto; }
