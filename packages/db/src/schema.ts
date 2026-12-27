@@ -630,6 +630,9 @@ export const wikiScrapes = pgTable(
     mobId: integer("mob_id").references(() => mobs.id, { onDelete: "cascade" }),
     requestedBy: discordId("requested_by"),
     requestedByName: text("requested_by_name"),
+    /** The Discord message the link was posted in, so the bot can mark it once the item is added. */
+    channelId: discordId("channel_id"),
+    messageId: discordId("message_id"),
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: ts("next_attempt_at").notNull().defaultNow(),
     /** Set when finished (worked, or gave up); result says what happened. */
@@ -970,6 +973,10 @@ export const items = pgTable("items", {
   gameLinkId: text("game_link_id"),
   /** The wiki's name for the item's icon picture (many items share one), e.g. Itemicon0023AB. The picture itself is in item_icons. */
   iconId: text("icon_id"),
+  /** Set when someone opened a gear set holding this item while it had no icon name: the bot looks the name up, then clears it. */
+  iconWantedAt: ts("icon_wanted_at"),
+  /** When the icon name was last looked up for this one item. */
+  iconCheckedAt: ts("icon_checked_at"),
   /** When stats were last read from the wiki, and why the last read failed. */
   statsFetchedAt: ts("stats_fetched_at"),
   statsError: text("stats_error"),

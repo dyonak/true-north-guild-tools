@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { featureEnabled, gameClassCode, gameRaceCode, getGearSet } from "@tn/core";
+import { featureEnabled, gameClassCode, gameRaceCode, getGearSet, wantGearIcons } from "@tn/core";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { GearBoard } from "@/components/GearBoard";
 import { GearSetTags, NewGearSet } from "@/components/GearSetTags";
@@ -20,6 +20,9 @@ export default async function GearSetPage({ params, searchParams }: { params: Pr
   const view = await scoped((db) => getGearSet(db, Number(id), setId));
   if (!view) notFound();
   const { character, set, sets, slots } = view;
+  // Opening a gear set is what asks the bot for another look at icons its items are missing.
+  const noIcon = Object.values(slots).filter((i) => i && !i.icon).map((i) => i!.id);
+  if (noIcon.length) await scoped((db) => wantGearIcons(db, noIcon)).catch((err) => console.warn(`Icon re-check for gear set failed: ${(err as Error).message}`));
   const isSelf = viewer.discordId === character.memberId;
   const canEdit = isSelf || viewer.access.isOfficer;
   const who = [character.raceName, character.className].filter(Boolean).join(" ");

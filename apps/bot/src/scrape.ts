@@ -7,7 +7,11 @@ import {
   failImportPage,
   fetchBucketRows,
   fetchIconFile,
+  iconNameQuery,
+  iconNeedsFor,
+  nextIconNameCheck,
   nextIconToFetch,
+  saveIconName,
   saveIcon,
   startIconImportOnce,
   ICON_GAP_MS,
@@ -51,6 +55,8 @@ const PASS_BUDGET_MS = 20_000;
 
 /** When the last icon picture was fetched, for the whole bot process (icons are shared by every guild). */
 let lastIconAt = 0;
+/** Put on a message whose item link added an item to the list. */
+const SAVED_EMOJI = "💾";
 
 let wikiChain: Promise<unknown> = Promise.resolve();
 let lastWikiAt = 0;
@@ -147,7 +153,7 @@ export class ScrapeRunner {
     if (!links.length) return;
     const actor = actorOf(this.ctx, message);
     if (!scrapingEnabled(this.ctx.guild.settings, actor)) return;
-    const queued = await this.ctx.run((db) => queueItemLinks(db, actor, links));
+    const queued = await this.ctx.run((db) => queueItemLinks(db, actor, links, { message: { channelId: message.channelId, messageId: message.id } }));
     if (queued) void this.tick();
   }
 
@@ -216,19 +222,66 @@ export class ScrapeRunner {
         this.iconsStarted = true;
       }
       if (Date.now() - lastIconAt < ICON_GAP_MS) return;
+      // An item in a gear set someone opened has no icon name yet: look that up first.
+      const wanted = await this.ctx.run((db) => nextIconNameCheck(db));
+      if (wanted) {
+        lastIconAt = Date.now();
+        const rows = await wikiSlot(() => fetchBucketRows(iconNameQuery(wanted.name))).catch((err) => {
+          log.warn(`[${this.ctx.guild.slug}] icon name for ${wanted.name} wasn't read: ${(err as Error).message}`);
+          return [];
+        });
+        const found = await this.ctx.run((db) => saveIconName(db, wanted, rows));
+        if (found) await this.fetchIcon(found);
+        return;
+      }
       const iconId = await this.ctx.run((db) => nextIconToFetch(db));
       if (!iconId) return;
-      lastIconAt = Date.now();
-      try {
-        const file = await wikiSlot(() => fetchIconFile(iconId));
-        await this.ctx.run((db) => saveIcon(db, iconId, file));
-      } catch (err) {
-        await this.ctx.run((db) => failIcon(db, iconId, errorText(err)));
-      } finally {
-        lastIconAt = Date.now();
-      }
+      await this.fetchIcon(iconId);
     } catch (err) {
       log.warn(`[${this.ctx.guild.slug}] item icon step failed: ${(err as Error).message}`);
+    }
+  }
+
+  /** Reacts with a floppy disk to the message whose link added an item. Best effort: the item is saved either way. */
+  private async markSaved(job: { channelId: string | null; messageId: string | null }) {
+    if (!job.channelId || !job.messageId) return;
+    try {
+      const channel = await this.ctx.client.channels.fetch(job.channelId);
+      if (channel?.isTextBased() && "guildId" in channel && channel.guildId === this.ctx.serverId) await channel.messages.react(job.messageId, SAVED_EMOJI);
+    } catch (err) {
+      log.warn(`[${this.ctx.guild.slug}] couldn't mark message ${job.messageId} as saved: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * One item's icon, right away (an item just added from a link): its icon
+   * name from the wiki's item database if we don't have it, then the picture.
+   * Two small reads for one item, through the same wiki slot as everything else.
+   */
+  private async iconFor(itemId: number) {
+    try {
+      const need = await this.ctx.run((db) => iconNeedsFor(db, itemId));
+      if (!need) return;
+      let iconId = need.fetch;
+      if (need.lookUpName) {
+        const rows = await wikiSlot(() => fetchBucketRows(iconNameQuery(need.item.name)));
+        iconId = await this.ctx.run((db) => saveIconName(db, need.item, rows));
+      }
+      if (iconId) await this.fetchIcon(iconId);
+    } catch (err) {
+      log.warn(`[${this.ctx.guild.slug}] icon for item ${itemId} wasn't read: ${(err as Error).message}`);
+    }
+  }
+
+  private async fetchIcon(iconId: string) {
+    lastIconAt = Date.now();
+    try {
+      const file = await wikiSlot(() => fetchIconFile(iconId));
+      await this.ctx.run((db) => saveIcon(db, iconId, file));
+    } catch (err) {
+      await this.ctx.run((db) => failIcon(db, iconId, errorText(err)));
+    } finally {
+      lastIconAt = Date.now();
     }
   }
 
@@ -236,7 +289,12 @@ export class ScrapeRunner {
     try {
       if (job.kind === "item") {
         const page = await wikiSlot(() => fetchWikiItem(job.url));
-        await this.ctx.run((db) => applyItemScrape(db, job, page));
+        const done = await this.ctx.run((db) => applyItemScrape(db, job, page));
+        if (done?.added) {
+          // The item is on the list now: say so on the message that linked it, and get its icon while we're here.
+          await this.markSaved(job);
+          await this.iconFor(done.itemId);
+        }
       } else {
         const page = await wikiSlot(() => fetchMobPage(job.url));
         await this.ctx.run((db) => applyZoneScrape(db, job, page.zone));

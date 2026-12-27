@@ -75,7 +75,12 @@ async function knownItem(db: Tx, url: string) {
  * unless `evenIfKnown` (an item recorded at an event whose droppers we don't know yet).
  * A link that failed a day or more ago is tried again. Returns how many were queued.
  */
-export async function queueItemLinks(db: Tx, actor: Actor, urls: string[], { evenIfKnown = false } = {}) {
+export async function queueItemLinks(
+  db: Tx,
+  actor: Actor,
+  urls: string[],
+  { evenIfKnown = false, message }: { evenIfKnown?: boolean; /** The Discord message the links were posted in. */ message?: { channelId: string; messageId: string } } = {},
+) {
   let queued = 0;
   for (const url of urls) {
     const known = await knownItem(db, url);
@@ -86,10 +91,19 @@ export async function queueItemLinks(db: Tx, actor: Actor, urls: string[], { eve
     }
     const rows = await db
       .insert(wikiScrapes)
-      .values({ kind: "item", url, requestedBy: actor.discordId, requestedByName: actor.name })
+      .values({ kind: "item", url, requestedBy: actor.discordId, requestedByName: actor.name, channelId: message?.channelId ?? null, messageId: message?.messageId ?? null })
       .onConflictDoUpdate({
         target: [wikiScrapes.guildId, wikiScrapes.kind, wikiScrapes.url],
-        set: { doneAt: null, result: null, attempts: 0, nextAttemptAt: new Date(), requestedBy: actor.discordId, requestedByName: actor.name },
+        set: {
+          doneAt: null,
+          result: null,
+          attempts: 0,
+          nextAttemptAt: new Date(),
+          requestedBy: actor.discordId,
+          requestedByName: actor.name,
+          channelId: message?.channelId ?? null,
+          messageId: message?.messageId ?? null,
+        },
         setWhere: sql`${wikiScrapes.doneAt} < now() - interval '1 day' and ${wikiScrapes.result} like 'failed%'`,
       })
       .returning({ id: wikiScrapes.id });
@@ -134,8 +148,9 @@ export async function failScrape(db: Tx, job: ScrapeJob, error: string) {
   await db.update(wikiScrapes).set({ attempts, nextAttemptAt: new Date(Date.now() + wait), result: `retrying: ${error}`.slice(0, 500) }).where(eq(wikiScrapes.id, job.id));
 }
 
-async function finish(db: Tx, job: ScrapeJob, result: string) {
+async function finish(db: Tx, job: ScrapeJob, result: string): Promise<null> {
   await db.update(wikiScrapes).set({ doneAt: new Date(), result }).where(eq(wikiScrapes.id, job.id));
+  return null;
 }
 
 /** Finds or adds a zone by name. */
@@ -220,7 +235,7 @@ export async function linkDroppers(db: Tx, itemId: number, drops: WikiItemPage["
 }
 
 /** Stores what an item page said: the item, its stats, and its droppers. */
-export async function applyItemScrape(db: Tx, job: ScrapeJob, page: WikiItemPage) {
+export async function applyItemScrape(db: Tx, job: ScrapeJob, page: WikiItemPage): Promise<{ itemId: number; added: boolean } | null> {
   if (!page.isItem) return finish(db, job, "not an item page");
   const name = cleanName(page.name || nameFromUrl(job.url), 120);
   if (!name) return finish(db, job, "failed: the page has no item name");
@@ -253,6 +268,7 @@ export async function applyItemScrape(db: Tx, job: ScrapeJob, page: WikiItemPage
     });
   }
   await finish(db, job, `item ${item.name}: ${linked.length} dropper${linked.length === 1 ? "" : "s"}`);
+  return { itemId: item.id, added: itemAdded };
 }
 
 /** How the queue stands, for the Taxonomy page. */

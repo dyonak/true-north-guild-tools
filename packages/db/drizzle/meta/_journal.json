@@ -267,6 +267,13 @@
       "when": 1798332532324,
       "tag": "0037_discord_shares",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798334093699,
+      "tag": "0038_icon_rechecks",
+      "breakpoints": true
     }
   ]
 }
