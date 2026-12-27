@@ -3,6 +3,7 @@ import {
   PAYOUT_DESCRIPTION,
   PAYOUT_GROUP,
   PAYOUT_GROUP_LABEL,
+  SINGLE_AWARD_TRIGGERS,
   type PayoutGroup,
   hasTrackingValue,
   listEventTypePayouts,
@@ -48,9 +49,16 @@ function GeneralSection({ types, payouts, applies }: { types: EventType[]; payou
     <>
       <p className="muted small">
         Tick the payouts each event type pays and set how much (blank = 0). Each payout pays at a clear point: a time from the event&apos;s
-        start, or a Discord command. Payouts go to whoever is in voice at that point, plus anyone added with My attendance or by an officer
-        (No kill goes to everyone who attended). Changes apply to events that start afterwards; running and past events keep the values they started with.
+        start, or a Discord command. Payouts go to whoever is in voice at that point, plus anyone added with My attendance or by an officer.
+        Changes apply to events that start afterwards; running and past events keep the values they started with.
       </p>
+      {types.some((t) => t.singleAward) ? (
+        <p className="muted small">
+          <strong>Single award raids</strong> ({types.filter((t) => t.singleAward).map((t) => t.name).join(", ")}) pay one award to everyone on the
+          raid&apos;s attendance: Kill or No Kill, as the raid is marked with its buttons (or /event kill and /event nokill). One nobody marks
+          becomes a No Kill when it closes 24 hours after its start. On time and Hourly don&apos;t apply to them.
+        </p>
+      ) : null}
       <ActionForm action={saveEventTypePayoutsAction} keepValues>
         {types.map((t) => (
           <input key={t.id} type="hidden" name="typeId" value={t.id} />
@@ -82,6 +90,14 @@ function GeneralSection({ types, payouts, applies }: { types: EventType[]; payou
                       <td className="small">{PAYOUT_DESCRIPTION[p.trigger]}</td>
                       {types.map((t) => {
                         const m = byType.get(t.id)!;
+                        // A single award raid pays Kill or No Kill only.
+                        if (t.singleAward && !SINGLE_AWARD_TRIGGERS.includes(p.trigger)) {
+                          return (
+                            <td key={t.id} className="payout-cell muted" title={`${t.name} is a single award raid: it pays Kill or No Kill only`}>
+                              —
+                            </td>
+                          );
+                        }
                         return (
                           <td key={t.id} className="payout-cell">
                             <label className="check" title={`${t.name} pays ${p.name}`}>
@@ -118,7 +134,7 @@ function MobCard({ mob, types, payouts, applies, values }: { mob: Mob; types: Ev
   const own = new Map(values.filter((v) => v.mobId === mob.id).map((v) => [`${v.eventTypeId}.${v.payoutTypeId}`, v.amount]));
   const rows = types
     .filter((t) => t.mobSpecific)
-    .map((t) => ({ t, cols: applies.filter((a) => a.eventTypeId === t.id && payouts.has(a.payoutTypeId)).map((a) => ({ p: payouts.get(a.payoutTypeId)!, def: a.amount ?? 0 })).sort((x, y) => x.p.sortOrder - y.p.sortOrder) }))
+    .map((t) => ({ t, cols: applies.filter((a) => a.eventTypeId === t.id && payouts.has(a.payoutTypeId) && (!t.singleAward || SINGLE_AWARD_TRIGGERS.includes(payouts.get(a.payoutTypeId)!.trigger))).map((a) => ({ p: payouts.get(a.payoutTypeId)!, def: a.amount ?? 0 })).sort((x, y) => x.p.sortOrder - y.p.sortOrder) }))
     .filter((r) => r.cols.length);
   const tracking = hasTrackingValue(mob);
   const ownCount = own.size + (tracking && mob.trackingPerHour !== null ? 1 : 0);

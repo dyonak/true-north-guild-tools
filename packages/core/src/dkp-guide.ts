@@ -3,7 +3,7 @@
  * pays right now, read from what officers set in Admin > DKP Values.
  */
 import type { PayoutTrigger, Tx } from "@tn/db";
-import { amountFor, currentValues, hasTrackingValue, listPayoutTypes } from "./dkp";
+import { amountFor, currentValues, ensureFixedPayoutTypes, hasTrackingValue, listPayoutTypes, SINGLE_AWARD_TRIGGERS } from "./dkp";
 import { listEventTypes } from "./event-taxonomy";
 import { listMobs } from "./mobs";
 
@@ -47,9 +47,17 @@ export interface DkpGuideValues {
 
 export async function dkpGuideValues(db: Tx): Promise<DkpGuideValues> {
   // Event types that don't award DKP have no values to show.
+  // The payouts' current names and list (No Kill), also before anyone opens DKP Values.
+  await ensureFixedPayoutTypes(db);
   const [payouts, types, raidMobs] = await Promise.all([listPayoutTypes(db), listEventTypes(db).then((all) => all.filter((t) => t.awardsDkp)), listMobs(db, { kind: "raid" })]);
   // The same reading an event takes when it starts, so the page can't disagree with what gets paid.
-  const snaps = await Promise.all(types.map(async (type) => ({ type, snap: await currentValues(db, type.id) })));
+  const snaps = await Promise.all(
+    types.map(async (type) => {
+      const snap = await currentValues(db, type.id);
+      // A single award raid pays Kill or No Kill only, whatever other values its type still holds.
+      return { type, snap: type.singleAward ? { ...snap, payouts: snap.payouts.filter((p) => SINGLE_AWARD_TRIGGERS.includes(p.trigger)) } : snap };
+    }),
+  );
   const paying = new Set(snaps.flatMap(({ snap }) => snap.payouts.filter((p) => p.amount > 0).map((p) => p.id)));
   const column = (p: GuideColumn): GuideColumn => ({ id: p.id, name: p.name, trigger: p.trigger });
 
@@ -61,8 +69,6 @@ export async function dkpGuideValues(db: Tx): Promise<DkpGuideValues> {
         name: mob.name,
         amounts: Object.fromEntries(
           snap.payouts
-            // Time of death only pays for mobs with a spawn variance.
-            .filter((p) => p.trigger !== "tod" || mob.varianceMinutes > 0)
             .map((p) => [p.id, { amount: amountFor(snap, p, mob.id), own: snap.mobs[String(mob.id)]?.[String(p.id)] !== undefined }]),
         ) as Record<number, GuideAmount>,
       })).filter((r) => Object.values(r.amounts).some((a) => a.amount > 0));

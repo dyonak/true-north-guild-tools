@@ -206,6 +206,8 @@ export interface EventTypeInput {
   mobSpecific?: boolean;
   /** Events of this type take attendance and pay DKP. Off = plain signup events for small group content. */
   awardsDkp?: boolean;
+  /** A single award raid: one rolling attendance, and one Kill or No Kill award for everyone on it. Needs Awards DKP. */
+  singleAward?: boolean;
   /** Lowest role that may create events of this type. */
   createLevel?: CreateLevel;
   active?: boolean;
@@ -222,6 +224,9 @@ export async function saveEventType(db: Tx, actor: Actor, id: number | null, inp
     ...(input.requiresMob ? { mobSpecific: true } : {}),
     ...(input.mobLink !== undefined ? mobLinkFlags((MOB_LINKS as readonly string[]).includes(input.mobLink) ? input.mobLink : "none") : {}),
     ...(input.awardsDkp !== undefined ? { awardsDkp: input.awardsDkp } : {}),
+    ...(input.singleAward !== undefined ? { singleAward: input.singleAward && input.awardsDkp !== false } : {}),
+    // A type that stops awarding DKP can't stay a single award raid.
+    ...(input.awardsDkp === false ? { singleAward: false } : {}),
     ...(input.createLevel !== undefined ? { createLevel: (CREATE_LEVELS as readonly string[]).includes(input.createLevel) ? input.createLevel : ("officer" as const) } : {}),
     // Older types carried these; they now live on each event.
     mobId: null,
@@ -233,7 +238,7 @@ export async function saveEventType(db: Tx, actor: Actor, id: number | null, inp
   try {
     if (id === null) {
       const [row] = await db.insert(eventTemplates).values(values).returning();
-      await recordAudit(db, actor, { type: "event", action: "event_type.added", summary: `${actor.name} added the event type ${values.name}`, entityType: "event_type", entityId: row!.id, after: { name: values.name, description: values.description, requiresMob: !!values.requiresMob, mobSpecific: !!values.mobSpecific, awardsDkp: row!.awardsDkp, createLevel: row!.createLevel } });
+      await recordAudit(db, actor, { type: "event", action: "event_type.added", summary: `${actor.name} added the event type ${values.name}`, entityType: "event_type", entityId: row!.id, after: { name: values.name, description: values.description, requiresMob: !!values.requiresMob, mobSpecific: !!values.mobSpecific, awardsDkp: row!.awardsDkp, singleAward: row!.singleAward, createLevel: row!.createLevel } });
       return row!;
     }
     const [before] = await db.select().from(eventTemplates).where(eq(eventTemplates.id, id));
@@ -246,8 +251,8 @@ export async function saveEventType(db: Tx, actor: Actor, id: number | null, inp
       summary: `${actor.name} ${verb} the event type ${values.name}`,
       entityType: "event_type",
       entityId: id,
-      before: { name: before.name, description: before.description, requiresMob: before.requiresMob, mobSpecific: before.mobSpecific, awardsDkp: before.awardsDkp, createLevel: before.createLevel, active: before.active },
-      after: { name: values.name, description: values.description, requiresMob: values.requiresMob ?? before.requiresMob, mobSpecific: values.mobSpecific ?? before.mobSpecific, awardsDkp: row!.awardsDkp, createLevel: row!.createLevel, ...(input.active !== undefined ? { active: input.active } : {}) },
+      before: { name: before.name, description: before.description, requiresMob: before.requiresMob, mobSpecific: before.mobSpecific, awardsDkp: before.awardsDkp, singleAward: before.singleAward, createLevel: before.createLevel, active: before.active },
+      after: { name: values.name, description: values.description, requiresMob: values.requiresMob ?? before.requiresMob, mobSpecific: values.mobSpecific ?? before.mobSpecific, awardsDkp: row!.awardsDkp, singleAward: row!.singleAward, createLevel: row!.createLevel, ...(input.active !== undefined ? { active: input.active } : {}) },
     });
     return row!;
   } catch (err) {

@@ -12,6 +12,8 @@ import {
   readWikiItem,
   removeEventLoot,
   recordKill,
+  recordNoKill,
+  setSingleOutcome,
   removeKill,
   reverseManual,
   bonusText,
@@ -23,6 +25,7 @@ import {
   parseZonedDateTime,
   viewerTimeZone,
   saveEventImage,
+  setRollingAttendance,
   setTickAttendance,
   stopRepeat,
   updateEvent,
@@ -135,7 +138,12 @@ export async function setAttendanceAction(eventId: number, memberId: string, tic
     const v = await requireEvents();
     if (!Number.isInteger(eventId) || !Number.isInteger(tickId)) throw new UserError("Pick a checkpoint.");
     if (typeof memberId !== "string" || !/^\d{17,20}$/.test(memberId)) throw new UserError("Pick a member.");
-    await scoped((db) => setTickAttendance(db, v.actor, v.guild, eventId, memberId, on ? [tickId] : [], [tickId]));
+    await scoped(async (db) => {
+      // A single award raid has one attendance list: on or off it, whichever voice read they were found at.
+      const ev = await getEvent(db, eventId);
+      if (ev?.singleAward) return setRollingAttendance(db, v.actor, v.guild, eventId, memberId, on);
+      return setTickAttendance(db, v.actor, v.guild, eventId, memberId, on ? [tickId] : [], [tickId]);
+    });
     return "Attendance saved.";
   }, ["/schedule"]);
 }
@@ -158,6 +166,19 @@ export async function killAction(_: ActionState, fd: FormData): Promise<ActionSt
       return "Kill removed.";
     }
     const id = Number(str(fd, "eventId"));
+    const op = str(fd, "op");
+    if (op === "outcome" || op === "nokill") {
+      return scoped(async (db) => {
+        const ev = await getEvent(db, id);
+        if (!ev) throw new UserError("Event not found.");
+        if (op === "nokill") {
+          const n = await recordNoKill(db, v.actor, v.guild, ev);
+          return `${checkpointLabel(n.tick)} recorded. The bot reads who is in voice within a minute.`;
+        }
+        const o = await setSingleOutcome(db, v.actor, v.guild, ev, str(fd, "outcome") === "kill" ? "kill" : "no_kill");
+        return o.changed ? `Marked ${o.word}.${o.read ? " The bot reads who is in voice within a minute." : ""}` : `Already marked ${o.word}.`;
+      });
+    }
     const r = await scoped(async (db) => {
       const ev = await getEvent(db, id);
       if (!ev) throw new UserError("Event not found.");

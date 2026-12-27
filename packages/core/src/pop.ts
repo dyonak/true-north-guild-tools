@@ -4,7 +4,7 @@ import { events, eventTemplates, mobs, type Tx } from "@tn/db";
 import { insertTodTick } from "./dkp";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import type { EventRow } from "./events";
+import { endSingleRaid, type EventRow } from "./events";
 import { featureEnabled, featureInTesting } from "./guild-settings";
 import { closeTrackingForMob, formatSpan } from "./timers";
 
@@ -93,10 +93,13 @@ async function applyTod(db: Tx, actor: Actor, guild: GuildLike, mob: typeof mobs
   // A death from well before the event began belongs to an earlier spawn.
   // Only mobs with a spawn variance record a time of death on their raid event (Dustin, 2026-12-21);
   // a death from well before the event began belongs to an earlier spawn. Kills come only from /event kill.
-  const forEvent = mob.varianceMinutes > 0 && ev && ev.startAt.getTime() <= at.getTime() + 60 * 60_000 ? ev : undefined;
+  // A single award raid always takes it: the time of death is where its attendance is read again.
+  const forEvent = ev && (mob.varianceMinutes > 0 || ev.singleAward) && ev.startAt.getTime() <= at.getTime() + 60 * 60_000 ? ev : undefined;
   if (forEvent) await db.update(events).set({ todAt: at, todBy: actor.discordId, todSource: "tod", panelDirtyAt: new Date() }).where(eq(events.id, forEvent.id));
-  // A running event: the time of death checkpoint (people in voice now get Time of death payouts), once per event.
-  const killed = forEvent && forEvent.status === "live" ? await insertTodTick(db, forEvent, mob.id) : null;
+  // A running single award raid reads voice again here, for its rolling attendance. Other raids take no checkpoint:
+  // their No Kill comes from Add No-Kill or /event nokill (Dustin, 2026-12-27).
+  const killed = forEvent && forEvent.singleAward && forEvent.status === "live" ? await insertTodTick(db, forEvent, mob.id) : null;
+  if (forEvent) await endSingleRaid(db, forEvent);
   await recordAudit(db, actor, {
     type: "timers",
     action: "mob.tod",
@@ -146,7 +149,7 @@ async function popEventType(db: Tx) {
   if (found) return found;
   const [made] = await db
     .insert(eventTemplates)
-    .values({ name: POP_EVENT_TYPE, description: "A mob that just spawned, called with /pop and the batphone.", requiresMob: true, mobSpecific: true })
+    .values({ name: POP_EVENT_TYPE, description: "A mob that just spawned, called with /pop and the batphone.", requiresMob: true, mobSpecific: true, singleAward: true })
     .onConflictDoNothing()
     .returning();
   return made ?? (await db.select().from(eventTemplates).where(eq(eventTemplates.name, POP_EVENT_TYPE)))[0]!;
@@ -187,6 +190,7 @@ export async function popMob(db: Tx, actor: Actor, guild: GuildLike, mobName: st
           title: mob.name,
           templateId: type.id,
           mobId: mob.id,
+          singleAward: type.awardsDkp && type.singleAward,
           startAt: new Date(),
           batphone: true,
           reminderMinutes: 0,

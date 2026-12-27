@@ -1,4 +1,4 @@
-import type { EventView, SignupView } from "./events";
+import { rollingAttendance, type EventView, type SignupView } from "./events";
 import { formatDateTime } from "./format";
 
 /** Signups grouped by role, in role order, with the ungrouped ones last. */
@@ -50,7 +50,10 @@ export function eventSynopsis(view: EventView, timezone: string, opts: { cancell
     lines.push("");
     lines.push("**Attendance**");
     if (!view.ticks.length) lines.push("No attendance was taken.");
-    for (const t of view.ticks) {
+    // A single award raid has one attendance list.
+    const there = view.event.singleAward && view.ticks.length ? rollingAttendance(view.ticks) : null;
+    if (there) lines.push(`- ${there.length}: ${there.map((a) => a.name).join(", ") || "nobody"}`);
+    for (const t of there ? [] : view.ticks) {
       lines.push(`- ${t.label} (${formatDateTime(t.takenAt, timezone)}), ${t.attendees.length}: ${t.attendees.map((a) => a.name).join(", ") || "nobody"}`);
     }
     lines.push("");

@@ -34,15 +34,19 @@ export const KILL_IDX_BASE = 100;
 /** The time of death checkpoint (one per event, mobs with a spawn variance). */
 export const TOD_IDX = 99;
 
+/** No Kill checkpoints (failed attempts at an hourly raid) are numbered from here (200 = No Kill 1). */
+export const NOKILL_IDX_BASE = 200;
+
 export function tickLabel(idx: number) {
   if (idx === TOD_IDX) return "Time of death";
+  if (idx >= NOKILL_IDX_BASE) return `No Kill ${idx - NOKILL_IDX_BASE + 1}`;
   if (idx >= KILL_IDX_BASE) return `Kill ${idx - KILL_IDX_BASE + 1}`;
   return idx === 0 ? "On time" : `Hour ${idx}`;
 }
 
 /** "Kill 2: Zladen" for a kill with a known mob, else the plain label. */
 export function checkpointLabel(t: { idx: number; missed?: boolean }, mobName?: string | null) {
-  const base = t.idx >= KILL_IDX_BASE && mobName ? `${tickLabel(t.idx)}: ${mobName}` : tickLabel(t.idx);
+  const base = t.idx >= KILL_IDX_BASE && t.idx < NOKILL_IDX_BASE && mobName ? `${tickLabel(t.idx)}: ${mobName}` : tickLabel(t.idx);
   return t.missed ? `${base} (missed)` : base;
 }
 
@@ -520,6 +524,7 @@ export async function createEvent(db: Tx, actor: Actor, guild: GuildLike, input:
       .values({
         ...configColumns(config),
         awardsDkp,
+        singleAward: awardsDkp && !!type?.singleAward,
         seriesId,
         startAt: input.startAt,
         testMode,
@@ -581,6 +586,8 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
       .update(events)
       .set({
         ...configColumns(config),
+        // A single award raid follows its type.
+        ...(config.typeId !== before.templateId ? { singleAward: before.awardsDkp && !!type?.singleAward } : {}),
         startAt: input.startAt,
         // A new start time or reminder time means a new reminder.
         ...(startChanged || reminderChanged ? { reminderSentAt: null } : {}),
@@ -986,6 +993,52 @@ export async function recordTick(db: Tx, eventId: number, idx: number, voiceMemb
   });
 }
 
+/** What a single award raid calls its one attendance list (every voice read and manual add, merged). */
+export const ROLLING_LABEL = "Attendance";
+
+/**
+ * A single award raid's rolling attendance: everyone on any of its voice
+ * reads (the start, each hour while the fight goes on, the time of death or
+ * kill) or added by hand, each person once.
+ */
+export function rollingAttendance(ticks: EventView["ticks"]) {
+  const seen = new Map<string, { memberId: string; name: string; source: string }>();
+  // Someone the bot found in voice at any read counts as found in voice.
+  for (const t of ticks) for (const a of t.attendees) if (!seen.has(a.memberId) || a.source === "voice") seen.set(a.memberId, a);
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Puts a member on a single award raid's rolling attendance, or takes them
+ * off it. On = added to the first voice read, unless they're on one already;
+ * off = taken off every read. Same rules as setTickAttendance for who may.
+ */
+export async function setRollingAttendance(db: Tx, actor: Actor, guild: GuildLike, eventId: number, memberId: string, on: boolean) {
+  const ticks = await listTicks(db, eventId);
+  if (!ticks.length) throw new UserError("No attendance has been taken yet.");
+  if (!on) return setTickAttendance(db, actor, guild, eventId, memberId, []);
+  const mine = await myTickIds(db, eventId, memberId);
+  // Someone the bot had found in voice goes back where the bot found them.
+  const back = ticks.filter((t) => t.takenOff[memberId]).map((t) => t.id);
+  return setTickAttendance(db, actor, guild, eventId, memberId, mine.length ? mine : back.length ? back : [ticks[0]!.id]);
+}
+
+/**
+ * A single award raid's mob died (a time of death, an item or a kill was
+ * recorded): the fight is over, so the raid ends and the bot stops reading
+ * voice for its rolling attendance. Items and attendance fixes stay open
+ * until it closes as usual. Does nothing for other raids.
+ */
+export async function endSingleRaid(db: Tx, ev: Pick<EventRow, "id" | "singleAward" | "status" | "endedAt">, at = new Date()) {
+  if (!ev.singleAward || ev.status !== "live" || ev.endedAt) return false;
+  const [row] = await db
+    .update(events)
+    .set({ endedAt: at, checksPausedAt: null, panelDirtyAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(events.id, ev.id), sql`${events.endedAt} is null`))
+    .returning({ id: events.id });
+  return !!row;
+}
+
 /** All of an event's checkpoints (On time, hours and kills), in the order they were taken. */
 export async function listTicks(db: Tx, eventId: number) {
   return db.select().from(eventTicks).where(eq(eventTicks.eventId, eventId)).orderBy(asc(eventTicks.takenAt), asc(eventTicks.idx));
@@ -1037,7 +1090,10 @@ export async function setTickAttendance(db: Tx, actor: Actor, guild: GuildLike, 
     const label = (ids: number[]) => ids.map((id) => tickLabel(ticks.find((t) => t.id === id)!.idx)).join(", ");
     const [m] = await tx.select({ name: members.displayName }).from(members).where(eq(members.discordId, memberId));
     const who = self ? "themselves" : (m?.name ?? memberId);
-    const parts = [add.length ? `added ${who} to ${label(add)}` : "", remove.length ? `removed ${who} from ${label(remove)}` : ""].filter(Boolean);
+    // A single award raid has one attendance list, not checkpoints.
+    const parts = ev.singleAward
+      ? [add.length && !remove.length ? `added ${who} to the attendance` : "", remove.length ? `removed ${who} from the attendance` : ""].filter(Boolean)
+      : [add.length ? `added ${who} to ${label(add)}` : "", remove.length ? `removed ${who} from ${label(remove)}` : ""].filter(Boolean);
     await recordAudit(tx, actor, { type: "event", action: "event.attendance", summary: `${actor.name} ${parts.join(" and ")} for ${ev.title}`, entityType: "event", entityId: eventId, after: { memberId, add, remove } });
     return { added: add, removed: remove };
   });
@@ -1469,6 +1525,7 @@ async function createNextOccurrence(tx: Tx, ev: EventRow, timezone: string): Pro
       startAt: next,
       testMode: ev.testMode,
       awardsDkp: ev.awardsDkp,
+      singleAward: ev.singleAward,
       createdBy: series.createdBy,
     })
     .returning();

@@ -658,6 +658,11 @@ export const eventTemplates = pgTable(
     mobSpecific: boolean("mob_specific").notNull().default(false),
     /** Events of this type take attendance and pay DKP. Off = a plain signup event (small group content): no attendance, items, kills or bonuses. */
     awardsDkp: boolean("awards_dkp").notNull().default(true),
+    /**
+     * A single award raid (what a batphone opens): one rolling attendance and one
+     * award for everyone on it, Kill or No Kill. No On time or hourly pay.
+     */
+    singleAward: boolean("single_award").notNull().default(false),
     /** Lowest role that may create events of this type: applicant, member, recruiter or officer. */
     createLevel: text("create_level").$type<"applicant" | "member" | "recruiter" | "officer">().notNull().default("officer"),
     /** Default role slots: [{ groupId, required, allowed }] (allowed null = no limit). */
@@ -756,6 +761,8 @@ export const events = pgTable("events", {
   testMode: boolean("test_mode").notNull().default(false),
   /** Copied from the event type when the event is made and fixed from then on. False = a no-DKP signup event: no voice channel, attendance, items, kills, bonuses or Discord event. */
   awardsDkp: boolean("awards_dkp").notNull().default(true),
+  /** A single award raid: follows its type, also when the type is changed with /event type. */
+  singleAward: boolean("single_award").notNull().default(false),
   /** A no-DKP event that a DKP raid was scheduled over: the raid ({ title, startAt }) its creator is still to be told about in the event's channel. */
   raidConflict: jsonb("raid_conflict").$type<{ title: string; startAt: string } | null>(),
   status: eventStatusEnum("status").notNull().default("scheduled"),
@@ -860,7 +867,8 @@ export const eventTicks = pgTable(
     idx: integer("idx").notNull(),
     /** tick = an On time or hourly checkpoint; kill = a mob died (people in voice when it was recorded). */
     /** tick = On time/hourly checkpoint; kill = /event kill; tod = time of death from /tod or the first item (mobs with variance, once per event). */
-    kind: text("kind").$type<"tick" | "kill" | "tod">().notNull().default("tick"),
+    /** nokill = a failed attempt at an hourly raid (Add No-Kill, /event nokill), numbered from 200. On a single award raid, tod is the voice read taken when its outcome or time of death is recorded. */
+    kind: text("kind").$type<"tick" | "kill" | "tod" | "nokill">().notNull().default("tick"),
     /** For a kill: the mob that died. */
     mobId: integer("mob_id").references(() => mobs.id, { onDelete: "set null" }),
     /** For a kill, or the final check when a raid is ended: waiting for the bot to read who is in voice. */

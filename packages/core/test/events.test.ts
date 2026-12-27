@@ -349,7 +349,7 @@ describe("events", () => {
       const ev = (await popMob(db, officer, guild, "Lord Ga'Duuz", true)).event!;
       await startEvent(db, ev.id, TZ);
       await recordTick(db, ev.id, 0, [A], 1);
-      if (retype) await db.update(events).set({ templateId: null }).where(eq(events.id, ev.id));
+      if (retype) await db.update(events).set({ templateId: null, singleAward: false }).where(eq(events.id, ev.id));
       const r = await controlRaid(db, officer, guild, ev.id, "end", new Date(ev.startAt.getTime() + 45 * 60_000));
       expect(r.final?.label ?? null).toBe(retype ? "Hour 1" : null);
     }

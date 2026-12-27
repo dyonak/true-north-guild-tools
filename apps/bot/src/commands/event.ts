@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type GuildMember } from "discord.js";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, changeEventType, checkpointLabel, controlRaid, EVENT_LIST_HOURS, eventForChannel, featureInTesting, getEvent, MAX_AMOUNT, MAX_MULTIPLIER, recordKill, sameBonus, setCheckBonus, suggestEventTypes, suggestMobs, upcomingList, UserError } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, changeEventType, checkpointLabel, controlRaid, EVENT_LIST_HOURS, eventForChannel, featureInTesting, getEvent, MAX_AMOUNT, MAX_MULTIPLIER, recordKill, recordNoKill, sameBonus, setCheckBonus, setSingleOutcome, suggestEventTypes, suggestMobs, upcomingList, UserError } from "@tn/core";
 import type { CheckBonus } from "@tn/db";
 import type { BotContext } from "../context";
 import { raidControlMessage } from "../events";
@@ -39,6 +39,7 @@ export const eventCommand = new SlashCommandBuilder()
       .setDescription("Record a kill at this event (people in voice now are credited); an event can have several")
       .addStringOption((o) => o.setName("mob").setDescription("The mob that died (default: the event's mob)").setAutocomplete(true)),
   )
+  .addSubcommand((s) => s.setName("nokill").setDescription("Officers: record a failed attempt at this event (people in voice now get the No Kill value)"))
   .addSubcommandGroup((g) =>
     g
       .setName("bonus")
@@ -189,6 +190,27 @@ export async function handleEvent(ctx: BotContext, interaction: ChatInputCommand
       flags: testing ? MessageFlags.Ephemeral : undefined,
       allowedMentions: { parse: [] },
     });
+    return;
+  }
+  if (sub === "kill" || sub === "nokill") {
+    // A single award raid has one award: the commands mark it, like its Kill and No Kill buttons.
+    if (ev.singleAward) {
+      const r = await ctx.run((db) => setSingleOutcome(db, actor, ctx.guild, ev, sub === "kill" ? "kill" : "no_kill"));
+      await interaction.reply({
+        content: r.changed
+          ? `${sub === "kill" ? "☠️" : "🚫"} **${ev.title}** was marked **${r.word}** by ${actor.name}${r.from ? ` (was ${r.from})` : ""}. Everyone on its attendance gets the ${r.word} award.${r.read ? " Reading who is in voice…" : ""}`
+          : `**${ev.title}** is already marked ${r.word}.`,
+        flags: r.changed ? undefined : MessageFlags.Ephemeral,
+        allowedMentions: { parse: [] },
+      });
+      await onChange?.(ev.id, r.read);
+      return;
+    }
+  }
+  if (sub === "nokill") {
+    const r = await ctx.run((db) => recordNoKill(db, actor, ctx.guild, ev));
+    await interaction.reply({ content: `🚫 ${checkpointLabel(r.tick)} recorded at **${ev.title}** by ${actor.name}. Reading who is in voice…`, allowedMentions: { parse: [] } });
+    await onChange?.(ev.id, true);
     return;
   }
   if (sub === "kill") {
