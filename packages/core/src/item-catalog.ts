@@ -4,7 +4,7 @@
  * their zones and who has won it, and the in-game chat link.
  */
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { eventLoot, events, items, members, mobItems, mobs, zones, type Tx } from "@tn/db";
+import { eventLoot, events, gearSetItems, itemAwards, items, members, mobItems, mobs, zones, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { saveItemInfo, type Item } from "./items";
@@ -314,4 +314,58 @@ export async function applyItemRescan(db: Tx, actor: Actor, itemId: number, page
     after: { stats: page.info.stats, gameLinkId: page.info.gameLinkId ?? item.gameLinkId },
   });
   return { item, stats: page.info.stats.length, droppers: linked.length, mobsAdded: added.length };
+}
+
+export interface ItemUsage {
+  /** Raid loot records naming this item (test events included). */
+  loot: number;
+  /** Gear set slots holding it. */
+  gearSlots: number;
+  /** Mobs listed as dropping it. */
+  droppers: number;
+}
+
+/** Where this guild uses an item: shown before a delete. */
+export async function itemUsage(db: Tx, itemId: number): Promise<ItemUsage> {
+  const count = sql<number>`count(*)::int`;
+  const [[loot], [gear], [drops]] = await Promise.all([
+    db.select({ n: count }).from(eventLoot).where(eq(eventLoot.itemId, itemId)),
+    db.select({ n: count }).from(gearSetItems).where(eq(gearSetItems.itemId, itemId)),
+    db.select({ n: count }).from(mobItems).where(eq(mobItems.itemId, itemId)),
+  ]);
+  return { loot: loot?.n ?? 0, gearSlots: gear?.n ?? 0, droppers: drops?.n ?? 0 };
+}
+
+/** What a delete does, in words, for the confirmation and the audit entry. */
+export function itemUsageText(u: ItemUsage): string {
+  const parts: string[] = [];
+  if (u.loot) parts.push(`${u.loot} raid loot record${u.loot === 1 ? "" : "s"} (kept, with the name and DKP unchanged)`);
+  if (u.gearSlots) parts.push(`${u.gearSlots} gear set slot${u.gearSlots === 1 ? "" : "s"} (emptied)`);
+  if (u.droppers) parts.push(`${u.droppers} mob drop link${u.droppers === 1 ? "" : "s"} (removed)`);
+  return parts.length ? `It is used in ${parts.join(", ")}.` : "It isn't used anywhere.";
+}
+
+/**
+ * Delete an item from the item list (Guild Leaders and Guild Admins). Raid
+ * loot records stay, by name, with their winners and DKP untouched; they just
+ * stop linking to an item page. Gear set slots holding it are emptied and its
+ * mob drop links go with it.
+ */
+export async function deleteItem(db: Tx, actor: Actor, itemId: number) {
+  if (!actor.access?.canManageSystem) throw new PermissionError("Only Guild Leaders and Guild Admins can delete items.");
+  const item = await getItem(db, itemId);
+  if (!item) throw new UserError("That item isn't on the item list.");
+  const usage = await itemUsage(db, item.id);
+  // Old-style award rows (not written any more) would block the delete.
+  await db.delete(itemAwards).where(eq(itemAwards.itemId, item.id));
+  await db.delete(items).where(eq(items.id, item.id));
+  await recordAudit(db, actor, {
+    type: "system",
+    action: "item.deleted",
+    summary: `${actor.name} deleted ${item.name} from the item list`,
+    entityType: "item",
+    entityId: item.id,
+    before: { name: item.name, wikiUrl: item.wikiUrl, gameLinkId: item.gameLinkId, stats: item.stats, usage },
+  });
+  return { item, usage };
 }

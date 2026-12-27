@@ -3,6 +3,7 @@
 import {
   applyItemRescan,
   chooseItemIcon,
+  deleteItem,
   fetchBucketRows,
   fetchIconFrom,
   fetchWikiItem,
@@ -106,4 +107,14 @@ export async function chooseItemIconAction(itemId: number, iconId: string): Prom
     return "Icon saved.";
   }, ["/"]);
   return state.error ? { error: state.error } : { ok: state.ok ?? "Icon saved." };
+}
+
+/** Delete (Guild Leaders and Guild Admins): take the item off the item list. */
+export async function deleteItemAction(itemId: number): Promise<{ error: string } | { ok: string }> {
+  const state = await runAction(async () => {
+    const v = await requireOfficer();
+    const r = await scoped((db) => deleteItem(db, v.actor, Number(itemId)));
+    return `Deleted ${r.item.name}.`;
+  }, ["/"]);
+  return state.error ? { error: state.error } : { ok: state.ok ?? "Deleted." };
 }
