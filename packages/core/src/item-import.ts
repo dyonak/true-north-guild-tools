@@ -7,7 +7,7 @@
  * (general mobs when new) and their zones.
  */
 import { desc, eq, isNull, sql } from "drizzle-orm";
-import { itemImports, items, type Tx } from "@tn/db";
+import { itemIcons, itemImports, items, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { saveItemInfo } from "./items";
@@ -28,12 +28,14 @@ export const MAX_IMPORT_FAILURES = 6;
 export const ITEM_FIELDS = [
   "page_name", "item_link_id", "slot", "class", "race", "magic", "lore", "unique", "nodrop", "norent", "nozone",
   "ac", "hp", "mana", "str", "sta", "agi", "dex", "int", "wis", "cha",
-  "mr", "fr", "cr", "pr", "dr", "haste", "hp_regen", "mana_regen", "dmg", "delay",
+  "mr", "fr", "cr", "pr", "dr", "cor", "er", "hr", "icon_id", "haste", "hp_regen", "mana_regen", "dmg", "delay",
   "effect", "weight", "size",
 ] as const;
 export const DROP_FIELDS = ["page_name", "item_drop_mobs", "item_drop_zones"] as const;
 /** Fields for the pass that only fills in in-game link IDs. */
 export const LINK_FIELDS = ["page_name", "item_link_id"] as const;
+/** Fields for the pass that fills in icon names and the resistances earlier imports didn't read. */
+export const ICON_FIELDS = ["page_name", "icon_id", "cor", "er", "hr"] as const;
 
 export type BucketRow = Record<string, unknown>;
 
@@ -54,7 +56,7 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v !=
 const STAT_LABELS: [string, string][] = [
   ["ac", "AC"], ["hp", "HP"], ["mana", "Mana"], ["str", "STR"], ["sta", "STA"], ["agi", "AGI"], ["dex", "DEX"],
   ["wis", "WIS"], ["int", "INT"], ["cha", "CHA"], ["mr", "SV Magic"], ["fr", "SV Fire"], ["cr", "SV Cold"],
-  ["pr", "SV Poison"], ["dr", "SV Disease"], ["hp_regen", "HP Regen"], ["mana_regen", "Mana Regen"],
+  ["pr", "SV Poison"], ["dr", "SV Disease"], ["cor", "SV Corruption"], ["er", "SV Electric"], ["hr", "SV Holy"], ["hp_regen", "HP Regen"], ["mana_regen", "Mana Regen"],
 ];
 
 /** One row of the wiki's item database as the stats we keep (the same shape as reading an item page). */
@@ -82,8 +84,22 @@ export function itemInfoFromRow(row: BucketRow): ItemInfo {
   const races = list(row.race);
   if (races.length) stats.push({ label: "Race", value: races.join(" ") });
   const link = typeof row.item_link_id === "string" && /^[0-9a-f]{24}$/i.test(row.item_link_id.trim()) ? row.item_link_id.trim().toLowerCase() : null;
-  return { slot: slot || null, flags, stats, usableClasses: classes, gameLinkId: link };
+  const icon = iconIdFromRow(row);
+  return { slot: slot || null, flags, stats, usableClasses: classes, gameLinkId: link, ...(icon ? { iconId: icon } : {}) };
 }
+
+/** The wiki's name for an item's icon picture: a file name without its ending, e.g. Itemicon0023AB. */
+export function iconIdFromRow(row: BucketRow): string | null {
+  const id = typeof row.icon_id === "string" ? row.icon_id.trim() : "";
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(id) ? id : null;
+}
+
+/** The resistances the first imports didn't read, as stats. */
+const LATE_RESISTS: [string, string, RegExp][] = [
+  ["cor", "SV Corruption", /^(cor|corr|sv ?corr(uption)?)$/i],
+  ["er", "SV Electric", /^(er|sv ?elec(tric(ity)?)?)$/i],
+  ["hr", "SV Holy", /^(hr|sv ?holy)$/i],
+];
 
 /**
  * Who drops an item, from the wiki's item information. The wiki lists mobs and
@@ -118,13 +134,14 @@ export async function currentItemImport(db: Tx): Promise<ItemImport | undefined>
  * run again. mode "links" only fills in items' in-game link IDs (one quick
  * pass over the item list, no stats or drops).
  */
-export async function startItemImport(db: Tx, actor: Actor, mode: "all" | "links" = "all") {
-  requireOfficer(actor);
+export async function startItemImport(db: Tx, actor: Actor, mode: "all" | "links" | "icons" = "all") {
+  // The icon pass also starts by itself (a system actor) once gear sets are switched on.
+  if (!(mode === "icons" && actor.source === "system")) requireOfficer(actor);
   const running = await currentItemImport(db);
   if (running && !running.doneAt) throw new UserError("The item import is already running.");
   const [row] = await db
     .insert(itemImports)
-    .values({ startedBy: actor.discordId, startedByName: actor.name, phase: mode === "links" ? "links" : "items" })
+    .values({ startedBy: actor.discordId, startedByName: actor.name, phase: mode === "all" ? "items" : mode })
     .returning();
   await recordAudit(db, actor, {
     type: "system",
@@ -132,7 +149,9 @@ export async function startItemImport(db: Tx, actor: Actor, mode: "all" | "links
     summary:
       mode === "links"
         ? `${actor.name} started filling in item game links from the Miraheze wiki`
-        : `${actor.name} started importing the item list from the Miraheze wiki`,
+        : mode === "icons"
+          ? `${actor.name} started filling in item icons from the Miraheze wiki`
+          : `${actor.name} started importing the item list from the Miraheze wiki`,
     entityType: "item_import",
     entityId: row!.id,
   });
@@ -166,8 +185,8 @@ async function findItem(db: Tx, name: string) {
 
 async function finish(db: Tx, job: ItemImport, patch: Partial<typeof itemImports.$inferInsert>) {
   const done = { ...job, ...patch };
-  // A links-only pass keeps its phase so its result can be told apart (done_at marks it finished).
-  await db.update(itemImports).set({ ...patch, phase: job.phase === "links" ? "links" : "done", doneAt: new Date() }).where(eq(itemImports.id, job.id));
+  // A links-only or icons-only pass keeps its phase so its result can be told apart (done_at marks it finished).
+  await db.update(itemImports).set({ ...patch, phase: job.phase === "links" || job.phase === "icons" ? job.phase : "done", doneAt: new Date() }).where(eq(itemImports.id, job.id));
   const actor: Actor = { discordId: job.startedBy, name: job.startedByName ?? "System", source: "system", access: null };
   await recordAudit(db, actor, {
     type: "system",
@@ -175,7 +194,9 @@ async function finish(db: Tx, job: ItemImport, patch: Partial<typeof itemImports
     summary:
       job.phase === "links"
         ? `Filling in item game links from the Miraheze wiki finished: ${done.itemsRead} items read, ${done.itemsAdded} game link${done.itemsAdded === 1 ? "" : "s"} added`
-        : `Item import from the Miraheze wiki finished: ${done.itemsRead} items read, ${done.itemsAdded} new, ${done.mobsAdded} new general mob${done.mobsAdded === 1 ? "" : "s"}`,
+        : job.phase === "icons"
+          ? `Filling in item icons from the Miraheze wiki finished: ${done.itemsRead} items read, ${done.itemsAdded} given an icon`
+          : `Item import from the Miraheze wiki finished: ${done.itemsRead} items read, ${done.itemsAdded} new, ${done.mobsAdded} new general mob${done.mobsAdded === 1 ? "" : "s"}`,
     entityType: "item_import",
     entityId: job.id,
   });
@@ -235,6 +256,34 @@ export async function applyImportPage(db: Tx, job: ItemImport, rows: BucketRow[]
     await db.update(itemImports).set({ ...patch, nextAt: next }).where(eq(itemImports.id, job.id));
     return;
   }
+  if (job.phase === "icons") {
+    let filled = 0;
+    for (const row of rows) {
+      const name = String(row.page_name ?? "").trim().replace(/\s+/g, " ");
+      if (!name) continue;
+      const item = await findItem(db, name);
+      if (!item) continue;
+      const iconId = iconIdFromRow(row);
+      const stats: ItemStat[] = Array.isArray(item.stats) ? [...(item.stats as ItemStat[])] : [];
+      let added = false;
+      for (const [key, label, known] of LATE_RESISTS) {
+        const n = num(row[key]);
+        if (n === null || stats.some((s) => known.test(s.label.trim()))) continue;
+        stats.push({ label, value: `${n > 0 ? "+" : ""}${n}` });
+        added = true;
+      }
+      const newIcon = !!iconId && iconId !== item.iconId;
+      if (newIcon) filled++;
+      if (iconId) await db.insert(itemIcons).values({ iconId }).onConflictDoNothing();
+      if (newIcon || added) {
+        await db.update(items).set({ ...(newIcon ? { iconId } : {}), ...(added ? { stats } : {}), updatedAt: new Date() }).where(eq(items.id, item.id));
+      }
+    }
+    const patch = { itemsRead: job.itemsRead + rows.length, itemsAdded: job.itemsAdded + filled, offset: job.offset + rows.length, failures: 0, lastError: null };
+    if (rows.length < IMPORT_PAGE_SIZE) return finish(db, job, patch);
+    await db.update(itemImports).set({ ...patch, nextAt: next }).where(eq(itemImports.id, job.id));
+    return;
+  }
   if (job.phase === "drops") {
     let mobsAdded = 0;
     for (const row of rows) {
@@ -268,6 +317,7 @@ export async function failImportPage(db: Tx, job: ItemImport, error: string) {
 /** The request for an import's next page: which bucket and fields, from where. */
 export function nextImportQuery(job: ItemImport) {
   if (job.phase === "links") return bucketQuery("items", LINK_FIELDS, job.offset);
+  if (job.phase === "icons") return bucketQuery("items", ICON_FIELDS, job.offset);
   return job.phase === "items" ? bucketQuery("items", ITEM_FIELDS, job.offset) : bucketQuery("itemsinformation", DROP_FIELDS, job.offset);
 }
 
@@ -275,4 +325,17 @@ export function nextImportQuery(job: ItemImport) {
 export async function gameLinkCounts(db: Tx) {
   const [row] = await db.select({ total: sql<number>`count(*)::int`, linked: sql<number>`count(${items.gameLinkId})::int` }).from(items);
   return row ?? { total: 0, linked: 0 };
+}
+
+/** How many items have an icon name, and how many of the icon pictures have been fetched, for the import panel. */
+export async function iconCounts(db: Tx) {
+  const [row] = await db.select({ total: sql<number>`count(*)::int`, named: sql<number>`count(${items.iconId})::int` }).from(items);
+  const [pics] = await db.select({ total: sql<number>`count(*)::int`, fetched: sql<number>`count(${itemIcons.data})::int` }).from(itemIcons);
+  return { items: row?.total ?? 0, named: row?.named ?? 0, icons: pics?.total ?? 0, fetched: pics?.fetched ?? 0 };
+}
+
+/** Whether the icon pass has ever been started (it runs once by itself when gear sets are switched on). */
+export async function iconImportStarted(db: Tx) {
+  const [row] = await db.select({ id: itemImports.id }).from(itemImports).where(eq(itemImports.phase, "icons")).limit(1);
+  return !!row;
 }

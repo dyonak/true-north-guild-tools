@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./decay-math": "./src/dkp-decay-math.ts"
+    "./decay-math": "./src/dkp-decay-math.ts",
+    "./gear-math": "./src/gear-math.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."

@@ -1,5 +1,5 @@
 import { asc, eq, inArray, sql } from "drizzle-orm";
-import { items, mobItems, type Tx } from "@tn/db";
+import { itemIcons, items, mobItems, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { fetchItemInfo, type ItemInfo, type ItemStat, type LootItem } from "./wiki-loot";
@@ -78,6 +78,7 @@ export async function saveItemInfo(db: Tx, id: number, result: { info: ItemInfo 
     return;
   }
   const { info } = result;
+  if (info.iconId) await db.insert(itemIcons).values({ iconId: info.iconId }).onConflictDoNothing();
   await db
     .update(items)
     .set({
@@ -86,6 +87,7 @@ export async function saveItemInfo(db: Tx, id: number, result: { info: ItemInfo 
       stats: info.stats,
       usableClasses: info.usableClasses,
       ...(info.gameLinkId ? { gameLinkId: info.gameLinkId } : {}),
+      ...(info.iconId ? { iconId: info.iconId } : {}),
       statsFetchedAt: new Date(),
       statsError: null,
       updatedAt: new Date(),

@@ -3,8 +3,14 @@ import {
   applyImportPage,
   applyItemScrape,
   dueItemImport,
+  failIcon,
   failImportPage,
   fetchBucketRows,
+  fetchIconFile,
+  nextIconToFetch,
+  saveIcon,
+  startIconImportOnce,
+  ICON_GAP_MS,
   nextImportQuery,
   applyZoneScrape,
   failScrape,
@@ -42,6 +48,9 @@ const HISTORY_GAP_MS = 2_500;
 const HISTORY_BACKOFF_MS = 60_000;
 /** Longest one pass keeps working before it hands back (passes run every SCRAPE_TICK_MS). */
 const PASS_BUDGET_MS = 20_000;
+
+/** When the last icon picture was fetched, for the whole bot process (icons are shared by every guild). */
+let lastIconAt = 0;
 
 let wikiChain: Promise<unknown> = Promise.resolve();
 let lastWikiAt = 0;
@@ -119,6 +128,7 @@ export class ScrapeRunner {
   private stopping = false;
   private zonesQueued = false;
   private warnedIntent = false;
+  private iconsStarted = false;
 
   constructor(
     private readonly ctx: BotContext,
@@ -145,6 +155,7 @@ export class ScrapeRunner {
     if (this.busy || this.stopping) return;
     const run = (async () => {
       // The one-time item import runs whenever an officer started it, whatever the item link setting.
+      await this.iconStep();
       await this.importStep();
       if (!this.enabled || this.stopping) return;
       const started = Date.now();
@@ -182,13 +193,42 @@ export class ScrapeRunner {
       try {
         const rows = await wikiSlot(() => fetchBucketRows(nextImportQuery(job)));
         await this.ctx.run((db) => applyImportPage(db, job, rows));
-        if ((job.phase === "drops" || job.phase === "links") && rows.length < 50) log.info(`[${this.ctx.guild.slug}] Item import from the Miraheze wiki finished (${job.phase})`);
+        if ((job.phase === "drops" || job.phase === "links" || job.phase === "icons") && rows.length < 50) log.info(`[${this.ctx.guild.slug}] Item import from the Miraheze wiki finished (${job.phase})`);
       } catch (err) {
         log.warn(`[${this.ctx.guild.slug}] item import request failed: ${(err as Error).message}`);
         await this.ctx.run((db) => failImportPage(db, job, errorText(err)));
         return;
       }
       await sleep(IMPORT_GAP_MS);
+    }
+  }
+
+  /**
+   * Item icons for gear sets, once that feature is on for anyone: the first
+   * time, start the pass that reads every item's icon name; after that fetch
+   * one icon picture per pass, ICON_GAP_MS apart at the least, until all are in.
+   */
+  private async iconStep() {
+    if (this.stopping || this.ctx.guild.settings.features.gearSets === "off") return;
+    try {
+      if (!this.iconsStarted) {
+        if (await this.ctx.run((db) => startIconImportOnce(db))) log.info(`[${this.ctx.guild.slug}] Reading item icon names from the Miraheze wiki for gear sets`);
+        this.iconsStarted = true;
+      }
+      if (Date.now() - lastIconAt < ICON_GAP_MS) return;
+      const iconId = await this.ctx.run((db) => nextIconToFetch(db));
+      if (!iconId) return;
+      lastIconAt = Date.now();
+      try {
+        const file = await wikiSlot(() => fetchIconFile(iconId));
+        await this.ctx.run((db) => saveIcon(db, iconId, file));
+      } catch (err) {
+        await this.ctx.run((db) => failIcon(db, iconId, errorText(err)));
+      } finally {
+        lastIconAt = Date.now();
+      }
+    } catch (err) {
+      log.warn(`[${this.ctx.guild.slug}] item icon step failed: ${(err as Error).message}`);
     }
   }
 

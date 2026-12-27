@@ -41,9 +41,9 @@ const rolesSchema = z
 
 /** Who can use a feature that is still being rolled out. */
 /** Rollout levels for a feature switch, narrowest first. */
-export const FEATURE_LEVELS = ["off", "admins", "officers", "everyone"] as const;
+export const FEATURE_LEVELS = ["off", "admins", "leaders", "officers", "everyone"] as const;
 export type FeatureLevel = (typeof FEATURE_LEVELS)[number];
-export const FEATURES = ["events", "itemScraping", "items", "dkp", "timers"] as const;
+export const FEATURES = ["events", "itemScraping", "items", "dkp", "timers", "gearSets"] as const;
 export type Feature = (typeof FEATURES)[number];
 
 const featuresSchema = z
@@ -57,6 +57,8 @@ const featuresSchema = z
     dkp: z.enum(FEATURE_LEVELS).default("off"),
     /** Mob timers: Timers on the Schedule tab, the timers channel board, and /track. */
     timers: z.enum(FEATURE_LEVELS).default("off"),
+    /** Gear sets on characters. Starts with Guild Leaders and Guild Admins, so it stays out of the guild's view until it's opened up. */
+    gearSets: z.enum(FEATURE_LEVELS).default("leaders"),
   })
   .prefault({});
 

@@ -278,6 +278,8 @@ export interface ItemInfo {
   usableClasses: string[];
   /** The in-game link ID, when the page gives one. */
   gameLinkId?: string | null;
+  /** The wiki's name for the item's icon picture, when the source gives one. */
+  iconId?: string | null;
 }
 
 /** Text pieces between tags, with React's <!-- --> separators removed and "Label:" joined to its value. */

@@ -12,6 +12,7 @@ export function featureEnabled(settings: Pick<GuildSettings, "features">, featur
   if (!access) return false;
   // Guild Admins and Guild Leaders have officer rights, so they're in every level above Off.
   if (level === "officers") return access.isOfficer || access.isGuildAdmin || access.isSuperAdmin;
+  if (level === "leaders") return access.canManageSystem;
   if (level === "admins") return access.isGuildAdmin || access.isSuperAdmin;
   return false;
 }
@@ -19,12 +20,13 @@ export function featureEnabled(settings: Pick<GuildSettings, "features">, featur
 /** Before Everyone, a feature is still being tested: its Discord parts stay out of public view. */
 export function featureInTesting(settings: Pick<GuildSettings, "features">, feature: Feature): boolean {
   const level = settings.features[feature] ?? "off";
-  return level === "admins" || level === "officers";
+  return level === "admins" || level === "leaders" || level === "officers";
 }
 
 export const FEATURE_LEVEL_LABEL: Record<FeatureLevel, string> = {
   off: "Off",
   admins: "Guild Admins only",
+  leaders: "Guild Leaders and Guild Admins",
   officers: "Officers",
   everyone: "Everyone",
 };

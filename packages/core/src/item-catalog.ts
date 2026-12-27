@@ -57,6 +57,16 @@ function toCodes(values: string[], table: [string, string][]): string[] | "all" 
   return [...out];
 }
 
+/** A class or race name from the guild's own lists as the wikis' code ("Shadow Knight" → SHD), or null when it isn't one of the game's. */
+export function gameClassCode(name: string | null | undefined): string | null {
+  const codes = name ? toCodes([name], GAME_CLASSES) : [];
+  return codes !== "all" && codes.length === 1 ? codes[0]! : null;
+}
+export function gameRaceCode(name: string | null | undefined): string | null {
+  const codes = name ? toCodes([name], GAME_RACES) : [];
+  return codes !== "all" && codes.length === 1 ? codes[0]! : null;
+}
+
 /** Who can use an item: class codes, "all", or [] when the wiki didn't say. */
 export function itemClassCodes(item: Pick<Item, "usableClasses" | "stats">): string[] | "all" {
   const fromList = item.usableClasses ?? [];

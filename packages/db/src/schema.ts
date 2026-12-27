@@ -571,7 +571,8 @@ export const itemImports = pgTable("item_imports", {
   id: serial("id").primaryKey(),
   guildId: guildId(),
   /** "links" = a pass that only fills in items' in-game link IDs. */
-  phase: text("phase").$type<"items" | "drops" | "links" | "done">().notNull().default("items"),
+  /** "icons" = a pass that fills in items' icon names and the resistances earlier imports didn't read. */
+  phase: text("phase").$type<"items" | "drops" | "links" | "icons" | "done">().notNull().default("items"),
   offset: integer("offset").notNull().default(0),
   nextAt: ts("next_at").notNull().defaultNow(),
   itemsRead: integer("items_read").notNull().default(0),
@@ -967,12 +968,80 @@ export const items = pgTable("items", {
    * by an officer. The game's chat link is <a href="item|ID">[Name]</a>.
    */
   gameLinkId: text("game_link_id"),
+  /** The wiki's name for the item's icon picture (many items share one), e.g. Itemicon0023AB. The picture itself is in item_icons. */
+  iconId: text("icon_id"),
   /** When stats were last read from the wiki, and why the last read failed. */
   statsFetchedAt: ts("stats_fetched_at"),
   statsError: text("stats_error"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
+
+/**
+ * Item icon pictures, read from the wiki a few at a time. Shared by all guilds
+ * (no guild_id), like items. A row without data is one still to fetch, or one
+ * the wiki didn't have (error says why).
+ */
+export const itemIcons = pgTable("item_icons", {
+  iconId: text("icon_id").primaryKey(),
+  contentType: text("content_type"),
+  /** Base64 image data (a few KB). */
+  data: text("data"),
+  attempts: integer("attempts").notNull().default(0),
+  error: text("error"),
+  /** Not tried again before this time. */
+  nextAt: ts("next_at").notNull().defaultNow(),
+  fetchedAt: ts("fetched_at"),
+  createdAt: createdAt(),
+});
+
+/** The slots of a gear set, as the game's inventory window lays them out. */
+export const GEAR_SLOTS = [
+  "ear1", "neck", "head", "face", "ear2",
+  "chest", "shirt", "wrist1", "waist", "finger1", "legs",
+  "back", "shoulders", "wrist2", "hands", "finger2", "feet",
+  "primary", "secondary", "range", "ammo",
+] as const;
+export type GearSlot = (typeof GEAR_SLOTS)[number];
+
+/**
+ * A character's named gear sets. Every character has a default set, which has
+ * no row until someone first edits it (isDefault rows are made then).
+ */
+export const gearSets = pgTable(
+  "gear_sets",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    characterId: integer("character_id")
+      .notNull()
+      .references(() => characters.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("gear_sets_name_uq").on(t.characterId, sql`lower(${t.name})`),
+    uniqueIndex("gear_sets_default_uq").on(t.characterId).where(sql`${t.isDefault}`),
+  ],
+);
+
+export const gearSetItems = pgTable(
+  "gear_set_items",
+  {
+    guildId: guildId(),
+    gearSetId: integer("gear_set_id")
+      .notNull()
+      .references(() => gearSets.id, { onDelete: "cascade" }),
+    slot: text("slot").$type<GearSlot>().notNull(),
+    itemId: integer("item_id")
+      .notNull()
+      .references(() => items.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.gearSetId, t.slot] }), index("gear_set_items_item_idx").on(t.itemId)],
+);
 
 export const itemAwards = pgTable(
   "item_awards",
@@ -1127,4 +1196,6 @@ export const GUILD_TABLES = [
   "payout_types",
   "event_type_payouts",
   "mob_payout_values",
+  "gear_sets",
+  "gear_set_items",
 ] as const;

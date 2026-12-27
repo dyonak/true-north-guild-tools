@@ -253,6 +253,13 @@
       "when": 1798045628610,
       "tag": "0035_dkp_decay",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798328638505,
+      "tag": "0036_gear_sets",
+      "breakpoints": true
     }
   ]
 }
