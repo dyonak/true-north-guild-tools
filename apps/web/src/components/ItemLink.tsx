@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Item, ItemStat } from "@tn/core";
 
 const HEAD = /^(slot|slots|required level)$/i;
@@ -21,7 +22,7 @@ export type CardItem = Pick<Item, "name" | "flags" | "stats"> & Partial<Pick<Ite
  * The item card: name, flags, then its stats grouped the way the wikis list
  * them. A hover card by default; "panel" shows it in place, larger (item pages).
  */
-export function ItemCard({ item, variant = "hover" }: { item: CardItem; variant?: "hover" | "panel" }) {
+export function ItemCard({ item, variant = "hover", icon }: { item: CardItem; variant?: "hover" | "panel"; /** The item's icon, shown in the panel's upper right. */ icon?: ReactNode }) {
   const head = item.stats.filter((s) => HEAD.test(s.label));
   const attrs = item.stats.filter((s) => ATTR.test(s.value) && !HEAD.test(s.label));
   const meta = item.stats.filter((s) => META.test(s.label));
@@ -31,6 +32,7 @@ export function ItemCard({ item, variant = "hover" }: { item: CardItem; variant?
   const race = tail.find((s) => /^race/i.test(s.label))?.value;
   return (
     <span className={variant === "panel" ? "item-card panel-card" : "item-card"} role={variant === "panel" ? undefined : "tooltip"}>
+      {icon ? <span className="ic-icon">{icon}</span> : null}
       <span className="ic-name">{item.name}</span>
       {item.flags?.length ? (
         <span className="ic-flags">

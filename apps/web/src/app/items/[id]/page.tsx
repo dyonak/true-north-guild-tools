@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { dkpVisible, formatDate, gameLink, getItem, itemDrops, itemSiteLinks, itemWins } from "@tn/core";
+import { dkpVisible, formatDate, gameLink, getItem, getItemIcon, itemDrops, itemSiteLinks, itemWins } from "@tn/core";
 import { CopyGameLink } from "@/components/CopyGameLink";
 import { ItemCard } from "@/components/ItemLink";
 import { RaidIcon } from "@/components/RaidIcon";
@@ -14,6 +14,7 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
   const item = await scoped((db) => getItem(db, Number(id)));
   if (!item) notFound();
   const drops = await scoped((db) => itemDrops(db, item));
+  const hasIcon = !!item.iconId && !!(await scoped((db) => getItemIcon(db, item.iconId!)));
   const wins = await scoped((db) => itemWins(db, item.id));
   const showCost = dkpVisible(viewer.guild, viewer.access);
   const link = item.gameLinkId ? gameLink(item.name, item.gameLinkId) : null;
@@ -34,7 +35,20 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
       </div>
 
       <div className="item-grid">
-        <ItemCard item={item} variant="panel" />
+        <ItemCard
+          item={item}
+          variant="panel"
+          icon={
+            hasIcon ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={`/api/item-icon/${encodeURIComponent(item.iconId!)}?v=${item.updatedAt.getTime()}`} alt="" width={64} height={64} />
+            ) : (
+              <span className="gear-noicon" style={{ width: 64, height: 64, fontSize: 38 }} title="No icon yet" aria-hidden>
+                ?
+              </span>
+            )
+          }
+        />
         <div className="item-side">
           <div className="panel">
             <h2 style={{ marginTop: 0 }}>Drops from</h2>
