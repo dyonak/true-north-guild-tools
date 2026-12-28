@@ -1117,6 +1117,8 @@ export const gearSetItems = pgTable(
     itemId: integer("item_id")
       .notNull()
       .references(() => items.id, { onDelete: "cascade" }),
+    /** The enchant on this item, as core's gear-math names it ("exceptional-wis"). Cleared when the slot's item changes. */
+    enchant: text("enchant"),
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.gearSetId, t.slot] }), index("gear_set_items_item_idx").on(t.itemId)],

@@ -1,0 +1,1 @@
+ALTER TABLE "gear_set_items" ADD COLUMN "enchant" text;

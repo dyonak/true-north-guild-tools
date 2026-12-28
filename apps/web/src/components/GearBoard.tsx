@@ -2,9 +2,20 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GEAR_LAYOUT, GEAR_SLOT_INFO, GEAR_STAT_GROUPS, gearTotals, type GearItem, type GearSlotKey } from "@tn/core/gear-math";
+import {
+  GEAR_LAYOUT,
+  GEAR_SLOT_INFO,
+  GEAR_STAT_GROUPS,
+  gearEnchant,
+  gearEnchantsFor,
+  gearSlotTotals,
+  type GearEnchant,
+  type GearItem,
+  type GearSlotKey,
+  type GearStatKey,
+} from "@tn/core/gear-math";
 import { ItemCard } from "@/components/ItemLink";
-import { setGearSlotAction } from "@/lib/gear-actions";
+import { setGearEnchantAction, setGearSlotAction } from "@/lib/gear-actions";
 
 type Slots = Partial<Record<GearSlotKey, GearItem>>;
 
@@ -21,16 +32,51 @@ function Icon({ item, size }: { item: GearItem; size: number }) {
   return <img src={`/api/item-icon/${encodeURIComponent(item.icon)}`} alt="" width={size} height={size} loading="lazy" />;
 }
 
-function Slot({ slot, item, onOpen, active }: { slot: GearSlotKey; item: GearItem | undefined; onOpen: (slot: GearSlotKey) => void; active: boolean }) {
+function Slot({
+  slot,
+  item,
+  onOpen,
+  active,
+  canEdit,
+  busy,
+  onEnchant,
+}: {
+  slot: GearSlotKey;
+  item: GearItem | undefined;
+  onOpen: (slot: GearSlotKey) => void;
+  active: boolean;
+  canEdit: boolean;
+  busy: boolean;
+  /** Add Enchant (opens the list) or Remove Enchant, whichever the item's state calls for. */
+  onEnchant: (slot: GearSlotKey, remove: boolean) => void;
+}) {
   const label = GEAR_SLOT_INFO[slot].label;
+  const enchant = gearEnchant(slot, item?.enchant);
+  const enchantable = gearEnchantsFor(slot).length > 0;
   return (
-    <div className={`gear-slot${item ? " filled" : ""}${active ? " active" : ""}`} data-slot={slot}>
-      <button type="button" className="gear-slot-box" onClick={() => onOpen(slot)} aria-label={item ? `${label}: ${item.name}` : `${label}: empty`}>
+    <div className={`gear-slot${item ? " filled" : ""}${active ? " active" : ""}${enchant ? " enchanted" : ""}`} data-slot={slot}>
+      <button
+        type="button"
+        className="gear-slot-box"
+        onClick={() => onOpen(slot)}
+        aria-label={item ? `${label}: ${item.name}${enchant ? `, enchanted with ${enchant.label}` : ""}` : `${label}: empty`}
+      >
         {item ? <Icon item={item} size={44} /> : null}
+        {enchant ? (
+          <span className="gear-enchant-mark" aria-hidden>
+            ✦
+          </span>
+        ) : null}
       </button>
       <span className="gear-slot-label">{label}</span>
+      {/* Pointing at (or tabbing to) a filled slot offers its enchant, on the side away from the stats card. */}
+      {item && canEdit && enchantable ? (
+        <button type="button" className="gear-enchant-menu" disabled={busy} onClick={() => onEnchant(slot, Boolean(enchant))}>
+          {enchant ? "Remove Enchant" : "Add Enchant"}
+        </button>
+      ) : null}
       {/* Hovering (or tabbing to) a filled slot shows the item's stats card, as item names do elsewhere. */}
-      {item ? <ItemCard item={item} /> : null}
+      {item ? <ItemCard item={item} enchant={enchant?.label} /> : null}
     </div>
   );
 }
@@ -58,6 +104,7 @@ export function GearBoard({
   scrapeOn,
   character,
   filterNote,
+  defaultTotals = null,
 }: {
   characterId: number;
   /** Null while the Default set has never been edited. */
@@ -70,13 +117,48 @@ export function GearBoard({
   character: { name: string; className: string | null; raceName: string | null; level: number | null };
   /** "Human Fighter": who the picker's list is filtered for, when we know the game's class or race. */
   filterNote: string | null;
+  /** What the character's Default set adds, for sets other than the Default: turns on the "Relative to Default" tab. */
+  defaultTotals?: Record<GearStatKey, number> | null;
 }) {
   const [slots, setSlots] = useState<Slots>(initial);
   const [setId, setSetId] = useState(initialSetId);
   const [open, setOpen] = useState<GearSlotKey | null>(null);
-  const totals = useMemo(() => gearTotals(Object.values(slots).map((i) => i?.n)), [slots]);
+  const [enchanting, setEnchanting] = useState<GearSlotKey | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"added" | "change">("added");
+  const added = useMemo(() => gearSlotTotals(slots), [slots]);
+  // "Relative to Default": this set's numbers less the Default set's, stat by stat.
+  const totals = useMemo(() => {
+    if (tab !== "change" || !defaultTotals) return added;
+    return Object.fromEntries(Object.entries(added).map(([k, v]) => [k, v - (defaultTotals[k as GearStatKey] ?? 0)])) as typeof added;
+  }, [added, defaultTotals, tab]);
 
-  const slot = (k: GearSlotKey) => <Slot key={k} slot={k} item={slots[k]} onOpen={setOpen} active={open === k} />;
+  const withEnchant = (k: GearSlotKey, enchant: string | null) => setSlots((s) => (s[k] ? { ...s, [k]: { ...s[k]!, enchant } } : s));
+
+  async function saveEnchant(k: GearSlotKey, enchant: string | null) {
+    if (busy) return false;
+    setBusy(true);
+    setError(null);
+    const r = await setGearEnchantAction({ characterId, setId, slot: k, enchant });
+    setBusy(false);
+    if ("error" in r) {
+      setError(r.error);
+      return false;
+    }
+    withEnchant(k, r.enchant);
+    return true;
+  }
+
+  function onEnchant(k: GearSlotKey, remove: boolean) {
+    if (remove) void saveEnchant(k, null);
+    else {
+      setOpen(null);
+      setEnchanting(k);
+    }
+  }
+
+  const slot = (k: GearSlotKey) => <Slot key={k} slot={k} item={slots[k]} onOpen={setOpen} active={open === k || enchanting === k} canEdit={canEdit} busy={busy} onEnchant={onEnchant} />;
 
   const [attrsLeft, attrsRight] = [GEAR_STAT_GROUPS.attributes.slice(0, 4), GEAR_STAT_GROUPS.attributes.slice(4)];
 
@@ -90,7 +172,18 @@ export function GearBoard({
             <strong>{character.name}</strong>
             <span className="muted small">{[character.level ? `Level ${character.level}` : "Level ?", character.raceName, character.className].filter(Boolean).join(" · ")}</span>
           </div>
-          <h2>Added Stats</h2>
+          {defaultTotals ? (
+            <div className="gear-tabs" role="tablist" aria-label="What the numbers show">
+              <button type="button" role="tab" aria-selected={tab === "added"} className={tab === "added" ? "on" : undefined} onClick={() => setTab("added")}>
+                Added Stats
+              </button>
+              <button type="button" role="tab" aria-selected={tab === "change"} className={tab === "change" ? "on" : undefined} onClick={() => setTab("change")}>
+                Relative to Default
+              </button>
+            </div>
+          ) : (
+            <h2>Added Stats</h2>
+          )}
           <div className="gear-stats core">
             {GEAR_STAT_GROUPS.core.map((d) => (
               <Stat key={d.key} label={d.label} value={totals[d.key]} />
@@ -127,7 +220,8 @@ export function GearBoard({
         <div className="gear-col right">{GEAR_LAYOUT.right.map(slot)}</div>
         <div className="gear-row bottom">{GEAR_LAYOUT.bottom.map(slot)}</div>
       </div>
-      {canEdit ? <p className="muted small gear-hint">Click a slot to add or change its item.</p> : null}
+      {canEdit ? <p className="muted small gear-hint">Click a slot to add or change its item. Point at an item to add or remove its enchant.</p> : null}
+      {error ? <p className="msg error">{error}</p> : null}
 
       {open ? (
         <SlotDialog
@@ -140,11 +234,14 @@ export function GearBoard({
           characterId={characterId}
           setId={setId}
           filterNote={filterNote}
+          onEnchant={onEnchant}
+          enchantBusy={busy}
           onClose={() => setOpen(null)}
           onSaved={(newSetId, item) => {
             setSetId(newSetId);
             setSlots((s) => {
               const next = { ...s };
+              // The server keeps the enchant when the same item is picked again, and drops it for another item.
               if (item) next[open] = item;
               else delete next[open];
               return next;
@@ -153,7 +250,79 @@ export function GearBoard({
           }}
         />
       ) : null}
+      {enchanting && slots[enchanting] ? (
+        <EnchantDialog
+          key={`enchant-${enchanting}`}
+          slot={enchanting}
+          item={slots[enchanting]!}
+          busy={busy}
+          error={error}
+          onClose={() => {
+            setEnchanting(null);
+            setError(null);
+          }}
+          onPick={async (e) => {
+            if (await saveEnchant(enchanting, e.id)) setEnchanting(null);
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** The enchants an item in this slot can take: type to narrow the list, click one to put it on. */
+function EnchantDialog({ slot, item, busy, error, onClose, onPick }: { slot: GearSlotKey; item: GearItem; busy: boolean; error: string | null; onClose: () => void; onPick: (e: GearEnchant) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [q, setQ] = useState("");
+  const all = useMemo(() => gearEnchantsFor(slot), [slot]);
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = all.filter((e) => words.every((w) => e.label.toLowerCase().includes(w)));
+
+  useEffect(() => dialog.current?.showModal(), []);
+
+  return (
+    <dialog ref={dialog} className="modal gear-dialog gear-enchant-dialog" onClose={onClose}>
+      <h3 style={{ marginTop: 0 }}>Add Enchant</h3>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        {item.name} · {GEAR_SLOT_INFO[slot].label}
+      </p>
+      <input
+        className="gear-search"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          // Enter takes the only match left, so typing "wis" and Enter is enough.
+          if (e.key === "Enter" && shown.length === 1) {
+            e.preventDefault();
+            onPick(shown[0]!);
+          }
+        }}
+        placeholder="Type to filter, such as Wisdom"
+        aria-label="Filter enchants"
+        autoFocus
+        autoComplete="off"
+      />
+      <ul className="gear-results gear-enchants">
+        {shown.map((e) => (
+          <li key={e.id}>
+            <button type="button" disabled={busy} onClick={() => onPick(e)}>
+              {e.label}
+            </button>
+          </li>
+        ))}
+        {!shown.length ? <li className="muted small">No enchant for {GEAR_SLOT_INFO[slot].label.toLowerCase()} items matches.</li> : null}
+      </ul>
+      <p className="muted small" style={{ margin: 0 }}>
+        Only the final tier of Enchanting scrolls made for this kind of item is listed.
+      </p>
+      {error ? <p className="msg error">{error}</p> : null}
+      <div className="modal-actions">
+        <span className="spacer" />
+        <button type="button" className="secondary" onClick={() => dialog.current?.close()}>
+          Close
+        </button>
+      </div>
+    </dialog>
   );
 }
 
@@ -166,6 +335,8 @@ function SlotDialog({
   characterId,
   setId,
   filterNote,
+  onEnchant,
+  enchantBusy,
   onClose,
   onSaved,
 }: {
@@ -178,6 +349,8 @@ function SlotDialog({
   characterId: number;
   setId: number | null;
   filterNote: string | null;
+  onEnchant: (slot: GearSlotKey, remove: boolean) => void;
+  enchantBusy: boolean;
   onClose: () => void;
   onSaved: (setId: number, item: GearItem | null) => void;
 }) {
@@ -188,6 +361,8 @@ function SlotDialog({
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<GearItem | null>(null);
   const label = GEAR_SLOT_INFO[slot].label;
+  const enchant = gearEnchant(slot, item?.enchant);
+  const enchantable = gearEnchantsFor(slot).length > 0;
 
   useEffect(() => dialog.current?.showModal(), []);
 
@@ -230,11 +405,21 @@ function SlotDialog({
         <div className="gear-current">
           <span className="item-link">
             <Icon item={item} size={44} />
-            <ItemCard item={item} />
+            <ItemCard item={item} enchant={enchant?.label} />
           </span>
           <div>
             {itemsOn ? <Link href={`/items/${item.id}`}>{item.name}</Link> : <strong>{item.name}</strong>}
             <div className="muted small">{item.summary || "No stats"}</div>
+            {enchant || (canEdit && enchantable) ? (
+              <div className="small gear-current-enchant">
+                {enchant ? <span className="gear-enchant-name">✦ {enchant.label}</span> : null}
+                {canEdit && enchantable ? (
+                  <button type="button" className="link small" disabled={busy || enchantBusy} onClick={() => onEnchant(slot, Boolean(enchant))}>
+                    {enchant ? "Remove Enchant" : "Add Enchant"}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
           {canEdit ? (
             <button type="button" className="link danger small" disabled={busy} onClick={() => save(null)}>

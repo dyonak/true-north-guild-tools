@@ -50,6 +50,10 @@ import {
   shareFailed,
   shareSent,
   canPostIn,
+  gearEnchantsFor,
+  gearSlotTotals,
+  setGearEnchant,
+  GEAR_SLOT_KEYS,
 } from "../src/index";
 import { actorFor, guildDb, ROLE_IDS, setupDb, teardownDb, testSettings } from "./helpers";
 
@@ -302,6 +306,53 @@ describe("gear sets", () => {
     expect(canPostIn(server, { id: "300000000000000009", roles: [] }, officersOnly, { embeds: true })).toBe(true);
     expect(canPostIn(server, { ...member, communicationDisabledUntil: "2027-01-01T00:00:00Z" }, [], { now: new Date("2026-12-27T00:00:00Z") })).toBe(false);
     expect(canPostIn(server, { ...member, communicationDisabledUntil: "2026-12-01T00:00:00Z" }, [], { now: new Date("2026-12-27T00:00:00Z") })).toBe(true);
+  });
+
+  it("offers the final tier of enchants by the kind of item in the slot", () => {
+    // Wrists take the "Enchant Bracer" scrolls, named without that start.
+    expect(gearEnchantsFor("wrist1").map((e) => e.label)).toEqual(["Exceptional Intelligence +5", "Exceptional Stamina +5", "Exceptional Strength +5", "Exceptional Wisdom +5"]);
+    expect(gearEnchantsFor("wrist2")).toEqual(gearEnchantsFor("wrist1"));
+    expect(gearEnchantsFor("finger1").map((e) => e.label)).toEqual(["Exceptional Charisma +5", "Exceptional Health +25"]);
+    expect(gearEnchantsFor("chest").find((e) => e.id === "exceptional-fire")).toMatchObject({ label: "Exceptional Fire Resistance +10", n: { fire: 10 } });
+    // Shirts, weapons and ammo have no scrolls.
+    expect(GEAR_SLOT_KEYS.filter((k) => !gearEnchantsFor(k).length)).toEqual(["shirt", "primary", "secondary", "range", "ammo"]);
+    // 60 scrolls in the tier, one per kind of item and stat.
+    const kinds = ["ear1", "neck", "head", "face", "chest", "wrist1", "waist", "finger1", "legs", "back", "shoulders", "hands", "feet"] as const;
+    expect(kinds.reduce((n, k) => n + gearEnchantsFor(k).length, 0)).toBe(60);
+  });
+
+  it("enchants an item in a set, counts it in the stats, and drops it when the item changes", async () => {
+    await expect(setGearEnchant(db, alice, { characterId: fighter, setId: null, slot: "chest", enchant: "exceptional-hp" })).rejects.toThrow(/Put an item in the Chest slot/);
+    await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "chest", itemId: ids.plate });
+    await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "finger1", itemId: ids.band });
+    await expect(setGearEnchant(db, bob, { characterId: fighter, setId: null, slot: "chest", enchant: "exceptional-hp" })).rejects.toBeInstanceOf(PermissionError);
+    // Wisdom is a bracer enchant, not a chest one.
+    await expect(setGearEnchant(db, alice, { characterId: fighter, setId: null, slot: "chest", enchant: "exceptional-wis" })).rejects.toThrow(/doesn't go on chest items/);
+    expect(await setGearEnchant(db, alice, { characterId: fighter, setId: null, slot: "chest", enchant: "exceptional-hp" })).toEqual({ enchant: "exceptional-hp" });
+    await setGearEnchant(db, officer, { characterId: fighter, setId: null, slot: "finger1", enchant: "exceptional-cha" });
+    let view = (await getGearSet(db, fighter, null))!;
+    expect(view.slots.chest!.enchant).toBe("exceptional-hp");
+    // Plate 15 HP + band 10 HP + enchant 25; band 5 CHA + enchant 5.
+    expect(gearSlotTotals(view.slots)).toMatchObject({ hp: 50, cha: 10, str: 2, ac: 22 });
+
+    // A set started from the Default set brings the enchants along; the same item put in again keeps its enchant.
+    const copy = await createGearSet(db, alice, { characterId: fighter, name: "Copy", copyDefault: true });
+    expect((await getGearSet(db, fighter, copy.id))!.slots.finger1!.enchant).toBe("exceptional-cha");
+    expect((await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "chest", itemId: ids.plate })).item!.enchant).toBe("exceptional-hp");
+
+    // Another item in the slot starts without an enchant; Remove Enchant takes one off.
+    expect((await setGearSlot(db, alice, { characterId: fighter, setId: null, slot: "chest", itemId: ids.scarab })).item!.enchant).toBeNull();
+    expect(await setGearEnchant(db, alice, { characterId: fighter, setId: null, slot: "finger1", enchant: null })).toEqual({ enchant: null });
+    view = (await getGearSet(db, fighter, null))!;
+    expect([view.slots.chest!.enchant, view.slots.finger1!.enchant]).toEqual([null, null]);
+    expect(gearSlotTotals(view.slots)).toMatchObject({ hp: 20, cha: 5 });
+    // The copy still has its own: what "Relative to Default" shows is the difference between the two.
+    const other = gearSlotTotals((await getGearSet(db, fighter, copy.id))!.slots);
+    expect(other.hp - gearSlotTotals(view.slots).hp).toBe(30);
+
+    // Enchants aren't written to the audit log.
+    const log = await db.select().from(auditLog).where(eq(auditLog.entityType, "gear_set"));
+    expect(log.map((a) => a.action)).toEqual(["gear_set.created", "gear_set.created"]);
   });
 
   it("keeps one guild's gear sets out of another's", async () => {

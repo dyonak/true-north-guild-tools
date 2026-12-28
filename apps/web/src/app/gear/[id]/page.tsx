@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { featureEnabled, gameClassCode, gameRaceCode, getGearSet, wantGearIcons } from "@tn/core";
+import { featureEnabled, gameClassCode, gameRaceCode, gearSlotTotals, getGearSet, wantGearIcons } from "@tn/core";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { GearBoard } from "@/components/GearBoard";
 import { GearSetTags, NewGearSet } from "@/components/GearSetTags";
@@ -23,6 +23,9 @@ export default async function GearSetPage({ params, searchParams }: { params: Pr
   // Opening a gear set is what asks the bot for another look at icons its items are missing.
   const noIcon = Object.values(slots).filter((i) => i && !i.icon).map((i) => i!.id);
   if (noIcon.length) await scoped((db) => wantGearIcons(db, noIcon)).catch((err) => console.warn(`Icon re-check for gear set failed: ${(err as Error).message}`));
+  // A set other than the Default can show how far it is from the Default set.
+  const defaultSet = set.isDefault ? null : await scoped((db) => getGearSet(db, character.id, null));
+  const defaultTotals = defaultSet ? gearSlotTotals(defaultSet.slots) : null;
   const isSelf = viewer.discordId === character.memberId;
   const canEdit = isSelf || viewer.access.isOfficer;
   const who = [character.raceName, character.className].filter(Boolean).join(" ");
@@ -52,6 +55,7 @@ export default async function GearSetPage({ params, searchParams }: { params: Pr
         itemsOn={featureEnabled(viewer.guild.settings, "items", viewer.access)}
         scrapeOn={featureEnabled(viewer.guild.settings, "itemScraping", viewer.access)}
         character={{ name: character.name, className: character.className, raceName: character.raceName, level: character.level }}
+        defaultTotals={defaultTotals}
         filterNote={gameClassCode(character.className) || gameRaceCode(character.raceName) ? who : null}
       />
 

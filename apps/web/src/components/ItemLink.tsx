@@ -22,7 +22,19 @@ export type CardItem = Pick<Item, "name" | "flags" | "stats"> & Partial<Pick<Ite
  * The item card: name, flags, then its stats grouped the way the wikis list
  * them. A hover card by default; "panel" shows it in place, larger (item pages).
  */
-export function ItemCard({ item, variant = "hover", icon }: { item: CardItem; variant?: "hover" | "panel"; /** The item's icon, shown in the panel's upper right. */ icon?: ReactNode }) {
+export function ItemCard({
+  item,
+  variant = "hover",
+  icon,
+  enchant,
+}: {
+  item: CardItem;
+  variant?: "hover" | "panel";
+  /** The item's icon, shown in the panel's upper right. */
+  icon?: ReactNode;
+  /** The enchant on this copy of the item in a gear set, such as "Exceptional Wisdom +5". */
+  enchant?: string;
+}) {
   const head = item.stats.filter((s) => HEAD.test(s.label));
   const attrs = item.stats.filter((s) => ATTR.test(s.value) && !HEAD.test(s.label));
   const meta = item.stats.filter((s) => META.test(s.label));
@@ -60,6 +72,7 @@ export function ItemCard({ item, variant = "hover", icon }: { item: CardItem; va
           ))}
         </span>
       ) : null}
+      {enchant ? <span className="ic-enchant">✦ Enchant: {enchant}</span> : null}
       {meta.length ? <span className="ic-meta">{meta.map((s) => `${s.label} ${s.value}`).join(" · ")}</span> : null}
       {classes || race ? (
         <span className="ic-foot">
