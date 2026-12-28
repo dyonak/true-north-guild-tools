@@ -386,6 +386,9 @@ button.gold:hover { filter: brightness(1.08); }
 dialog.modal:has(.track-steps), dialog.modal.role-modal { width: min(34rem, 94vw); }
 .role-instructions ol, .role-instructions ul { margin: 0 0 0.75rem; padding-left: 1.25rem; }
 .role-instructions li { margin-bottom: 0.35rem; }
+.timer-roles { border-top: 1px solid var(--border); margin-top: 0.75rem; padding-top: 0.5rem; }
+.timer-roles h3 { margin: 0 0 0.35rem; font-size: 0.95rem; }
+.timer-role { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; padding: 0.15rem 0; }
 .guide-roles { margin: 0; padding-left: 1.25rem; }
 .guide-roles > li { margin-bottom: 0.5rem; }
 .guide-roles ul { margin: 0.25rem 0 0; padding-left: 1.25rem; color: var(--muted); }

@@ -35,9 +35,7 @@ export interface RoleStartView {
   ends: string;
 }
 
-export interface FreeRoleView extends RoleStartView {
-  people: RoleGroupView["people"];
-}
+
 
 export interface ActionState {
   ok?: string;
@@ -222,8 +220,7 @@ export function TimersBoard({
   events,
   now: serverNow,
   setTod,
-  freeRoles,
-  strays,
+  active,
   mine,
   startRole,
   stopRole,
@@ -232,10 +229,8 @@ export function TimersBoard({
   events: BoardEventView[];
   now: string;
   setTod: Action;
-  /** Hourly roles that don't need a mob, with who is in each. */
-  freeRoles: FreeRoleView[];
-  /** People in a role on a mob that has no timer above. */
-  strays: RoleGroupView[];
+  /** Hourly roles in use that aren't shown under a mob's timer, by role (as at the bottom of the Discord board). */
+  active: RoleGroupView[];
   /** The hourly role the viewer holds now, if any (one at a time). */
   mine: { roleId: number; roleName: string; mobId: number | null } | null;
   startRole: Action;
@@ -321,42 +316,23 @@ export function TimersBoard({
             ))}
           </ul>
         )}
-      </div>
-      {freeRoles.length || strays.length ? (
-        <div className="panel">
-          <h2 style={{ marginTop: 0 }}>Hourly roles</h2>
-          <ul className="timer-list">
-            {freeRoles.map((r) => {
-              const holding = !!mine && mine.roleId === r.roleId && mine.mobId === null;
-              return (
-                <li key={r.roleId} className="timer">
-                  <div className="timer-main">
-                    <span className="timer-name">
-                      {r.icon} {r.name}
-                    </span>
-                    <span className="timer-detail" suppressHydrationWarning>
-                      {r.people.length ? r.people.map((x) => `${x.name}${x.mob ? ` on ${x.mob}` : ""} (${span(now - Date.parse(x.since))})`).join(", ") : "Nobody signed in"}
-                    </span>
-                    <span className="timer-actions">{holding || !mine ? <RoleButton role={r} mob={null} holding={holding} start={startRole} stop={stopRole} /> : null}</span>
-                  </div>
-                </li>
-              );
-            })}
-            {strays.map((g) => (
-              <li key={g.role} className="timer">
-                <div className="timer-main">
-                  <span className="timer-name">
-                    {g.icon} {g.role}
-                  </span>
-                  <span className="timer-detail" suppressHydrationWarning>
-                    {g.people.map((x) => `${x.name}${x.mob ? ` on ${x.mob}` : ""} (${span(now - Date.parse(x.since))})`).join(", ")}
-                  </span>
-                </div>
-              </li>
+        {active.length ? (
+          <div className="timer-roles">
+            <h3>Hourly roles</h3>
+            {active.map((g) => (
+              <div key={g.role} className="timer-role small" suppressHydrationWarning>
+                <span>
+                  {g.icon} <strong>{g.role}</strong>: {g.people.map((x) => `${x.name}${x.mob ? ` (${x.mob})` : ""} · ${span(now - Date.parse(x.since))}`).join(", ")}
+                </span>
+                {/* No sign-up here; only your own way out. */}
+                {mine && mine.roleName === g.role && !timers.some((t) => t.id === mine.mobId) ? (
+                  <RoleButton role={{ roleId: mine.roleId, name: mine.roleName, icon: g.icon, instructions: null, pay: null, ends: "" }} mob={null} holding start={startRole} stop={stopRole} />
+                ) : null}
+              </div>
             ))}
-          </ul>
-        </div>
-      ) : null}
+          </div>
+        ) : null}
+      </div>
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>Next 7 days</h2>
         {events.length === 0 ? (
