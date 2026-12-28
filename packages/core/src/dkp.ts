@@ -45,7 +45,8 @@ import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { isUniqueViolation, PermissionError, UserError } from "./errors";
 import { canEditEvent, requireDkpEvent, endSingleRaid, NOKILL_IDX_BASE, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, timedTickCount, TOD_IDX, type EventRow, channelName } from "./events";
 import { featureEnabled } from "./guild-settings";
-import { auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
+import { formatDate } from "./format";
+import { auditEventAwards, auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
 export { PAYOUT_TRIGGERS, PAYOUT_RECIPIENTS };
 export type { PayoutTrigger, PayoutRecipients };
@@ -815,10 +816,10 @@ function awardKey(a: { payoutTypeId: number | null; tickId: number | null; membe
 /**
  * Writes an event's automatic awards to the ledger. Points count only once an
  * event is archived, so this runs as part of archiving (archiveWithAwards).
- * Safe to run again: it writes only the difference, one audit entry per row.
- * Does nothing while the feature is off.
+ * Safe to run again: it writes only the difference, one audit entry per
+ * character with their total. Does nothing while the feature is off.
  */
-export async function settleEvent(db: Tx, guild: GuildLike, eventId: number, seenAt = new Date()) {
+export async function settleEvent(db: Tx, guild: GuildLike & { timezone: string }, eventId: number, seenAt = new Date()) {
   return db.transaction(async (tx) => {
     const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
     if (!ev) return null;
@@ -867,7 +868,7 @@ export async function settleEvent(db: Tx, guild: GuildLike, eventId: number, see
     }
     if (writes.length) {
       const rows = await tx.insert(dkpLedger).values(writes).returning();
-      await auditLedgerRows(tx, SYSTEM_ACTOR, rows, { action: "dkp.award", context: ev.title });
+      await auditEventAwards(tx, SYSTEM_ACTOR, rows, { eventId, context: `${ev.title} (${formatDate(ev.startAt, guild.timezone)})` });
     }
     await clear();
     return { written: writes.length };
@@ -879,7 +880,7 @@ export async function settleEvent(db: Tx, guild: GuildLike, eventId: number, see
  * start counting at the same moment (and a restart can't leave one without
  * the other).
  */
-export async function archiveWithAwards(db: Tx, guild: GuildLike, eventId: number) {
+export async function archiveWithAwards(db: Tx, guild: GuildLike & { timezone: string }, eventId: number) {
   return db.transaction(async (tx) => {
     const r = await settleEvent(tx, guild, eventId);
     await markArchived(tx, eventId);

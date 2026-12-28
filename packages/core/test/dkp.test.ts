@@ -1,9 +1,10 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { auditLog, dkpLedger, events, eventTemplates, eventTypePayouts, members, mobPayoutValues, mobs, payoutTypes, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   adjustDkp,
+  formatDate,
   memberActivity,
   addEventLoot,
   allAttendance,
@@ -297,6 +298,13 @@ describe("event awards", () => {
     expect(w.recorded).toBeNull();
     await archiveWithAwards(db, on, ev.id);
     expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
+    // The audit feed gets one line per character with their total, not one per checkpoint.
+    const auto = await db.select().from(dkpLedger).where(and(eq(dkpLedger.eventId, ev.id), eq(dkpLedger.reason, "payout")));
+    expect(auto.length).toBeGreaterThan(2);
+    const totalOf = (m: string) => auto.filter((r) => r.memberId === m).reduce((n, r) => n + r.amount, 0);
+    const said = (await db.select().from(auditLog).where(eq(auditLog.action, "dkp.award"))).map((r) => r.summary).sort();
+    const when = formatDate(ev.startAt, TZ);
+    expect(said).toEqual([`${ev.title} (${when}): +${totalOf(A)} to Annmain`, `${ev.title} (${when}): +${totalOf(B)} to Bodru`].sort());
     // Archived: the amounts written, per member and checkpoint.
     const [t0] = (await eventView(db, ev.id))!.ticks;
     expect((await attendanceWorth(db, (await getEvent(db, ev.id))!))!.recorded).toEqual({ [A]: { [t0!.id]: 2, [kill.tick.id]: 38 }, [B]: { [t0!.id]: 2, [h1!.tick.id]: 7 } });
