@@ -118,3 +118,33 @@ export async function auditLedgerRows(tx: Tx, actor: Actor, rows: LedgerRow[], o
     });
   }
 }
+
+/**
+ * One audit entry (type dkp) per character for an event's automatic awards:
+ * "<event> (<date>): +25 to Thorn". The ledger keeps a row per checkpoint; the feed
+ * only says each character's total, so an archived raid isn't a line per checkpoint.
+ */
+export async function auditEventAwards(tx: Tx, actor: Actor, rows: LedgerRow[], opts: { eventId: number; context: string }) {
+  if (!rows.length) return;
+  const name = await ledgerNames(tx, rows);
+  const groups = new Map<string, { first: LedgerRow; amount: number; ledgerIds: number[] }>();
+  for (const r of rows) {
+    const k = `${r.memberId}|${r.characterId ?? "-"}`;
+    const g = groups.get(k) ?? { first: r, amount: 0, ledgerIds: [] };
+    g.amount += r.amount;
+    g.ledgerIds.push(r.id);
+    groups.set(k, g);
+  }
+  for (const g of groups.values()) {
+    // Changes that cancel out leave the character's total as it was: nothing to say.
+    if (!g.amount) continue;
+    await recordAudit(tx, actor, {
+      type: "dkp",
+      action: "dkp.award",
+      summary: `${opts.context}: ${g.amount > 0 ? `+${g.amount} to` : `${g.amount} from`} ${name(g.first)}`,
+      entityType: "event",
+      entityId: opts.eventId,
+      after: { eventId: opts.eventId, memberId: g.first.memberId, characterId: g.first.characterId, amount: g.amount, ledgerIds: g.ledgerIds },
+    });
+  }
+}
