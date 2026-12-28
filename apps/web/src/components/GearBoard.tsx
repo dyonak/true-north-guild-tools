@@ -117,7 +117,7 @@ export function GearBoard({
   character: { name: string; className: string | null; raceName: string | null; level: number | null };
   /** "Human Fighter": who the picker's list is filtered for, when we know the game's class or race. */
   filterNote: string | null;
-  /** What the character's Default set adds, for sets other than the Default: turns on the "Change From Default" tab. */
+  /** What the character's Default set adds, for sets other than the Default: turns on the "Relative to Default" tab. */
   defaultTotals?: Record<GearStatKey, number> | null;
 }) {
   const [slots, setSlots] = useState<Slots>(initial);
@@ -128,7 +128,7 @@ export function GearBoard({
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"added" | "change">("added");
   const added = useMemo(() => gearSlotTotals(slots), [slots]);
-  // "Change From Default": this set's numbers less the Default set's, stat by stat.
+  // "Relative to Default": this set's numbers less the Default set's, stat by stat.
   const totals = useMemo(() => {
     if (tab !== "change" || !defaultTotals) return added;
     return Object.fromEntries(Object.entries(added).map(([k, v]) => [k, v - (defaultTotals[k as GearStatKey] ?? 0)])) as typeof added;
@@ -178,7 +178,7 @@ export function GearBoard({
                 Added Stats
               </button>
               <button type="button" role="tab" aria-selected={tab === "change"} className={tab === "change" ? "on" : undefined} onClick={() => setTab("change")}>
-                Change From Default
+                Relative to Default
               </button>
             </div>
           ) : (

@@ -346,7 +346,7 @@ describe("gear sets", () => {
     view = (await getGearSet(db, fighter, null))!;
     expect([view.slots.chest!.enchant, view.slots.finger1!.enchant]).toEqual([null, null]);
     expect(gearSlotTotals(view.slots)).toMatchObject({ hp: 20, cha: 5 });
-    // The copy still has its own: what "Change From Default" shows is the difference between the two.
+    // The copy still has its own: what "Relative to Default" shows is the difference between the two.
     const other = gearSlotTotals((await getGearSet(db, fighter, copy.id))!.slots);
     expect(other.hp - gearSlotTotals(view.slots).hp).toBe(30);
 
