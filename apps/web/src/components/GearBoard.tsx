@@ -313,7 +313,7 @@ function EnchantDialog({ slot, item, busy, error, onClose, onPick }: { slot: Gea
         {!shown.length ? <li className="muted small">No enchant for {GEAR_SLOT_INFO[slot].label.toLowerCase()} items matches.</li> : null}
       </ul>
       <p className="muted small" style={{ margin: 0 }}>
-        Only the final tier of Enchanting scrolls made for this kind of item is listed.
+        Only the Greater and Exceptional Enchanting scrolls made for this kind of item are listed.
       </p>
       {error ? <p className="msg error">{error}</p> : null}
       <div className="modal-actions">

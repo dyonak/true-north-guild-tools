@@ -308,17 +308,28 @@ describe("gear sets", () => {
     expect(canPostIn(server, { ...member, communicationDisabledUntil: "2026-12-01T00:00:00Z" }, [], { now: new Date("2026-12-27T00:00:00Z") })).toBe(true);
   });
 
-  it("offers the final tier of enchants by the kind of item in the slot", () => {
-    // Wrists take the "Enchant Bracer" scrolls, named without that start.
-    expect(gearEnchantsFor("wrist1").map((e) => e.label)).toEqual(["Exceptional Intelligence +5", "Exceptional Stamina +5", "Exceptional Strength +5", "Exceptional Wisdom +5"]);
+  it("offers the last two tiers of enchants by the kind of item in the slot", () => {
+    // Wrists take the "Enchant Bracer" scrolls, named without that start: Exceptional first, then Greater.
+    expect(gearEnchantsFor("wrist1").map((e) => e.label)).toEqual([
+      "Exceptional Intelligence +5",
+      "Exceptional Stamina +5",
+      "Exceptional Strength +5",
+      "Exceptional Wisdom +5",
+      "Greater Intelligence +4",
+      "Greater Stamina +4",
+      "Greater Strength +4",
+      "Greater Wisdom +4",
+    ]);
     expect(gearEnchantsFor("wrist2")).toEqual(gearEnchantsFor("wrist1"));
-    expect(gearEnchantsFor("finger1").map((e) => e.label)).toEqual(["Exceptional Charisma +5", "Exceptional Health +25"]);
+    expect(gearEnchantsFor("finger1").map((e) => e.label)).toEqual(["Exceptional Charisma +5", "Exceptional Health +25", "Greater Charisma +4", "Greater Health +20"]);
     expect(gearEnchantsFor("chest").find((e) => e.id === "exceptional-fire")).toMatchObject({ label: "Exceptional Fire Resistance +10", n: { fire: 10 } });
+    expect(gearEnchantsFor("chest").find((e) => e.id === "greater-mana")).toMatchObject({ label: "Greater Mana +20", n: { mana: 20 } });
+    expect(gearEnchantsFor("feet").find((e) => e.id === "greater-cold")).toMatchObject({ label: "Greater Cold Resistance +8", n: { cold: 8 } });
     // Shirts, weapons and ammo have no scrolls.
     expect(GEAR_SLOT_KEYS.filter((k) => !gearEnchantsFor(k).length)).toEqual(["shirt", "primary", "secondary", "range", "ammo"]);
-    // 60 scrolls in the tier, one per kind of item and stat.
+    // 60 scrolls in each tier, one per kind of item and stat.
     const kinds = ["ear1", "neck", "head", "face", "chest", "wrist1", "waist", "finger1", "legs", "back", "shoulders", "hands", "feet"] as const;
-    expect(kinds.reduce((n, k) => n + gearEnchantsFor(k).length, 0)).toBe(60);
+    expect(kinds.reduce((n, k) => n + gearEnchantsFor(k).length, 0)).toBe(120);
   });
 
   it("enchants an item in a set, counts it in the stats, and drops it when the item changes", async () => {
