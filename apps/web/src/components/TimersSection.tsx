@@ -54,9 +54,9 @@ export async function TimersSection({ viewer }: { viewer: Viewer }) {
     // Roles that can be started on this mob right now: a spawn window role only while its window is open.
     roles: roles.filter((r) => roleTakesMob(r) && !own(r, t.mob.id)?.disabled && (!r.windowOnly || (t.windowed && t.status === "in_window"))).map((r) => startView(r, t.mob)),
   }));
-  // Roles that don't need a mob are started from their own list under the timers.
-  const freeRoles = roles.filter((r) => !r.requiresMob).map((r) => ({ ...startView(r, null), people: people(other.filter((h) => h.roleId === r.id)) }));
-  const strays = groups(other.filter((h) => !freeRoles.some((r) => r.roleId === h.roleId)));
+  // Like the Discord board: roles in use that aren't under a mob's timer are listed by role under the timers.
+  // Roles nobody holds aren't listed; signing in to those is /role start (Dustin, 2026-12-28).
+  const active = groups(other);
   const mineNow = board.holders.find((x) => x.memberId === viewer.discordId);
   // The viewer's own signup on each listed event, shown as a note beside it.
   const ids = board.events.map((e) => e.id);
@@ -87,10 +87,10 @@ export async function TimersSection({ viewer }: { viewer: Viewer }) {
       <h2>Timers</h2>
       <p className="muted">
         World mob timers and the next {TIMER_EVENT_DAYS} days of events, in your own time zone. The same board is kept in the Discord timers channel and
-        updated every minute. Use Edit timer to set a mob&apos;s last time of death. Sign in to an hourly role with its Start button here or{" "}
-        <code>/role start</code>, and out with Stop or <code>/role stop</code>.
+        updated every minute. Use Edit timer to set a mob&apos;s last time of death. Sign in to an hourly role with <code>/role start</code> (or a mob&apos;s Start button here), and out with Stop or{" "}
+        <code>/role stop</code>.
       </p>
-      <TimersBoard timers={timers} events={events} now={board.now.toISOString()} setTod={setTodAction} freeRoles={freeRoles} strays={strays} mine={mineNow ? { roleId: mineNow.roleId, roleName: mineNow.roleName, mobId: mineNow.mobId } : null} startRole={startRoleAction} stopRole={stopRoleAction} />
+      <TimersBoard timers={timers} events={events} now={board.now.toISOString()} setTod={setTodAction} active={active} mine={mineNow ? { roleId: mineNow.roleId, roleName: mineNow.roleName, mobId: mineNow.mobId } : null} startRole={startRoleAction} stopRole={stopRoleAction} />
     </section>
   );
 }
