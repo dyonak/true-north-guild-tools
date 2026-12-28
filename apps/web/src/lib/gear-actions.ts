@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { loadConfig } from "@tn/config";
-import { createGearSet, deleteGearSet, queueGearShare, renameGearSet, setGearSlot, UserError, type GearItem } from "@tn/core";
+import { createGearSet, deleteGearSet, queueGearShare, renameGearSet, setGearEnchant, setGearSlot, UserError, type GearItem } from "@tn/core";
 import { guildSiteUrl, platformDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { shareChannelsFor, type ShareChannel } from "@/lib/discord-server";
@@ -26,6 +26,16 @@ export async function setGearSlotAction(input: { characterId: number; setId: num
   const state = await runAction(async () => {
     const v = await requireGearSets();
     result = await scoped((db) => setGearSlot(db, v.actor, input));
+  }, PATHS);
+  return result && !state.error ? result : { error: state.error ?? "Something went wrong." };
+}
+
+/** Puts an enchant on the item in a gear slot, or takes it off (enchant null). */
+export async function setGearEnchantAction(input: { characterId: number; setId: number | null; slot: string; enchant: string | null }): Promise<{ error: string } | { enchant: string | null }> {
+  let result: { enchant: string | null } | undefined;
+  const state = await runAction(async () => {
+    const v = await requireGearSets();
+    result = await scoped((db) => setGearEnchant(db, v.actor, input));
   }, PATHS);
   return result && !state.error ? result : { error: state.error ?? "Something went wrong." };
 }

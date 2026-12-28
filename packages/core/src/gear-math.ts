@@ -132,6 +132,8 @@ export interface GearItem {
   /** The item's flags and every stat as the wiki lists them, for its stats card. */
   flags: string[];
   stats: { label: string; value: string }[];
+  /** The enchant on the item in this slot of a gear set (see gearEnchant), if any. */
+  enchant?: string | null;
 }
 
 /** A short stat line for an item, in the page's order. */
@@ -139,4 +141,107 @@ export function gearSummary(n: GearStatNumbers): string {
   return ALL_STATS.filter((d) => n[d.key as GearStatKey] !== undefined)
     .map((d) => `${d.key === "ac" ? "AC" : d.label} ${n[d.key as GearStatKey]}`)
     .join(" · ");
+}
+
+/**
+ * Enchants: the Enchanting tradeskill's scrolls, each made for one kind of
+ * item ("Enchant Bracer: Exceptional Wisdom"). Only the final tier (Tier 5,
+ * the Exceptional scrolls, skill 245 to 300) is offered, as Dustin asked.
+ * Read from monstersandmemories.wiki/tradeskills/enchanting on 2026-12-28:
+ * 60 scrolls; attributes add 5, HP and Mana 25, resistances 10.
+ */
+const ENCHANT_STATS = {
+  hp: ["Health", 25],
+  mana: ["Mana", 25],
+  str: ["Strength", 5],
+  sta: ["Stamina", 5],
+  agi: ["Agility", 5],
+  dex: ["Dexterity", 5],
+  int: ["Intelligence", 5],
+  wis: ["Wisdom", 5],
+  cha: ["Charisma", 5],
+  cold: ["Cold Resistance", 10],
+  corr: ["Corruption Resistance", 10],
+  dis: ["Disease Resistance", 10],
+  elec: ["Electric Resistance", 10],
+  fire: ["Fire Resistance", 10],
+  holy: ["Holy Resistance", 10],
+  mag: ["Magic Resistance", 10],
+  poi: ["Poison Resistance", 10],
+} as const satisfies Partial<Record<GearStatKey, readonly [string, number]>>;
+type EnchantStat = keyof typeof ENCHANT_STATS;
+
+const RESISTS = ["cold", "corr", "dis", "elec", "fire", "holy", "mag", "poi"] as const;
+
+/** The kinds of item the scrolls are made for, and what the Tier 5 scrolls of each add. */
+const ENCHANT_KINDS = {
+  Belt: ["agi", "elec", "holy", "str"],
+  Boots: ["agi", "cold", "dex", "fire"],
+  Bracer: ["int", "sta", "str", "wis"],
+  Chest: ["fire", "hp", "mag", "mana"],
+  Cloak: ["agi", "cold", "corr", "mag", "poi"],
+  Earring: ["cha", "mana"],
+  Gloves: ["agi", "cold", "dex", "elec"],
+  Helm: ["dis", "int", "sta", "wis"],
+  Legs: [...RESISTS, "sta", "str"],
+  Mask: ["cha", "dex", "dis", "poi"],
+  Necklace: ["cha", "int", "wis"],
+  Ring: ["cha", "hp"],
+  Shoulder: [...RESISTS, "dex", "str"],
+} as const satisfies Record<string, readonly EnchantStat[]>;
+export type GearEnchantKind = keyof typeof ENCHANT_KINDS;
+
+/** Which kind of scroll goes on the item in each slot. Slots not listed (shirt, weapons, ammo) can't be enchanted. */
+export const GEAR_SLOT_ENCHANT_KIND: Partial<Record<GearSlotKey, GearEnchantKind>> = {
+  ear1: "Earring",
+  ear2: "Earring",
+  neck: "Necklace",
+  head: "Helm",
+  face: "Mask",
+  chest: "Chest",
+  wrist1: "Bracer",
+  wrist2: "Bracer",
+  waist: "Belt",
+  finger1: "Ring",
+  finger2: "Ring",
+  legs: "Legs",
+  back: "Cloak",
+  shoulders: "Shoulder",
+  hands: "Gloves",
+  feet: "Boots",
+};
+
+export interface GearEnchant {
+  /** What's stored with the slot, such as "exceptional-wis". */
+  id: string;
+  /** "Exceptional Wisdom +5": the scroll's name without its "Enchant Bracer:" start. */
+  label: string;
+  n: GearStatNumbers;
+}
+
+function enchantOf(stat: EnchantStat): GearEnchant {
+  const [name, value] = ENCHANT_STATS[stat];
+  return { id: `exceptional-${stat}`, label: `Exceptional ${name} +${value}`, n: { [stat]: value } };
+}
+
+/** The enchants an item in this slot can take, A to Z. Empty for slots that can't be enchanted. */
+export function gearEnchantsFor(slot: GearSlotKey): GearEnchant[] {
+  const kind = GEAR_SLOT_ENCHANT_KIND[slot];
+  if (!kind) return [];
+  return ENCHANT_KINDS[kind].map(enchantOf).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** The enchant with this id, if an item in the slot can take it. */
+export function gearEnchant(slot: GearSlotKey, id: string | null | undefined): GearEnchant | undefined {
+  return id ? gearEnchantsFor(slot).find((e) => e.id === id) : undefined;
+}
+
+/** What a set's slots add: every item's numbers and every enchant's. */
+export function gearSlotTotals(slots: Partial<Record<GearSlotKey, GearItem>>): Record<GearStatKey, number> {
+  const parts: (GearStatNumbers | undefined)[] = [];
+  for (const [slot, item] of Object.entries(slots) as [GearSlotKey, GearItem | undefined][]) {
+    if (!item) continue;
+    parts.push(item.n, gearEnchant(slot, item.enchant)?.n);
+  }
+  return gearTotals(parts);
 }

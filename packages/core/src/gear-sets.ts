@@ -7,13 +7,13 @@
  *
  * Only a set being added is written to the audit log (a named set created, or
  * the Default set getting its first item). Slot changes, renames and removals
- * are not: Dustin found one entry per slot too noisy.
+ * and enchants are not: Dustin found one entry per slot too noisy.
  */
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { gearSetItems, gearSets, itemIcons, items, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import { GEAR_SLOT_INFO, gearStatNumbers, gearSummary, isGearSlot, slotFits, type GearItem, type GearSlotKey } from "./gear-math";
+import { GEAR_SLOT_INFO, gearEnchant, gearStatNumbers, gearSummary, isGearSlot, slotFits, type GearItem, type GearSlotKey } from "./gear-math";
 import { gameClassCode, gameRaceCode, itemClassCodes, itemRaceCodes } from "./item-catalog";
 import { canManageCharactersOf, getCharacter, type CharacterView } from "./roster";
 import type { ItemStat } from "./wiki-loot";
@@ -101,12 +101,13 @@ export async function getGearSet(db: Tx, characterId: number, setId: number | nu
   const slots: GearSetView["slots"] = {};
   if (set.id !== null) {
     const rows = await db
-      .select({ slot: gearSetItems.slot, ...gearItemColumns })
+      .select({ slot: gearSetItems.slot, enchant: gearSetItems.enchant, ...gearItemColumns })
       .from(gearSetItems)
       .innerJoin(items, eq(items.id, gearSetItems.itemId))
       .leftJoin(itemIcons, eq(itemIcons.iconId, items.iconId))
       .where(eq(gearSetItems.gearSetId, set.id));
-    for (const r of rows) if (isGearSlot(r.slot)) slots[r.slot] = toGearItem(r);
+    // An enchant the list no longer has (or that doesn't go on this slot) is left out.
+    for (const r of rows) if (isGearSlot(r.slot)) slots[r.slot] = { ...toGearItem(r), enchant: gearEnchant(r.slot, r.enchant)?.id ?? null };
   }
   return { character, set, slots, sets };
 }
@@ -195,7 +196,7 @@ export async function setGearSlot(
   return db.transaction(async (tx) => {
     const set = await setForEdit(tx, character.id, input.setId);
     const [before] = await tx
-      .select({ itemId: gearSetItems.itemId, name: items.name })
+      .select({ itemId: gearSetItems.itemId, name: items.name, enchant: gearSetItems.enchant })
       .from(gearSetItems)
       .innerJoin(items, eq(items.id, gearSetItems.itemId))
       .where(and(eq(gearSetItems.gearSetId, set.id), eq(gearSetItems.slot, slot)));
@@ -219,7 +220,7 @@ export async function setGearSlot(
       await tx
         .insert(gearSetItems)
         .values({ gearSetId: set.id, slot, itemId: row.id })
-        .onConflictDoUpdate({ target: [gearSetItems.gearSetId, gearSetItems.slot], set: { itemId: row.id, createdAt: new Date() } });
+        .onConflictDoUpdate({ target: [gearSetItems.gearSetId, gearSetItems.slot], set: { itemId: row.id, enchant: null, createdAt: new Date() } });
       await tx.update(gearSets).set({ updatedAt: new Date() }).where(eq(gearSets.id, set.id));
       // The Default set getting its first item is the one slot change that's recorded: it's how that set gets added.
       if (set.isDefault && !before) {
@@ -237,8 +238,40 @@ export async function setGearSlot(
         }
       }
     }
-    return { setId: set.id, item: toGearItem(row) };
+    // The enchant is on the item: the same item keeps it, another item starts without one.
+    return { setId: set.id, item: { ...toGearItem(row), enchant: before?.itemId === row.id ? (gearEnchant(slot, before.enchant)?.id ?? null) : null } };
   });
+}
+
+/**
+ * Puts an enchant on the item in a slot of a gear set, or takes it off
+ * (enchant null). Not written to the audit log, like other slot changes.
+ */
+export async function setGearEnchant(
+  db: Tx,
+  actor: Actor,
+  input: { characterId: number; setId: number | null; slot: string; enchant: string | null },
+): Promise<{ enchant: string | null }> {
+  const character = await editableCharacter(db, actor, input.characterId);
+  if (!isGearSlot(input.slot)) throw new UserError("Unknown gear slot.");
+  const slot = input.slot;
+  const label = GEAR_SLOT_INFO[slot].label;
+  const enchant = input.enchant === null ? null : gearEnchant(slot, input.enchant);
+  if (enchant === undefined) throw new UserError(`That enchant doesn't go on ${label.toLowerCase()} items.`);
+  const set = await findSet(db, character.id, input.setId);
+  const changed = set
+    ? await db
+        .update(gearSetItems)
+        .set({ enchant: enchant?.id ?? null })
+        .where(and(eq(gearSetItems.gearSetId, set.id), eq(gearSetItems.slot, slot)))
+        .returning({ slot: gearSetItems.slot })
+    : [];
+  if (!changed.length) {
+    if (!enchant) return { enchant: null };
+    throw new UserError(`Put an item in the ${label} slot before enchanting it.`);
+  }
+  await db.update(gearSets).set({ updatedAt: new Date() }).where(eq(gearSets.id, set!.id));
+  return { enchant: enchant?.id ?? null };
 }
 
 function cleanSetName(raw: string) {
@@ -270,8 +303,8 @@ export async function createGearSet(db: Tx, actor: Actor, input: { characterId: 
     let copied = 0;
     const def = existing.find((s) => s.isDefault);
     if (input.copyDefault && def) {
-      const from = await tx.select({ slot: gearSetItems.slot, itemId: gearSetItems.itemId }).from(gearSetItems).where(eq(gearSetItems.gearSetId, def.id));
-      if (from.length) await tx.insert(gearSetItems).values(from.map((r) => ({ gearSetId: set!.id, slot: r.slot, itemId: r.itemId })));
+      const from = await tx.select({ slot: gearSetItems.slot, itemId: gearSetItems.itemId, enchant: gearSetItems.enchant }).from(gearSetItems).where(eq(gearSetItems.gearSetId, def.id));
+      if (from.length) await tx.insert(gearSetItems).values(from.map((r) => ({ gearSetId: set!.id, slot: r.slot, itemId: r.itemId, enchant: r.enchant })));
       copied = from.length;
     }
     await recordAudit(tx, actor, {

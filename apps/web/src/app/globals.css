@@ -581,6 +581,24 @@ dialog.signup-modal button { white-space: nowrap; }
 .gear-stat-value { font-variant-numeric: tabular-nums; color: var(--muted); }
 .gear-stat-value.up { color: var(--ok); font-weight: 600; }
 .gear-stat-value.down { color: var(--danger); font-weight: 600; }
+/* Enchants: a mark on the slot, and a small menu that shows on the side away from the stats card */
+.gear-slot-box { position: relative; }
+.gear-enchant-mark { position: absolute; top: 1px; right: 3px; font-size: 0.7rem; line-height: 1; color: var(--accent); text-shadow: 0 0 3px var(--bg); pointer-events: none; }
+.gear-slot.enchanted .gear-slot-box { box-shadow: inset 0 0 0 1px var(--accent); }
+.gear-enchant-menu { display: none; position: absolute; z-index: 60; bottom: calc(100% - 3px); left: 50%; transform: translateX(-50%); padding: 0.2rem 0.5rem; font-size: 0.72rem; line-height: 1.3; white-space: nowrap; border-radius: 6px; border: 1px solid var(--accent); background: var(--panel-2); color: var(--text); cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+.gear-slot:hover > .gear-enchant-menu, .gear-slot:focus-within > .gear-enchant-menu { display: block; }
+.gear-enchant-menu:hover, .gear-enchant-menu:focus-visible { background: var(--accent); color: var(--bg); }
+.gear-row.bottom .gear-slot > .gear-enchant-menu, .gear-col .gear-slot:nth-last-child(-n + 2) > .gear-enchant-menu { bottom: auto; top: calc(var(--slot) - 3px); }
+.ic-enchant { color: var(--accent); font-weight: 600; }
+.gear-current-enchant { display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; margin-top: 0.15rem; }
+.gear-enchant-name { color: var(--accent); }
+dialog.gear-dialog.gear-enchant-dialog { width: min(26rem, 94vw); }
+.gear-results.gear-enchants { height: 15.5rem; }
+.gear-results.gear-enchants li button { font-size: 0.92rem; padding: 0.4rem 0.7rem; }
+.gear-tabs { display: flex; justify-content: center; gap: 0.25rem; margin: 0.5rem 0 0.35rem; }
+.gear-tabs button { all: unset; cursor: pointer; padding: 0.15rem 0.55rem; border-radius: 999px; border: 1px solid transparent; font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
+.gear-tabs button:hover, .gear-tabs button:focus-visible { color: var(--text); border-color: var(--border); }
+.gear-tabs button.on { color: var(--text); border-color: var(--accent); }
 .gear-hint { margin: 0.6rem 0 0; }
 .gear-manage { margin-top: 1.25rem; display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: end; justify-content: space-between; }
 /* Pinned near the top with a fixed-height list, so nothing moves under the pointer as results and the stats preview change. */

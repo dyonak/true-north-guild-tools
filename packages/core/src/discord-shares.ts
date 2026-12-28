@@ -7,7 +7,7 @@ import { and, asc, eq, gte, isNull, sql } from "drizzle-orm";
 import { discordShares, type DiscordSharePayload, type Tx } from "@tn/db";
 import type { Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
-import { GEAR_SLOT_KEYS, GEAR_STAT_GROUPS, gearTotals } from "./gear-math";
+import { GEAR_SLOT_KEYS, GEAR_STAT_GROUPS, gearSlotTotals } from "./gear-math";
 import { DEFAULT_GEAR_SET_NAME, getGearSet, type GearSetView } from "./gear-sets";
 import { canManageCharactersOf } from "./roster";
 
@@ -22,7 +22,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
 /** The Discord embed for a gear set: who it is, what the set adds, and a link to the whole thing. */
 export function gearShareEmbed(view: GearSetView, url: string, sharedBy: string): DiscordSharePayload {
   const { character, set, slots } = view;
-  const totals = gearTotals(Object.values(slots).map((i) => i?.n));
+  const totals = gearSlotTotals(slots);
   const lines = (group: keyof typeof GEAR_STAT_GROUPS) => GEAR_STAT_GROUPS[group].map((d) => `${d.label} **${signed(totals[d.key])}**`).join("\n");
   const who = [character.level ? `Level ${character.level}` : null, character.raceName, character.className].filter(Boolean).join(" ");
   const filled = Object.keys(slots).length;
