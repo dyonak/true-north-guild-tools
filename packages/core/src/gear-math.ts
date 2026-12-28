@@ -145,35 +145,42 @@ export function gearSummary(n: GearStatNumbers): string {
 
 /**
  * Enchants: the Enchanting tradeskill's scrolls, each made for one kind of
- * item ("Enchant Bracer: Exceptional Wisdom"). Only the final tier (Tier 5,
- * the Exceptional scrolls, skill 245 to 300) is offered, as Dustin asked.
- * Read from monstersandmemories.wiki/tradeskills/enchanting on 2026-12-28:
- * 60 scrolls; attributes add 5, HP and Mana 25, resistances 10.
+ * item ("Enchant Bracer: Exceptional Wisdom"). The last two tiers are
+ * offered, as Dustin asked: Tier 4, the Greater scrolls (skill 185 to 240),
+ * and Tier 5, the Exceptional scrolls (245 to 300). Both tiers have the same
+ * 60 scrolls. Read from monstersandmemories.wiki/tradeskills/enchanting on
+ * 2026-12-28.
  */
+const ENCHANT_TIERS = [
+  { key: "exceptional", name: "Exceptional", adds: { attribute: 5, big: 25, resist: 10 } },
+  { key: "greater", name: "Greater", adds: { attribute: 4, big: 20, resist: 8 } },
+] as const;
+
+/** Each stat's name on a scroll, and which size of bonus it gets ("big" is HP and Mana). */
 const ENCHANT_STATS = {
-  hp: ["Health", 25],
-  mana: ["Mana", 25],
-  str: ["Strength", 5],
-  sta: ["Stamina", 5],
-  agi: ["Agility", 5],
-  dex: ["Dexterity", 5],
-  int: ["Intelligence", 5],
-  wis: ["Wisdom", 5],
-  cha: ["Charisma", 5],
-  cold: ["Cold Resistance", 10],
-  corr: ["Corruption Resistance", 10],
-  dis: ["Disease Resistance", 10],
-  elec: ["Electric Resistance", 10],
-  fire: ["Fire Resistance", 10],
-  holy: ["Holy Resistance", 10],
-  mag: ["Magic Resistance", 10],
-  poi: ["Poison Resistance", 10],
-} as const satisfies Partial<Record<GearStatKey, readonly [string, number]>>;
+  hp: ["Health", "big"],
+  mana: ["Mana", "big"],
+  str: ["Strength", "attribute"],
+  sta: ["Stamina", "attribute"],
+  agi: ["Agility", "attribute"],
+  dex: ["Dexterity", "attribute"],
+  int: ["Intelligence", "attribute"],
+  wis: ["Wisdom", "attribute"],
+  cha: ["Charisma", "attribute"],
+  cold: ["Cold Resistance", "resist"],
+  corr: ["Corruption Resistance", "resist"],
+  dis: ["Disease Resistance", "resist"],
+  elec: ["Electric Resistance", "resist"],
+  fire: ["Fire Resistance", "resist"],
+  holy: ["Holy Resistance", "resist"],
+  mag: ["Magic Resistance", "resist"],
+  poi: ["Poison Resistance", "resist"],
+} as const satisfies Partial<Record<GearStatKey, readonly [string, "attribute" | "big" | "resist"]>>;
 type EnchantStat = keyof typeof ENCHANT_STATS;
 
 const RESISTS = ["cold", "corr", "dis", "elec", "fire", "holy", "mag", "poi"] as const;
 
-/** The kinds of item the scrolls are made for, and what the Tier 5 scrolls of each add. */
+/** The kinds of item the scrolls are made for, and the stats the scrolls of each add. */
 const ENCHANT_KINDS = {
   Belt: ["agi", "elec", "holy", "str"],
   Boots: ["agi", "cold", "dex", "fire"],
@@ -219,16 +226,19 @@ export interface GearEnchant {
   n: GearStatNumbers;
 }
 
-function enchantOf(stat: EnchantStat): GearEnchant {
-  const [name, value] = ENCHANT_STATS[stat];
-  return { id: `exceptional-${stat}`, label: `Exceptional ${name} +${value}`, n: { [stat]: value } };
-}
-
-/** The enchants an item in this slot can take, A to Z. Empty for slots that can't be enchanted. */
+/** The enchants an item in this slot can take: Exceptional first, then Greater, each A to Z. Empty for slots that can't be enchanted. */
 export function gearEnchantsFor(slot: GearSlotKey): GearEnchant[] {
   const kind = GEAR_SLOT_ENCHANT_KIND[slot];
   if (!kind) return [];
-  return ENCHANT_KINDS[kind].map(enchantOf).sort((a, b) => a.label.localeCompare(b.label));
+  return ENCHANT_TIERS.flatMap((tier) =>
+    ENCHANT_KINDS[kind]
+      .map((stat): GearEnchant => {
+        const [name, size] = ENCHANT_STATS[stat];
+        const value = tier.adds[size];
+        return { id: `${tier.key}-${stat}`, label: `${tier.name} ${name} +${value}`, n: { [stat]: value } };
+      })
+      .sort((a, b) => a.label.localeCompare(b.label)),
+  );
 }
 
 /** The enchant with this id, if an item in the slot can take it. */
