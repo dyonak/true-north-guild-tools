@@ -1066,7 +1066,12 @@ describe("attendance overview DMs", () => {
     expect(text).toContain("may lead to DKP docks or other interventions by our leadership team");
     expect(text.length).toBeLessThanOrEqual(2000);
     // Once the raid has closed, items are locked: the overview says so instead of offering the button.
-    expect(reviewMessage({ ...r, itemsOpen: false }, { guildName: "True North" })).toContain("items are locked");
+    expect(reviewMessage({ ...r, itemsOpen: false }, { guildName: "True North" })).toContain("loot is already locked for this raid and attendance will be locked");
+    // The opening says when loot and attendance lock, from the raid's own times (3 hours and 14 days by default).
+    const unix = (d: Date) => Math.floor(d.getTime() / 1000);
+    expect(text).toContain(`loot will be locked for this raid <t:${unix(r.closeAt)}:R> and attendance will be locked <t:${unix(r.archiveAt)}:R>, at which time the raid will be archived.`);
+    expect(r.archiveAt.getTime() - fresh.startAt.getTime()).toBe(on.settings.events.archiveDays * 86_400_000);
+    expect(text).not.toContain("raid closes");
     // A very long raid still fits in one Discord message, with the instructions and the warning intact.
     const long = reviewMessage({ ...r, checks: Array.from({ length: 60 }, (_, i) => ({ label: `Kill ${i + 1}: A Mob With A Long Name`, on: true, worth: 100 })) }, { guildName: "True North", eventUrl: "https://tn.example/schedule/1" });
     expect(long.length).toBeLessThanOrEqual(2000);
