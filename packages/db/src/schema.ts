@@ -901,6 +901,31 @@ export const eventInterestNudges = pgTable(
   (t) => [primaryKey({ columns: [t.eventId, t.memberId] })],
 );
 
+/**
+ * The attendance overview DM each attendee gets with the officer close warning
+ * (Dustin, 2026-12-29). Queued here in one go, then sent a few per pass, so a
+ * restart carries on where it stopped and nobody gets it twice.
+ */
+export const eventReviewDms = pgTable(
+  "event_review_dms",
+  {
+    guildId: guildId(),
+    eventId: integer("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    memberId: discordId("member_id").notNull(),
+    /** pending → sending → sent | closed (their DMs are closed) | failed | skipped. */
+    state: text("state").notNull().default("pending"),
+    /** When a pass took it to send: a row left in "sending" by a restart is tried again after a few minutes. */
+    claimedAt: ts("claimed_at"),
+    doneAt: ts("done_at"),
+    /** Counted in the event's audit entry (and, with closed DMs, pinged in its channel). */
+    reportedAt: ts("reported_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.memberId] })],
+);
+
 export const tickAttendance = pgTable(
   "tick_attendance",
   {
@@ -1308,6 +1333,7 @@ export const GUILD_TABLES = [
   "event_ticks",
   "tick_attendance",
   "event_interest_nudges",
+  "event_review_dms",
   "hourly_roles",
   "hourly_role_mob_values",
   "tracking_sessions",

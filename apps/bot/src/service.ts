@@ -1,7 +1,7 @@
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials, type Interaction } from "discord.js";
 import { Cron } from "croner";
 import type { AppConfig } from "@tn/config";
-import { applyDkpStart, runDueDecay, UserError, type Actor } from "@tn/core";
+import { applyDkpStart, getEvent, runDueDecay, UserError, type Actor } from "@tn/core";
 import { listGuildBotTokens, listServedGuilds, type Db, type GuildContext } from "@tn/db";
 import { autocompleteCharacter, handleCharacter } from "./commands/character";
 import { commandPayload, dmCommandPayload } from "./commands/index";
@@ -290,15 +290,17 @@ export class BotService {
    * synced roster, so no Discord calls).
    */
   private async handleDm(client: Client, interaction: Interaction) {
-    let found: { ctx: BotContext; actor: Actor } | undefined;
+    let found: { ctx: BotContext; actor: Actor; events?: EventRunner } | undefined;
+    // A button, pick list or form under an attendance overview DM names its event: it runs for the guild that event belongs to.
+    const eventId = "customId" in interaction && interaction.customId.startsWith("ev:") ? Number(interaction.customId.split(":")[2]) : null;
     try {
       for (const r of this.runtimes.values()) {
         if (!r.active || r.ctx.client !== client) continue;
         const actor = await r.ctx.actorFromRoster(interaction.user.id);
-        if (actor?.access?.isGuildMember) {
-          found = { ctx: r.ctx, actor };
-          break;
-        }
+        if (!actor?.access?.isGuildMember) continue;
+        if (eventId !== null && !(await r.ctx.run((db) => getEvent(db, eventId)))) continue;
+        found = { ctx: r.ctx, actor, events: r.events };
+        break;
       }
     } catch (err) {
       log.error("DM lookup failed", err);
@@ -309,7 +311,7 @@ export class BotService {
         return interaction.reply({ content: "DM commands are for guild applicants and members.", allowedMentions: { parse: [] } }).catch(() => {});
       return;
     }
-    await handleDmInteraction(found.ctx, interaction, found.actor);
+    await handleDmInteraction(found.ctx, interaction, found.actor, found.events);
   }
 
   private runtimeFor(client: Client, serverId: string): Runtime | undefined {
@@ -404,8 +406,13 @@ export class BotService {
 }
 
 /** /who and /item (and their pickers and buttons) in a DM with the bot. */
-async function handleDmInteraction(ctx: BotContext, interaction: Interaction, actor: Actor) {
+async function handleDmInteraction(ctx: BotContext, interaction: Interaction, actor: Actor, events?: EventRunner) {
   try {
+    // The attendance overview's buttons: your own attendance and items, the same as in the event's channel.
+    if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) && interaction.customId.startsWith("ev:")) {
+      await handleEventInteraction(ctx, events, interaction, actor);
+      return;
+    }
     if (interaction.isAutocomplete()) {
       if (interaction.commandName === "who") await autocompleteWho(ctx, interaction);
       else if (interaction.commandName === "item") await autocompleteItem(ctx, interaction);

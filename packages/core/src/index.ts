@@ -26,6 +26,7 @@ export * from "./item-catalog";
 export * from "./dkp";
 export * from "./dkp-decay";
 export * from "./dkp-start";
+export * from "./attendance-review";
 export * from "./dkp-guide";
 export * from "./dkp-history";
 export * from "./dkp-guide-text";

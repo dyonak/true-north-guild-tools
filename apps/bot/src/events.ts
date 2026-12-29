@@ -20,6 +20,8 @@ import {
 } from "discord.js";
 import {
   archiveTime,
+  queueAttendanceReviews,
+  sendsAttendanceReviews,
   inferTod,
   autoCloseEvent,
   AUTO_CLOSE_HOURS,
@@ -81,6 +83,7 @@ import {
   STATUS_LABEL,
   toZonedInputs,
   UserError,
+  type Actor,
   type EventRow,
   type EventView,
   type SignupResult,
@@ -89,6 +92,13 @@ import {
 import type { BotContext } from "./context";
 import { log } from "./log";
 import { announceSiteItems, handleItemForms, ITEM_ACTIONS, ITEM_ID } from "./event-items";
+import { sendAttendanceReviews } from "./attendance-review";
+
+/** The My attendance button's id: also under the attendance overview DM, where it works the same. */
+export const attendanceButtonId = (eventId: number) => ID.attendance(eventId);
+
+/** What works from a DM with the bot (the attendance overview's buttons): your own attendance and your own items. */
+const DM_ACTIONS = new Set(["att", "ticks", "roll"]);
 
 /** Custom ids: ev:<action>:<eventId>[:<extra>] */
 const ID = {
@@ -319,6 +329,9 @@ export class EventRunner {
       if (this.stopping) return;
       // Items added on the site since the last pass.
       await announceSiteItems(this.ctx, (id) => messageNonce("li", id)).catch((err) => log.error(`[${this.ctx.guild.slug}] couldn't announce site items`, err));
+      if (this.stopping) return;
+      // Attendance overviews queued by a close warning.
+      await sendAttendanceReviews(this.ctx, () => this.stopping).catch((err) => log.error(`[${this.ctx.guild.slug}] couldn't send attendance overviews`, err));
       if (this.stopping) return;
       await this.tidyChannels().catch((err) => log.error(`[${this.ctx.guild.slug}] couldn't tidy event channels`, err));
     })();
@@ -630,15 +643,23 @@ export class EventRunner {
     const officerRole = ev.testMode ? undefined : [...this.ctx.roleMap].find(([, r]) => r === "officer")?.[0];
     const users = ev.createdBy ? [ev.createdBy] : [];
     const who = [officerRole ? `<@&${officerRole}>` : null, ...users.map((u) => `<@${u}>`)].filter(Boolean).join(" ");
+    // With DKP on for everyone, each attendee is sent their own overview to check (queued here, sent a few per pass).
+    const reviews = sendsAttendanceReviews(this.ctx.guild, ev);
     if (channel) {
       await channel.send({
-        content: `⏳ ${who} **${ev.title}** closes <t:${unix(closeAt)}:R>. Record any items with \`/event item add\` in the discussion thread before then; once it's closed, items are locked.`,
+        content: `⏳ ${who} **${ev.title}** closes <t:${unix(closeAt)}:R>. Record any items with \`/event item add\` in the discussion thread before then; once it's closed, items are locked.${reviews ? " Everyone on its attendance is being sent a DM with their attendance, DKP and items to check." : ""}`,
         allowedMentions: { users, roles: officerRole ? [officerRole] : [] },
         nonce: messageNonce("w", ev.id),
         enforceNonce: true,
       });
     }
-    await this.ctx.run((db) => markEventNotice(db, ev.id, "closeWarned"));
+    // Queued together with the mark, so a restart neither skips the overviews nor queues them twice.
+    await this.ctx.run((db) =>
+      db.transaction(async (tx) => {
+        await queueAttendanceReviews(tx, this.ctx.guild, ev);
+        await markEventNotice(tx, ev.id, "closeWarned");
+      }),
+    );
   }
 
   /** A DKP raid was scheduled over this no-DKP event: its creator is told here, once. */
@@ -893,10 +914,13 @@ export class EventRunner {
 
 const ephemeral = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] as never[] } } as const;
 
-export async function handleEventInteraction(ctx: BotContext, runner: EventRunner | undefined, interaction: ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached"> | ModalSubmitInteraction<"cached">) {
+/** `dmActor`: the interaction came from a DM with the bot (the attendance overview), where there is no server member to read roles from. */
+export async function handleEventInteraction(ctx: BotContext, runner: EventRunner | undefined, interaction: ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction, dmActor?: Actor) {
   const [, action, rawId, extra] = interaction.customId.split(":");
   const eventId = Number(rawId);
-  const actor = ctx.actorFor(interaction.member);
+  if (!dmActor && !interaction.inCachedGuild()) return;
+  const actor = dmActor ?? ctx.actorFor((interaction as ButtonInteraction<"cached">).member);
+  if (dmActor && !DM_ACTIONS.has(action ?? "") && !ITEM_ACTIONS.has(action ?? "")) throw new UserError("That only works in the event's channel.");
   if (!featureEnabled(ctx.guild.settings, "events", actor.access)) throw new UserError("Events aren't turned on for you yet.");
   const ev = await ctx.run((db) => getEvent(db, eventId));
   if (!ev) throw new UserError("That event no longer exists.");
@@ -1082,7 +1106,7 @@ export function levelNote(r: Pick<SignupResult, "levelWarning" | "minLevel" | "c
   return `ℹ️ This event is for level ${r.minLevel}+ and ${who} ${level}. You're still signed up. If the roster level is out of date, fix it on your My characters page: ${webUrl.replace(/\/$/, "")}/characters`;
 }
 
-async function sendLevelNote(ctx: BotContext, interaction: ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached">, r: SignupResult) {
+async function sendLevelNote(ctx: BotContext, interaction: ButtonInteraction | StringSelectMenuInteraction, r: SignupResult) {
   const content = levelNote(r, ctx.config.web.url);
   if (content) await interaction.followUp({ ...ephemeral, content }).catch((e) => log.error("level note failed", e));
 }
