@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   ActionRowBuilder,
+  DiscordAPIError,
   LabelBuilder,
   MessageFlags,
   ModalBuilder,
@@ -12,7 +13,7 @@ import {
   type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
 } from "discord.js";
-import { eventMobLoot, featureEnabled, itemCostRequired, MIN_ITEM_COST, findItem, listEventLoot, lootDeleteOptions, matchLootItem, MAX_AMOUNT, removeEventLoot, requireItemButtons, UserError, winnerCharacters, type Actor, type EventRow } from "@tn/core";
+import { eventMobLoot, LOOT_NOTICE_MAX_AGE_MS, lootLine, lootNoticeDone, pendingLootNotices, featureEnabled, itemCostRequired, MIN_ITEM_COST, findItem, listEventLoot, lootDeleteOptions, matchLootItem, MAX_AMOUNT, removeEventLoot, requireItemButtons, UserError, winnerCharacters, type Actor, type EventRow } from "@tn/core";
 import type { BotContext } from "./context";
 import { recordEventItem } from "./commands/item";
 import { log } from "./log";
@@ -176,6 +177,50 @@ async function postInThread(ctx: BotContext, ev: Pick<EventRow, "id" | "threadId
   } catch (err) {
     log.error(`item message for event ${ev.id} couldn't be posted in its thread`, err);
     return false;
+  }
+}
+
+/** Discord's "this can't work" answers for a channel or thread: unknown channel, no access, no permission, archived and locked. */
+const NO_POST_CODES = [10003, 50001, 50013, 50083];
+
+/**
+ * Announces items added on the site (Dustin, 2026-12-29): the same line the
+ * Add Item button posts, in the event's discussion thread, or its channel
+ * when the thread can't take it. The rows wait in the database
+ * (event_loot.announce), so a restart carries on, and the nonce keeps a retry
+ * from posting twice.
+ */
+export async function announceSiteItems(ctx: BotContext, nonce: (lootId: number) => string, now = Date.now()) {
+  const rows = await ctx.run((db) => pendingLootNotices(db));
+  if (!rows.length) return;
+  const guild = await ctx.discordGuild();
+  for (const row of rows) {
+    const done = () => ctx.run((db) => lootNoticeDone(db, row.loot.id));
+    // Too old to be news (the bot was down a while), or nowhere to say it.
+    if (now - row.loot.createdAt.getTime() > LOOT_NOTICE_MAX_AGE_MS || (!row.threadId && !row.channelId)) {
+      await done();
+      continue;
+    }
+    const by = row.addedByName ? ` Added on the site by ${row.addedByName}.` : " Added on the site.";
+    const content = `${lootLine(row.loot, row.title)}${by}`.slice(0, 2000);
+    let posted = false;
+    let retry = false;
+    for (const id of [row.threadId, row.channelId]) {
+      if (!id || posted) continue;
+      try {
+        const target = await guild.channels.fetch(id);
+        if (!target?.isTextBased() || (target.isThread() && target.locked)) continue;
+        await target.send({ content, allowedMentions: { parse: [] }, nonce: nonce(row.loot.id), enforceNonce: true });
+        posted = true;
+      } catch (err) {
+        // Gone or closed to the bot: try the next place. Anything else (Discord unreachable): try again next pass.
+        if (err instanceof DiscordAPIError && NO_POST_CODES.includes(Number(err.code))) continue;
+        log.error(`item ${row.loot.id} of event ${row.loot.eventId} couldn't be announced`, err);
+        retry = true;
+        break;
+      }
+    }
+    if (!retry) await done();
   }
 }
 

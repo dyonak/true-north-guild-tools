@@ -27,6 +27,9 @@ import {
   recordTod,
   recordBatphone,
   addEventLoot,
+  pendingLootNotices,
+  lootNoticeDone,
+  lootLine,
   eventMobLoot,
   matchLootItem,
   winnerCharacters,
@@ -435,6 +438,21 @@ describe("events", () => {
     ]);
     expect(lootDeleteOptions(loot, a.access, a.discordId, live, false)).toEqual([{ label: "Mirage → Annwar", value: String(one.loot.id) }]);
     expect(lootDeleteOptions(loot, c.access, c.discordId, live, true)).toEqual([]);
+  });
+
+  it("queues items added on the site for the bot to announce, and only those", async () => {
+    const ev = await createEvent(db, officer, guild, input());
+    await startEvent(db, ev.id, TZ);
+    // Added in Discord: the reply there already says so.
+    await addEventLoot(db, a, guild, ev.id, "Mirage", "Annclr");
+    expect(await pendingLootNotices(db)).toEqual([]);
+    const site = await addEventLoot(db, a, guild, ev.id, "Robe of Shifting Sand", "Bodru", undefined, null, { announce: true });
+    const [row] = await pendingLootNotices(db);
+    expect(row).toMatchObject({ title: "Sunday Raid", addedByName: "Ann", loot: { id: site.loot.id, name: "Robe of Shifting Sand", characterName: "Bodru" } });
+    expect(lootLine({ ...row!.loot, cost: 25 }, row!.title)).toBe(`💰 **Robe of Shifting Sand** went to **Bodru** <@${B}> at Sunday Raid. Cost: **25**.`);
+    expect(lootLine({ ...row!.loot, url: "https://w.example/Robe" }, row!.title)).toBe(`💰 [Robe of Shifting Sand](<https://w.example/Robe>) went to **Bodru** <@${B}> at Sunday Raid.`);
+    await lootNoticeDone(db, site.loot.id);
+    expect(await pendingLootNotices(db)).toEqual([]);
   });
 
   it("lets applicants and up add items, and take back only their own", async () => {

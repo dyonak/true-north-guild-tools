@@ -7,7 +7,7 @@ import {
   type ChatInputCommandInteraction,
   type GuildMember,
 } from "discord.js";
-import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, itemSiteLinks, type Actor, type ItemDrop, listEventLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
+import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, itemSiteLinks, type Actor, type ItemDrop, listEventLoot, lootLine, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
 import type { BotContext } from "../context";
 import { PUBLIC_OPTION, PUBLIC_OPTION_TEXT } from "./who";
 
@@ -113,13 +113,12 @@ export async function recordEventItem(ctx: BotContext, actor: Actor, ev: { id: n
     wiki = await readWikiItem(link);
   }
   const r = await ctx.run((db) => addEventLoot(db, actor, ctx.guild, ev.id, raw, character, wiki, cost));
-  const name = r.loot.url ? `[${r.loot.name}](<${r.loot.url}>)` : `**${r.loot.name}**`;
   const note = r.added ? (wiki?.error ? ` Added to the item list, but its stats couldn't be read: ${wiki.error}` : " Added to the item list.") : r.known ? "" : " (Not in the item list; kept as typed.)";
   const tod = r.todSet ? ` ☠️ Time of death set to <t:${Math.floor(r.todSet.getTime() / 1000)}:t> from this first item (fix it with \`/tod\` if needed).` : "";
   // The reply is public, so the reminder waits until points are on for everyone.
   const remind = r.costMissing && ctx.guild.settings.features.dkp === "everyone";
-  const spent = r.loot.cost ? ` Cost: **${r.loot.cost}**.` : remind ? " ⚠️ No cost was entered, so nothing was charged. If you bid on it, delete it and add it again with your winning bid as the cost." : "";
-  return `💰 ${name} went to **${r.loot.characterName}** <@${r.loot.memberId}> at ${ev.title}.${spent}${note}${tod}`;
+  const spent = r.loot.cost ? "" : remind ? " ⚠️ No cost was entered, so nothing was charged. If you bid on it, delete it and add it again with your winning bid as the cost." : "";
+  return `${lootLine(r.loot, ev.title)}${spent}${note}${tod}`;
 }
 
 /** /event item add and /event item delete, in an event's channel or discussion thread. */
