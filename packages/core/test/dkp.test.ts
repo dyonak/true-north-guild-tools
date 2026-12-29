@@ -283,6 +283,33 @@ describe("event awards", () => {
     return Object.fromEntries(Object.entries(out).filter(([, n]) => n));
   }
 
+  it("locks its values when it starts; each week of a weekly raid locks its own", async () => {
+    const p = await values();
+    const week1 = await liveEvent({ title: "Weekly", repeatWeekly: true });
+    await recordTick(db, week1.id, 0, [A], 1);
+    await recordKill(db, officer, on, week1, "Zladen");
+    const [k1] = await pendingKills(db, week1.id);
+    await recordKillVoice(db, k1!.id, [A], false);
+    // Values change while it waits to archive: On time 1 → 4, Zladen's kill 25 → 40.
+    await saveEventTypePayouts(db, officer, on, ids.type!, [
+      { payoutTypeId: p.Kill!, amount: 10 },
+      { payoutTypeId: p.Hourly!, amount: 2 },
+      { payoutTypeId: p["On time"]!, amount: 4 },
+    ]);
+    await saveMobPayoutValues(db, officer, on, ids.zladen!, [{ eventTypeId: ids.type!, payoutTypeId: p.Kill!, amount: 40 }]);
+    await autoCloseEvent(db, week1.id);
+    await archiveWithAwards(db, on, week1.id);
+    expect((await allBalances(db)).byMember.get(A)!.balance).toBe(26);
+    // Next week's raid was made when this one started; it takes the values at its own start.
+    const [week2] = await db.select().from(events).where(and(eq(events.seriesId, week1.seriesId!), eq(events.status, "scheduled")));
+    await db.update(events).set({ startAt: new Date(Date.now() - 60_000) }).where(eq(events.id, week2!.id));
+    await startEvent(db, week2!.id, TZ);
+    await recordTick(db, week2!.id, 0, [A], 1);
+    await autoCloseEvent(db, week2!.id);
+    await archiveWithAwards(db, on, week2!.id);
+    expect((await allBalances(db)).byMember.get(A)!.balance).toBe(30);
+  });
+
   it("attendance grid values add up to the event's awards, before and after archiving", async () => {
     await values();
     const ev = await liveEvent();

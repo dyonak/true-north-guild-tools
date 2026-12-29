@@ -10,6 +10,7 @@ import { formatDateTime } from "./format";
 import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
 import { getMob } from "./mobs";
 import { closeRolesForRaid } from "./hourly-roles";
+import { currentValues } from "./dkp";
 import { reverseEventLedger } from "./ledger";
 
 /** Hourly attendance checkpoints stop after this many hours. */
@@ -595,8 +596,8 @@ export async function updateEvent(db: Tx, actor: Actor, guild: GuildLike, id: nu
         // The Discord event is brought up to date on the bot's next pass.
         discordEventSyncedAt: null,
         panelDirtyAt: new Date(),
-        // A running event that changes type or mob takes that type's and mob's current payout values.
-        ...(before.status !== "scheduled" && (config.typeId !== before.templateId || (config.mobId ?? null) !== before.mobId) ? { payoutRule: {}, payoutDirtyAt: new Date() } : {}),
+        // A started event that changes type or mob takes that type's and mob's payout values as they are now.
+        ...(before.status !== "scheduled" && (config.typeId !== before.templateId || (config.mobId ?? null) !== before.mobId) ? { payoutRule: before.awardsDkp ? await currentValues(tx, config.typeId) : {}, payoutDirtyAt: new Date() } : {}),
         updatedAt: new Date(),
       })
       .where(eq(events.id, id))
@@ -1423,7 +1424,9 @@ export async function startEvent(db: Tx, eventId: number, timezone: string, guil
   return db.transaction(async (tx) => {
     const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
     if (!ev || ev.status !== "scheduled") return null;
-    await tx.update(events).set({ status: "live", panelDirtyAt: new Date(), payoutDirtyAt: new Date(), updatedAt: new Date() }).where(eq(events.id, eventId));
+    // What it pays is fixed now, from its type's and mobs' values at this moment: later edits to DKP Values only reach events that start afterwards. Each week of a weekly event is its own event, so each takes the values at its own start.
+    const payoutRule = ev.awardsDkp ? await currentValues(tx, ev.templateId) : undefined;
+    await tx.update(events).set({ status: "live", panelDirtyAt: new Date(), payoutDirtyAt: new Date(), updatedAt: new Date(), ...(payoutRule ? { payoutRule } : {}) }).where(eq(events.id, eventId));
     await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.started", summary: `${ev.title} started`, entityType: "event", entityId: eventId });
     // A raid for a mob ends the hourly roles held on that mob (its trackers and the like); other roles carry on.
     if (guild && ev.mobId !== null && ev.awardsDkp && !ev.testMode) await closeRolesForRaid(tx, guild, ev.mobId);

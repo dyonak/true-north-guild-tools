@@ -5,6 +5,7 @@ import type { Access } from "./access";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { canEditEvent, requireDkpEvent, finalCheckIdx, listTicks, nextCheck, tickLabel, timedTickCount, type EventRow } from "./events";
+import { currentValues } from "./dkp";
 import { featureEnabled } from "./guild-settings";
 import { canCreateEventType } from "./event-taxonomy";
 import { formatSpan } from "./timers";
@@ -115,8 +116,8 @@ export async function changeEventType(db: Tx, actor: Actor, guild: GuildLike, ev
   const [before] = ev.templateId ? await db.select({ name: eventTemplates.name }).from(eventTemplates).where(eq(eventTemplates.id, ev.templateId)) : [];
   await db
     .update(events)
-    // A running event takes the new type's current payout values.
-    .set({ templateId: type.id, singleAward: ev.awardsDkp && type.singleAward, panelDirtyAt: new Date(), discordEventSyncedAt: null, updatedAt: new Date(), ...(ev.status === "live" ? { payoutRule: {}, payoutDirtyAt: new Date() } : {}) })
+    // A running event takes the new type's payout values as they are now.
+    .set({ templateId: type.id, singleAward: ev.awardsDkp && type.singleAward, panelDirtyAt: new Date(), discordEventSyncedAt: null, updatedAt: new Date(), ...(ev.status === "live" ? { payoutRule: ev.awardsDkp ? await currentValues(db, type.id) : {}, payoutDirtyAt: new Date() } : {}) })
     .where(eq(events.id, ev.id));
   await recordAudit(db, actor, {
     type: "event",
