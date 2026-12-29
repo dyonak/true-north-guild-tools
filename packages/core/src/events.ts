@@ -1238,6 +1238,33 @@ export async function listEventsBetween(db: Tx, from: Date, to: Date) {
     .orderBy(asc(events.startAt));
 }
 
+/**
+ * When the calendar draws an hourly raid as ending. It starts as one hour and
+ * grows by an hour at each On time or hourly attendance check, so a running
+ * raid always reaches an hour past its latest check. Once the raid is stopped
+ * it grows no more and ends at the stop (Dustin, 2026-12-29). Null for
+ * anything that isn't a started hourly raid: those keep the calendar's hour.
+ */
+export function hourlyRaidDisplayEnd(ev: Pick<EventRow, "startAt" | "endedAt" | "status" | "awardsDkp" | "singleAward">, lastCheckAt: Date | null | undefined): Date | null {
+  if (!ev.awardsDkp || ev.singleAward || ev.status === "scheduled" || ev.status === "cancelled") return null;
+  const hour = TICK_MINUTES * 60_000;
+  const least = ev.startAt.getTime() + hour;
+  let end = Math.max(least, (lastCheckAt?.getTime() ?? 0) + hour);
+  if (ev.endedAt) end = Math.max(least, Math.min(end, ev.endedAt.getTime()));
+  return new Date(end);
+}
+
+/** When each event's latest On time or hourly check was taken (kills and No Kills aside), for the calendar. */
+export async function lastTimedChecks(db: Tx, eventIds: number[]): Promise<Map<number, Date>> {
+  if (!eventIds.length) return new Map();
+  const rows = await db
+    .select({ eventId: eventTicks.eventId, at: sql<string>`max(${eventTicks.takenAt})` })
+    .from(eventTicks)
+    .where(and(inArray(eventTicks.eventId, eventIds), eq(eventTicks.kind, "tick")))
+    .groupBy(eventTicks.eventId);
+  return new Map(rows.map((r) => [r.eventId, new Date(r.at)]));
+}
+
 /** Upcoming and running events, soonest first. */
 export async function listOpenEvents(db: Tx) {
   return db.select().from(events).where(inArray(events.status, ["scheduled", "live", "closed"])).orderBy(asc(events.startAt));
