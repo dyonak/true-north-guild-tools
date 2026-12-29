@@ -709,6 +709,21 @@ export const eventImages = pgTable("event_images", {
   createdAt: createdAt(),
 });
 
+/**
+ * A guild's logo for the site header (Settings > Branding): one per guild,
+ * already trimmed and scaled down in the uploader's browser. Its size and
+ * version are in the guild's settings (branding.logo), so the header needs no
+ * query to draw it.
+ */
+export const guildLogos = pgTable("guild_logos", {
+  guildId: guildId().primaryKey(),
+  contentType: text("content_type").notNull(),
+  /** Base64 image data (a few hundred KB at most). */
+  data: text("data").notNull(),
+  createdBy: discordId("created_by"),
+  updatedAt: updatedAt(),
+});
+
 /** flat = extra points at the check; multiplier = the check's payouts times this. */
 export type CheckBonus = { kind: "flat" | "multiplier"; value: number };
 /** "all" or an attendance check's idx → its bonus. */
@@ -1304,6 +1319,7 @@ export const mobPayoutValues = pgTable(
 
 /** Tables with a guild_id column and row-level security. */
 export const GUILD_TABLES = [
+  "guild_logos",
   "event_images",
   "event_loot",
   "members",

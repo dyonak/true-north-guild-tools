@@ -20,6 +20,8 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 header.top { display: flex; align-items: center; gap: 1.5rem; padding: 0.75rem 1.5rem; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 header.top .brand { font-size: 1.25rem; font-weight: 700; color: var(--accent-2); letter-spacing: 0.02em; }
+header.top .brand { display: inline-flex; align-items: center; }
+header.top .brand-logo { display: block; height: 44px; width: auto; max-width: min(340px, 70vw); object-fit: contain; }
 header.top nav { display: flex; gap: 0.25rem; flex-wrap: wrap; flex: 1; }
 header.top nav a { color: var(--text); }
 header.top .me { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.9rem; }
@@ -653,3 +655,25 @@ dialog.gear-dialog { width: min(44rem, 94vw); overflow: visible; margin-top: 8vh
 .icon-choice:hover:not(:disabled), .icon-choice:focus-visible { border-color: var(--accent); }
 .icon-choice.current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .icon-choice img { image-rendering: auto; border-radius: 4px; }
+
+/* Settings > Branding: the logo uploader and its trim box. */
+.logo-stage { position: relative; display: inline-block; max-width: 100%; line-height: 0; user-select: none; touch-action: none; border: 1px solid var(--border); border-radius: 6px; background: repeating-conic-gradient(#1b232d 0% 25%, #141b23 0% 50%) 0 0 / 16px 16px; }
+.logo-stage img { display: block; max-width: 100%; max-height: 360px; -webkit-user-drag: none; pointer-events: none; }
+.logo-shade { position: absolute; background: rgba(5, 8, 12, 0.72); pointer-events: none; }
+.logo-crop { position: absolute; box-sizing: border-box; border: 1px solid var(--accent-2); cursor: move; }
+.logo-handle { position: absolute; }
+.logo-handle::after { content: ""; position: absolute; background: var(--accent-2); border-radius: 2px; }
+.logo-handle.n, .logo-handle.s { left: 0; right: 0; height: 18px; cursor: ns-resize; }
+.logo-handle.n { top: -9px; } .logo-handle.s { bottom: -9px; }
+.logo-handle.e, .logo-handle.w { top: 0; bottom: 0; width: 18px; cursor: ew-resize; }
+.logo-handle.w { left: -9px; } .logo-handle.e { right: -9px; }
+.logo-handle.n::after, .logo-handle.s::after { left: 50%; top: 6px; width: 28px; height: 6px; margin-left: -14px; }
+.logo-handle.e::after, .logo-handle.w::after { top: 50%; left: 6px; width: 6px; height: 28px; margin-top: -14px; }
+.logo-handle.nw, .logo-handle.ne, .logo-handle.sw, .logo-handle.se { width: 20px; height: 20px; }
+.logo-handle.nw { left: -10px; top: -10px; cursor: nwse-resize; } .logo-handle.se { right: -10px; bottom: -10px; cursor: nwse-resize; }
+.logo-handle.ne { right: -10px; top: -10px; cursor: nesw-resize; } .logo-handle.sw { left: -10px; bottom: -10px; cursor: nesw-resize; }
+.logo-handle.nw::after, .logo-handle.ne::after, .logo-handle.sw::after, .logo-handle.se::after { left: 5px; top: 5px; width: 10px; height: 10px; }
+.logo-preview { display: flex; align-items: center; gap: 1.5rem; padding: 0.75rem 1.5rem; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.logo-preview img, .logo-preview canvas { display: block; height: 44px; width: auto; max-width: min(340px, 70vw); object-fit: contain; }
+.logo-preview .brand-text { font-size: 1.25rem; font-weight: 700; color: var(--accent-2); letter-spacing: 0.02em; }
+.logo-preview .muted { white-space: nowrap; }

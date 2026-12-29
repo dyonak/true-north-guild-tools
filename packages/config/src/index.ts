@@ -149,6 +149,24 @@ const welcomeOptionsSchema = z
   })
   .prefault({});
 
+const brandingSchema = z
+  .object({
+    /**
+     * The guild's logo, shown in the site header instead of the guild's name.
+     * The picture itself is in guild_logos; this is what the header needs to
+     * draw it. Unset = the name as text.
+     */
+    logo: z
+      .object({
+        /** Changes with every upload, so browsers fetch the new picture. */
+        version: z.string().min(1).max(40),
+        width: z.number().int().positive(),
+        height: z.number().int().positive(),
+      })
+      .optional(),
+  })
+  .prefault({});
+
 /**
  * A guild's own settings, stored in guilds.settings. Same shape as the old
  * discord section of config.yml, minus the bot credentials.
@@ -162,6 +180,7 @@ export const guildSettingsSchema = z.object({
   events: eventOptionsSchema,
   dkp: dkpOptionsSchema,
   welcome: welcomeOptionsSchema,
+  branding: brandingSchema,
   /**
    * Set once someone saves the Settings tab. From then on config.yml's legacy
    * discord section no longer overwrites these settings at start-up.

@@ -18,6 +18,9 @@ import "./globals.css";
 
 export const dynamic = "force-dynamic";
 
+/** How tall the header draws a guild's logo, in pixels (globals.css .brand-logo matches). */
+const BRAND_LOGO_HEIGHT = 44;
+
 export async function generateMetadata(): Promise<Metadata> {
   const site = await getSite();
   if (site.kind === "guild") {
@@ -79,12 +82,27 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
   const viewer = await getViewer();
   const a = viewer?.access;
+  // Settings > Branding: a logo replaces the guild's name in the header.
+  const logo = site.guild.settings.branding.logo;
   return (
     <html lang="en">
       <body>
         {viewer?.viewingAs ? <ViewAsBar label={VIEW_AS_LABEL[viewer.viewingAs]} /> : null}
         <header className="top">
-          <Link href="/" className="brand">{site.guild.name}</Link>
+          <Link href="/" className="brand">
+            {logo ? (
+              // Sized here so the header doesn't jump while the picture loads.
+              <img
+                className="brand-logo"
+                src={`/api/guild-logo?v=${logo.version}`}
+                alt={site.guild.name}
+                width={Math.max(1, Math.round((BRAND_LOGO_HEIGHT * logo.width) / logo.height))}
+                height={BRAND_LOGO_HEIGHT}
+              />
+            ) : (
+              site.guild.name
+            )}
+          </Link>
           <nav>
             {a?.isGuildMember ? (
               <>
