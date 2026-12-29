@@ -1,12 +1,12 @@
 "use server";
 
 import { DKP_DECAY_FLOOR_MAX, DKP_DECAY_PROTECT_MAX, FEATURES, WELCOME_MESSAGE_MAX, type FeatureLevel, type GuildSettings } from "@tn/config";
-import { applyDkpStart, DEFAULT_WELCOME_MESSAGE, isFeatureLevel, requestWelcomeTest, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
+import { applyDkpStart, DEFAULT_WELCOME_MESSAGE, isFeatureLevel, MAX_LOGO_BYTES, removeGuildLogo, saveGuildLogo, requestWelcomeTest, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
 import { platformDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { clearRoleCache } from "@/lib/discord";
 import { requireSystemAdmin } from "@/lib/viewer";
-import { scoped } from "@/lib/site";
+import { clearSiteCache, scoped } from "@/lib/site";
 
 const CHANNEL_KEYS = ["audit", "timers", "batphone", "raidVoice", "eventCategory", "eventTestCategory", "eventArchive", "welcomeFallback"] as const;
 const ROLE_KEYS = ["applicant", "member", "recruiter", "officer"] as const;
@@ -137,5 +137,27 @@ export async function welcomeTestAction(): Promise<ActionState> {
     const v = await requireSystemAdmin();
     await scoped((db) => requestWelcomeTest(db, v.actor));
     return "Test queued. The bot DMs you the saved welcome within about 20 seconds; the Audit log says whether it worked.";
+  }, ["/"]);
+}
+
+/** The Branding panel's Save button (called directly, not as a form: it sits inside the Settings form). */
+export async function saveLogoAction(fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireSystemAdmin();
+    const file = fd.get("logo");
+    if (!(file instanceof Blob) || file.size === 0) throw new UserError("Choose an image first.");
+    if (file.size > MAX_LOGO_BYTES) throw new UserError("That logo is too large to store. Trim it closer or use a simpler image.");
+    await saveGuildLogo(platformDb(), v.actor, v.guild, new Uint8Array(await file.arrayBuffer()));
+    clearSiteCache();
+    return "Logo saved. It now replaces the guild name at the top of the site.";
+  }, ["/"]);
+}
+
+export async function removeLogoAction(): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireSystemAdmin();
+    await removeGuildLogo(platformDb(), v.actor, v.guild);
+    clearSiteCache();
+    return "Logo removed. The top of the site shows the guild name again.";
   }, ["/"]);
 }

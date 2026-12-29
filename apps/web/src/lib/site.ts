@@ -24,6 +24,11 @@ export const getSite = cache(async (): Promise<HostTarget> => {
 const HOST_TTL_MS = 15_000;
 const hostCache = new Map<string, { target: HostTarget; at: number }>();
 
+/** After a change the very next page must show (the header logo): forget the reused guild lookups. */
+export function clearSiteCache() {
+  hostCache.clear();
+}
+
 export const getGuild = cache(async (): Promise<GuildContext | null> => {
   const site = await getSite();
   return site.kind === "guild" ? site.guild : null;

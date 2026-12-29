@@ -323,6 +323,13 @@
       "when": 1798508028528,
       "tag": "0045_attendance_review_dms",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1798564687113,
+      "tag": "0046_guild_logos",
+      "breakpoints": true
     }
   ]
 }

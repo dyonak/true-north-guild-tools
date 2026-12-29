@@ -1,16 +1,17 @@
 import { inArray } from "drizzle-orm";
 import { DKP_DECAY_FLOOR_MAX, DKP_DECAY_PROTECT_MAX, FEATURE_LEVELS, WELCOME_MESSAGE_MAX } from "@tn/config";
 import Link from "next/link";
-import { currentItemImport, decayStatus, DEFAULT_WELCOME_MESSAGE, FEATURE_LEVEL_LABEL, gameLinkCounts, iconCounts, IMPORT_PAGE_SIZE } from "@tn/core";
+import { currentItemImport, decayStatus, DEFAULT_WELCOME_MESSAGE, LOGO_MAX_HEIGHT, LOGO_MAX_WIDTH, FEATURE_LEVEL_LABEL, gameLinkCounts, iconCounts, IMPORT_PAGE_SIZE } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { LocalTime } from "@/components/LocalTime";
 import { DkpDecayFields } from "@/components/DkpDecayFields";
+import { BrandingLogo } from "@/components/BrandingLogo";
 import { WelcomeTestButton } from "@/components/WelcomeTestButton";
 import { discordServerInfo, type DiscordChannel, type DiscordRole } from "@/lib/discord-server";
 import { scoped } from "@/lib/site";
 import { requireSystemAdmin } from "@/lib/viewer";
-import { itemImportAction, saveSettingsAction, welcomeTestAction } from "./actions";
+import { itemImportAction, removeLogoAction, saveLogoAction, saveSettingsAction, welcomeTestAction } from "./actions";
 
 const ROLE_LABELS = { applicant: "Applicant", member: "Member", recruiter: "Recruiter", officer: "Officer" } as const;
 
@@ -195,6 +196,22 @@ export default async function SettingsPage() {
               </datalist>
             </label>
           </div>
+        </div>
+
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Branding</h2>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            Show your guild&apos;s logo at the top of every page instead of the name &quot;{guild.name}&quot;. Upload an image, drag the
+            edges of the box to trim it, and save. The logo saves on its own, apart from the Save button at the bottom of this page.
+          </p>
+          <BrandingLogo
+            guildName={guild.name}
+            current={s.branding.logo ? { src: `/api/guild-logo?v=${s.branding.logo.version}`, width: s.branding.logo.width, height: s.branding.logo.height } : null}
+            maxWidth={LOGO_MAX_WIDTH}
+            maxHeight={LOGO_MAX_HEIGHT}
+            save={saveLogoAction}
+            remove={removeLogoAction}
+          />
         </div>
 
         <div className="panel">

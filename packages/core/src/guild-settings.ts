@@ -113,8 +113,13 @@ export async function saveGuildSettings(db: Tx, actor: Actor, guild: GuildContex
     }
   }
 
+  // The logo is saved on its own (Settings > Branding): keep what is stored now, not what this page was loaded with.
+  const [stored] = await db.select({ settings: guilds.settings }).from(guilds).where(eq(guilds.id, guild.id));
+  const branding = (stored?.settings as Partial<GuildSettings> | undefined)?.branding ?? before.branding;
+
   const parsed = guildSettingsSchema.safeParse({
     ...before,
+    branding,
     roles: input.roles,
     channels: { ...before.channels, ...input.channels },
     features: input.features,
