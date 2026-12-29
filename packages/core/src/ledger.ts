@@ -53,9 +53,10 @@ export const isSpend = sql`(${dkpLedger.reason} = 'item_purchase' or (${dkpLedge
 /**
  * Rows that count toward balances: points from archived events, and points
  * given outside an event (/dkp adjust). An event's awards, hand awards and
- * item costs start counting when it is archived.
+ * item costs start counting when it is archived. Nothing from an event that
+ * started before DKP did ever counts.
  */
-export const isCounted = sql`(${dkpLedger.eventId} is null or exists (select 1 from events ce where ce.id = ${dkpLedger.eventId} and ce.status = 'archived'))`;
+export const isCounted = sql`(${dkpLedger.eventId} is null or exists (select 1 from events ce where ce.id = ${dkpLedger.eventId} and ce.status = 'archived' and not ce.before_dkp_start))`;
 
 /** Refunds item costs not refunded yet, each with a row pointing at the cost it cancels. Returns the rows written. */
 export async function refundPurchases(tx: Tx, where: SQL, extra: { note: string; createdBy: string | null }) {

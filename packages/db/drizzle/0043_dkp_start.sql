@@ -1,0 +1,1 @@
+ALTER TABLE "events" ADD COLUMN "before_dkp_start" boolean DEFAULT false NOT NULL;

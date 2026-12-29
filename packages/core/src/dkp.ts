@@ -694,6 +694,8 @@ export interface Award {
  * that member's.
  */
 export async function computeAwards(db: Tx, ev: EventRow, snap: PayoutSnapshot, memberId?: string): Promise<Award[]> {
+  // Started before DKP did: it pays nothing, pending or archived.
+  if (ev.beforeDkpStart) return [];
   const ticks = await db.select().from(eventTicks).where(eq(eventTicks.eventId, ev.id)).orderBy(asc(eventTicks.idx));
   const att = ticks.length
     ? await db
@@ -825,7 +827,7 @@ export async function settleEvent(db: Tx, guild: GuildLike & { timezone: string 
     if (!ev) return null;
     const clear = () => tx.update(events).set({ payoutDirtyAt: null }).where(and(eq(events.id, eventId), lte(events.payoutDirtyAt, seenAt)));
     // An event that doesn't award DKP pays nothing by any route, whatever values its type or mob has.
-    if (!ev.awardsDkp || (guild.settings.features.dkp ?? "off") === "off" || ev.status === "scheduled" || ev.status === "cancelled") {
+    if (!ev.awardsDkp || ev.beforeDkpStart || (guild.settings.features.dkp ?? "off") === "off" || ev.status === "scheduled" || ev.status === "cancelled") {
       await clear();
       return null;
     }
@@ -1005,6 +1007,7 @@ export interface AttendanceWorth {
  * were set, or it was archived without any being written.
  */
 export async function attendanceWorth(db: Tx, ev: EventRow): Promise<AttendanceWorth | null> {
+  if (ev.beforeDkpStart) return null;
   const snap = snapshotOf(ev) ?? (ev.status === "archived" ? null : await currentValues(db, ev.templateId));
   if (!snap) return null;
   if (ev.status === "archived") {
@@ -1315,7 +1318,8 @@ export async function eventDkp(db: Tx, ev: EventRow) {
     .innerJoin(members, eq(members.discordId, dkpLedger.memberId))
     .leftJoin(characters, eq(characters.id, dkpLedger.characterId))
     // Before archiving, automatic awards come from the preview, not the ledger.
-    .where(and(eq(dkpLedger.eventId, ev.id), pending ? sql`not (${autoRows(ev.id)})` : undefined))
+    // An event that started before DKP did has no totals: nothing of it counts.
+    .where(and(eq(dkpLedger.eventId, ev.id), ev.beforeDkpStart ? sql`false` : undefined, pending ? sql`not (${autoRows(ev.id)})` : undefined))
     .groupBy(dkpLedger.memberId, members.displayName, dkpLedger.characterId, characters.name);
   const byKey = new Map(rows.map((r) => [`${r.memberId}|${r.characterId ?? "-"}`, { ...r }]));
   if (pending && snap && (ev.status === "live" || ev.status === "closed")) {

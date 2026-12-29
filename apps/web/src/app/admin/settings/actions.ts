@@ -1,7 +1,7 @@
 "use server";
 
 import { DKP_DECAY_FLOOR_MAX, DKP_DECAY_PROTECT_MAX, FEATURES, WELCOME_MESSAGE_MAX, type FeatureLevel, type GuildSettings } from "@tn/config";
-import { DEFAULT_WELCOME_MESSAGE, isFeatureLevel, requestWelcomeTest, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
+import { applyDkpStart, DEFAULT_WELCOME_MESSAGE, isFeatureLevel, requestWelcomeTest, parseIdList, saveGuildSettings, startItemImport, stopItemImport, UserError } from "@tn/core";
 import { platformDb } from "@tn/db";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { clearRoleCache } from "@/lib/discord";
@@ -86,7 +86,7 @@ export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<
     const leaders = str(fd, "guildLeaders");
     const admins = str(fd, "guildAdmins");
 
-    await saveGuildSettings(platformDb(), v.actor, v.guild, {
+    const saved = await saveGuildSettings(platformDb(), v.actor, v.guild, {
       timezone: str(fd, "timezone") || v.guild.timezone,
       roles,
       channels,
@@ -103,6 +103,9 @@ export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<
       guildAdmins: admins === undefined ? current.guildAdmins : parseIdList(admins),
     });
     clearRoleCache(v.guild.id);
+    // DKP just opened to Everyone: balances and pending DKP go to zero now (the bot's next pass would do it too).
+    const started = await scoped((db) => applyDkpStart(db, { settings: saved.settings, timezone: v.guild.timezone }));
+    if (started) return `Settings saved. DKP has started: every balance is now zero and ${started.events === 1 ? "1 earlier event pays" : `${started.events} earlier events pay`} nothing. Events that start from now on pay as usual.`;
     return "Settings saved. The bot picks them up within a minute.";
   }, ["/"]);
 }

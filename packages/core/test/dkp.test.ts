@@ -4,6 +4,8 @@ import { auditLog, dkpLedger, events, eventTemplates, eventTypePayouts, members,
 import { guildSettingsSchema } from "@tn/config";
 import {
   adjustDkp,
+  applyDkpStart,
+  saveGuildSettings,
   formatDate,
   memberActivity,
   addEventLoot,
@@ -63,7 +65,8 @@ import {
   type Transaction,
   type EventInput,
 } from "../src/index";
-import { actorFor, setupDb, teardownDb, testSettings } from "./helpers";
+import { getGuildById } from "@tn/db";
+import { actorFor, platformTestDb, setupDb, teardownDb, testSettings } from "./helpers";
 
 const OFFICER = "300000000000000001";
 const A = "300000000000000003";
@@ -872,5 +875,81 @@ describe("items, hand awards and balances", () => {
     expect(all.byMember.get(B)?.percent ?? 0).toBe(other.percent);
     expect(act.recentEvents.map((e) => e.title)).toEqual(["One"]);
     expect(act.recentLoot[0]).toMatchObject({ name: "Robe", characterName: "Annalt", cost: 3 });
+  });
+});
+
+describe("the start of DKP", () => {
+  const started = (startAt: Date) => ({ settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" }, dkp: { startAt: startAt.toISOString() } }), timezone: TZ });
+  const balance = async (memberId: string) => (await allBalances(db)).byMember.get(memberId)?.balance ?? 0;
+
+  it("zeroes balances and pending DKP, and only events that start afterwards pay", async () => {
+    await values();
+    // Archived while DKP was being tested: On time 1 each, already counting.
+    const old = await liveEvent({ title: "Old Raid" });
+    await recordTick(db, old.id, 0, [A, B], 2);
+    await autoCloseEvent(db, old.id);
+    await archiveWithAwards(db, on, old.id);
+    // Held but not archived yet: pending awards and an item cost.
+    const held = await liveEvent({ title: "Held Raid" });
+    await recordTick(db, held.id, 0, [A, B], 2);
+    await addEventLoot(db, officer, on, held.id, "Robe", "Bodru", undefined, 3);
+    // Earned outside events.
+    await adjustDkp(db, officer, on, "Annmain", 7, "testing");
+    // Already on the calendar, starting after DKP does.
+    const later = await createEvent(db, officer, on, input({ typeId: ids.type, mobId: ids.zladen, title: "Later Raid" }));
+    expect(await balance(A)).toBe(8);
+    expect(await balance(B)).toBe(1);
+    expect((await memberTransactions(db, on.settings, A)).rows.some((r) => r.pendingUntil)).toBe(true);
+
+    const at = new Date();
+    const g = started(at);
+    expect(await applyDkpStart(db, on)).toBeNull(); // no start time yet
+    expect(await applyDkpStart(db, g)).toMatchObject({ events: 2, members: 1 });
+    expect(await applyDkpStart(db, g)).toBeNull(); // once only
+    expect(await balance(A)).toBe(0);
+    expect(await balance(B)).toBe(0);
+    expect((await db.select().from(auditLog).where(eq(auditLog.action, "dkp.started")))).toHaveLength(1);
+
+    // Earlier events show and pay nothing, also when they archive later.
+    const heldNow = (await getEvent(db, held.id))!;
+    expect(heldNow.beforeDkpStart).toBe(true);
+    expect((await eventDkp(db, heldNow)).totals).toEqual([]);
+    expect(await attendanceWorth(db, heldNow)).toBeNull();
+    await autoCloseEvent(db, held.id);
+    expect(await archiveWithAwards(db, g, held.id)).toBeNull();
+    expect(await balance(A)).toBe(0);
+    expect(await balance(B)).toBe(0);
+    // The history keeps only what was outside events, and the row that cancelled it.
+    const tx = (await memberTransactions(db, g.settings, A)).rows;
+    expect(tx.map((r) => [r.type, r.amount]).sort()).toEqual([["Adjustment", 7], ["DKP start", -7]].sort());
+    expect((await memberTransactions(db, g.settings, B)).rows).toEqual([]);
+
+    // The raid that starts after it pays as usual.
+    expect((await getEvent(db, later.id))!.beforeDkpStart).toBe(false);
+    await startEvent(db, later.id, TZ);
+    await recordTick(db, later.id, 0, [A], 1);
+    await autoCloseEvent(db, later.id);
+    expect((await archiveWithAwards(db, g, later.id))!.written).toBe(1);
+    expect(await balance(A)).toBe(1);
+    // And so does anything given by hand from then on.
+    await adjustDkp(db, officer, g, "Bodru", 4, "welcome");
+    expect(await balance(B)).toBe(4);
+  });
+
+  it("is stamped the first time DKP goes to Everyone, and never again", async () => {
+    const pdb = platformTestDb();
+    const leader = actorFor("900000000000000001", []);
+    const save = async (dkp: "off" | "officers" | "everyone") => {
+      const g = (await getGuildById(pdb, 1))!;
+      const s = g.settings;
+      await saveGuildSettings(pdb, leader, g, { timezone: g.timezone, roles: s.roles, channels: s.channels, features: { ...s.features, dkp }, events: s.events, guildLeaders: s.guildLeaders, guildAdmins: s.guildAdmins, dkp: { spending: "pooled", decay: s.dkp.decay } });
+      return (await getGuildById(pdb, 1))!.settings.dkp.startAt;
+    };
+    expect(await save("officers")).toBeUndefined();
+    const first = await save("everyone");
+    expect(first).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await save("officers")).toBe(first);
+    expect(await save("everyone")).toBe(first);
   });
 });

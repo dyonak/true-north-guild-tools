@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listMobs, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, dkpVisible, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listMobs, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
@@ -399,6 +399,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
           ⚠️ A DKP raid, {ev.raidConflict.title}, was scheduled for <LocalTime iso={ev.raidConflict.startAt} short />, which overlaps this event. Please move or delete it.
         </p>
       ) : null}
+      {ev.beforeDkpStart && dkpVisible(guild, access) ? <p className="msg warn">This event started before DKP did, so it pays no DKP.</p> : null}
       <p>
         <LocalTime iso={ev.startAt.toISOString()} />
         {ev.channelId ? (
