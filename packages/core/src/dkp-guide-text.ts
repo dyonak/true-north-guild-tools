@@ -91,6 +91,8 @@ export const GUIDE_BLOCKS = {
     title: "After you win",
     text: `1. **Add the item to the event yourself.** The high bidder does this, with the **Add Item** button on the event's panel in its Discord channel, or with \`/event item add\` there or in its thread. Name the item and your character, and put your winning bid in DKP (\`cost\` in the command). That is what the item costs you.
 2. Check the bot's reply shows the right cost. If it's wrong, delete the item and add it again. An officer can also fix it for you.
+
+Recording your win is your responsibility. So the record stays right, any guild member or applicant can also add an item, with its cost, for whoever won it.
 3. The cost comes out of your balance when the event is archived, together with what you earned there.
 
 Items lock when the event closes, {closeHours} after it starts, so add yours during the raid. If one was recorded by mistake, deleting it from the event refunds its cost.`,
