@@ -15,6 +15,7 @@ import {
 import { eventMobLoot, featureEnabled, findItem, listEventLoot, lootDeleteOptions, matchLootItem, MAX_AMOUNT, removeEventLoot, requireItemButtons, UserError, winnerCharacters, type Actor, type EventRow } from "@tn/core";
 import type { BotContext } from "./context";
 import { recordEventItem } from "./commands/item";
+import { log } from "./log";
 
 /**
  * The raid panel's Add Item and Delete Item buttons (Dustin, 2026-12-27).
@@ -25,6 +26,9 @@ import { recordEventItem } from "./commands/item";
  * a pick list of what the event's mob drops, a member search for the winner,
  * and, for a typed name that isn't exact, a list of the closest items to pick
  * from before anything is recorded.
+ *
+ * What a button did is announced in the event's discussion thread, not the
+ * event channel (Dustin, 2026-12-29).
  */
 
 /** Custom ids: ev:<action>:<eventId>[:<token>] */
@@ -159,6 +163,39 @@ function pickMessage(token: string, p: Pending) {
   return { content: `${lines.join("\n")}\n-# Nothing is recorded until you finish picking.`, components: rows };
 }
 
+/** Posts in the event's discussion thread. False when there is no thread or the bot can't post there. */
+async function postInThread(ctx: BotContext, ev: Pick<EventRow, "id" | "threadId">, content: string) {
+  if (!ev.threadId) return false;
+  try {
+    const guild = await ctx.discordGuild();
+    const thread = await guild.channels.fetch(ev.threadId);
+    if (!thread?.isThread() || thread.locked) return false;
+    await thread.send({ content, allowedMentions: { parse: [] } });
+    return true;
+  } catch (err) {
+    log.error(`item message for event ${ev.id} couldn't be posted in its thread`, err);
+    return false;
+  }
+}
+
+/**
+ * Says what an item button did. The public message goes to the event's
+ * discussion thread, so the event channel stays clear (Dustin, 2026-12-29),
+ * and the person who pressed the button gets a private note pointing there.
+ * With no thread to post in, it's posted in the channel as before.
+ */
+export async function deliver(ctx: BotContext, ev: Pick<EventRow, "id" | "threadId">, interaction: ModalSubmitInteraction<"cached"> | StringSelectMenuInteraction<"cached">, content: string) {
+  const posted = interaction.channelId !== ev.threadId && (await postInThread(ctx, ev, content));
+  const note = posted ? `Posted in <#${ev.threadId}>: ${content}`.slice(0, 2000) : "Done.";
+  const none = { parse: [] as never[] };
+  // A pick list's own private message is rewritten; a form gets a new private reply.
+  if (interaction.isStringSelectMenu() || interaction.deferred) {
+    await interaction.editReply({ content: note, components: [], allowedMentions: none });
+    if (!posted) await interaction.followUp({ content, allowedMentions: none });
+  } else if (posted) await interaction.reply({ ...quiet, content: note });
+  else await interaction.reply({ content, allowedMentions: none });
+}
+
 type ItemInteraction = ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached"> | ModalSubmitInteraction<"cached">;
 
 /** Handles the item buttons, their forms and their follow-up picks. `redraw` refreshes the panel. */
@@ -185,7 +222,7 @@ export async function handleItemForms(ctx: BotContext, actor: Actor, ev: EventRo
   if (interaction.isModalSubmit() && action === "delitemform") {
     const id = Number(interaction.fields.getStringSelectValues(F.loot)[0]);
     const r = await ctx.run((db) => removeEventLoot(db, actor, ctx.guild, id));
-    await interaction.reply({ content: `🗑️ ${actor.name} deleted **${r.loot.name}**${r.loot.characterName ? ` → **${r.loot.characterName}**` : ""}${r.loot.cost ? ` (${r.loot.cost} DKP, given back)` : ""} from ${ev.title}'s items.`, allowedMentions: { parse: [] } });
+    await deliver(ctx, ev, interaction, `🗑️ ${actor.name} deleted **${r.loot.name}**${r.loot.characterName ? ` → **${r.loot.characterName}**` : ""}${r.loot.cost ? ` (${r.loot.cost} DKP, given back)` : ""} from ${ev.title}'s items.`);
     return redraw();
   }
 
@@ -216,9 +253,8 @@ export async function handleItemForms(ctx: BotContext, actor: Actor, ev: EventRo
     else p.characters = w.choices;
 
     if (p.item !== null && p.character !== null) {
-      const content = await recordEventItem(ctx, actor, ev, p.item, p.character, p.cost, () => interaction.deferReply().then(() => undefined));
-      if (interaction.deferred) await interaction.editReply({ content, allowedMentions: { parse: [] } });
-      else await interaction.reply({ content, allowedMentions: { parse: [] } });
+      const content = await recordEventItem(ctx, actor, ev, p.item, p.character, p.cost, () => interaction.deferReply(quiet).then(() => undefined));
+      await deliver(ctx, ev, interaction, content);
       return redraw();
     }
     await interaction.reply({ ...quiet, ...pickMessage(remember(p), p) });
@@ -242,8 +278,7 @@ export async function handleItemForms(ctx: BotContext, actor: Actor, ev: EventRo
     await interaction.deferUpdate();
     try {
       const content = await recordEventItem(ctx, actor, ev, p.item, p.character, p.cost);
-      await interaction.editReply({ content: "Recorded.", components: [] });
-      await interaction.followUp({ content, allowedMentions: { parse: [] } });
+      await deliver(ctx, ev, interaction, content);
     } catch (err) {
       if (!(err instanceof UserError)) throw err;
       await interaction.editReply({ content: err.message, components: [] });
