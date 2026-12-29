@@ -87,8 +87,10 @@ export function parseCost(raw: string, required = false): number | null {
   return Number(text);
 }
 
-export function addItemForm(eventId: number, mobLoot: Awaited<ReturnType<typeof eventMobLoot>>, withCost: boolean, costRequired = false) {
-  const modal = new ModalBuilder().setCustomId(ITEM_ID.addForm(eventId)).setTitle("Add Item");
+/** `own` = opened from the attendance overview DM: the item is one the person won themselves, so there is no winner to pick. */
+export function addItemForm(eventId: number, mobLoot: Awaited<ReturnType<typeof eventMobLoot>>, withCost: boolean, costRequired = false, own = false) {
+  const title = own ? "Add Missed Item" : "Add Item";
+  const modal = new ModalBuilder().setCustomId(ITEM_ID.addForm(eventId)).setTitle(title);
   if (mobLoot) {
     modal.addLabelComponents(
       new LabelBuilder()
@@ -108,11 +110,15 @@ export function addItemForm(eventId: number, mobLoot: Awaited<ReturnType<typeof 
       .setLabel(mobLoot ? "Or another item" : "Item")
       .setDescription("The start of its name is enough: you'll get the closest matches to pick from. A wiki link works too.")
       .setTextInputComponent(new TextInputBuilder().setCustomId(F.item).setStyle(TextInputStyle.Short).setMaxLength(300).setRequired(!mobLoot).setPlaceholder("Robe of Shifting Sand")),
-    new LabelBuilder()
-      .setLabel("Winner")
-      .setDescription("Start typing a name to search. The character they signed up with is used.")
-      .setUserSelectMenuComponent(new UserSelectMenuBuilder().setCustomId(F.winner).setPlaceholder("Who won it").setMinValues(1).setMaxValues(1)),
   );
+  if (!own) {
+    modal.addLabelComponents(
+      new LabelBuilder()
+        .setLabel("Winner")
+        .setDescription("Start typing a name to search. The character they signed up with is used.")
+        .setUserSelectMenuComponent(new UserSelectMenuBuilder().setCustomId(F.winner).setPlaceholder("Who won it").setMinValues(1).setMaxValues(1)),
+    );
+  }
   if (withCost) {
     modal.addLabelComponents(
       new LabelBuilder()
@@ -230,7 +236,7 @@ export async function announceSiteItems(ctx: BotContext, nonce: (lootId: number)
  * and the person who pressed the button gets a private note pointing there.
  * With no thread to post in, it's posted in the channel as before.
  */
-export async function deliver(ctx: BotContext, ev: Pick<EventRow, "id" | "threadId">, interaction: ModalSubmitInteraction<"cached"> | StringSelectMenuInteraction<"cached">, content: string) {
+export async function deliver(ctx: BotContext, ev: Pick<EventRow, "id" | "threadId">, interaction: ModalSubmitInteraction | StringSelectMenuInteraction, content: string) {
   const posted = interaction.channelId !== ev.threadId && (await postInThread(ctx, ev, content));
   const note = posted ? `Posted in <#${ev.threadId}>: ${content}`.slice(0, 2000) : "Done.";
   const none = { parse: [] as never[] };
@@ -242,7 +248,7 @@ export async function deliver(ctx: BotContext, ev: Pick<EventRow, "id" | "thread
   else await interaction.reply({ content, allowedMentions: none });
 }
 
-type ItemInteraction = ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached"> | ModalSubmitInteraction<"cached">;
+type ItemInteraction = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 
 /** Handles the item buttons, their forms and their follow-up picks. `redraw` refreshes the panel. */
 export async function handleItemForms(ctx: BotContext, actor: Actor, ev: EventRow, interaction: ItemInteraction, action: string, token: string | undefined, redraw: () => Promise<void>) {
@@ -252,7 +258,8 @@ export async function handleItemForms(ctx: BotContext, actor: Actor, ev: EventRo
   if (interaction.isButton() && action === "additem") {
     requireItemButtons(ctx.guild, actor, ev, "add");
     const mobLoot = await ctx.run((db) => eventMobLoot(db, ev));
-    await interaction.showModal(addItemForm(ev.id, mobLoot, withCost, costRequired));
+    // In a DM (the attendance overview) there is nobody else to pick: the item is the presser's own.
+    await interaction.showModal(addItemForm(ev.id, mobLoot, withCost, costRequired, !interaction.inGuild()));
     return;
   }
 
@@ -280,7 +287,7 @@ export async function handleItemForms(ctx: BotContext, actor: Actor, ev: EventRo
     const typed = has(F.item) ? fields.getTextInputValue(F.item).trim() : "";
     const known = has(F.known) ? (fields.getStringSelectValues(F.known)[0] ?? "") : "";
     if (!typed && !known) throw new UserError("Pick an item from the list or type its name.");
-    const winnerId = fields.getSelectedUsers(F.winner, true).first()?.id;
+    const winnerId = has(F.winner) ? fields.getSelectedUsers(F.winner, true).first()?.id : interaction.user.id;
     if (!winnerId) throw new UserError("Pick who won the item.");
     const cost = has(F.cost) ? parseCost(fields.getTextInputValue(F.cost), costRequired) : null;
 

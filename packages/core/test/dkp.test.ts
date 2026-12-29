@@ -1,9 +1,18 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { auditLog, dkpLedger, events, eventTemplates, eventTypePayouts, members, mobPayoutValues, mobs, payoutTypes, type Db } from "@tn/db";
+import { auditLog, dkpLedger, eventReviewDms, events, eventTemplates, eventTypePayouts, members, mobPayoutValues, mobs, payoutTypes, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   adjustDkp,
+  attendanceReview,
+  claimReviewDms,
+  finishedReviewBatches,
+  finishReviewDm,
+  queueAttendanceReviews,
+  reportReviewBatch,
+  REVIEW_RECLAIM_MS,
+  REVIEW_RESPONSIBILITY,
+  reviewMessage,
   applyDkpStart,
   saveGuildSettings,
   formatDate,
@@ -984,5 +993,136 @@ describe("the start of DKP", () => {
     await new Promise((r) => setTimeout(r, 5));
     expect(await save("officers")).toBe(first);
     expect(await save("everyone")).toBe(first);
+  });
+});
+
+describe("attendance overview DMs", () => {
+  const C = "300000000000000005";
+
+  it("queues everyone on any attendance at the close warning, only with DKP on for Everyone", async () => {
+    await values();
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A, B], 2);
+    await recordTick(db, ev.id, 1, [A], 1);
+    // DKP off or still in testing: nobody is sent anything.
+    expect(await queueAttendanceReviews(db, off, ev)).toBe(0);
+    expect(await queueAttendanceReviews(db, testing, ev)).toBe(0);
+    expect(await db.select().from(eventReviewDms)).toHaveLength(0);
+    // A raid from before DKP started pays nothing, so there is nothing to check.
+    expect(await queueAttendanceReviews(db, on, { ...ev, beforeDkpStart: true })).toBe(0);
+    expect(await queueAttendanceReviews(db, on, ev)).toBe(2);
+    // Running it again (a retry after a restart) queues nobody twice.
+    expect(await queueAttendanceReviews(db, on, ev)).toBe(0);
+    expect((await db.select().from(eventReviewDms)).map((r) => [r.memberId, r.state]).sort()).toEqual([
+      [A, "pending"],
+      [B, "pending"],
+    ]);
+    // A test event: its creator only, like its close warning.
+    const test = await liveEvent({ title: "Test Raid" });
+    await recordTick(db, test.id, 0, [A, OFFICER], 2);
+    expect(await queueAttendanceReviews(db, on, { ...test, testMode: true })).toBe(1);
+    expect((await db.select().from(eventReviewDms).where(eq(eventReviewDms.eventId, test.id))).map((r) => r.memberId)).toEqual([OFFICER]);
+  });
+
+  it("shows each check, what it's worth, the total and the member's own items", async () => {
+    await values();
+    const ev = await liveEvent({}, [[a, ids.annMain!]]);
+    await recordTick(db, ev.id, 0, [A, B], 2);
+    await recordTick(db, ev.id, 1, [B], 1);
+    await recordKill(db, officer, on, ev, "Zladen");
+    const [kill] = await pendingKills(db, ev.id);
+    await recordKillVoice(db, kill!.id, [A, B], false);
+    await addEventLoot(db, officer, on, ev.id, "Robe of Sand", "Annmain", undefined, 30);
+    await addEventLoot(db, officer, on, ev.id, "Bo's Staff", "Bodru", undefined, 5);
+    const fresh = (await getEvent(db, ev.id))!;
+    const r = (await attendanceReview(db, on.settings, fresh, A))!;
+    expect(r.character).toBe("Annmain");
+    expect(r.checks).toEqual([
+      { label: "On time", on: true, worth: 1 },
+      { label: "Hour 1", on: false, worth: 2 },
+      { label: "Kill 1: Zladen", on: true, worth: 25 },
+    ]);
+    expect(r.total).toBe(26);
+    expect(r.loot).toEqual([{ name: "Robe of Sand", url: null, characterName: "Annmain", cost: 30 }]);
+    expect(r.itemsOpen).toBe(true);
+    // The total matches what the event page shows as pending.
+    expect((await eventDkp(db, fresh)).totals.find((t) => t.memberId === A)?.total).toBe(26);
+    // Someone who isn't on any attendance has no overview.
+    await db.insert(members).values({ discordId: C, displayName: "Cy", username: "cy", roles: ["member"] });
+    expect(await attendanceReview(db, on.settings, fresh, C)).toBeNull();
+
+    const text = reviewMessage(r, { guildName: "True North", eventUrl: "https://tn.example/schedule/1" });
+    expect(text).toContain("Your attendance at Zladen Raid");
+    expect(text).toContain("✅ On time: 1 DKP");
+    expect(text).toContain("▫️ Hour 1: not on it (2 DKP)");
+    expect(text).toContain("✅ Kill 1: Zladen: 25 DKP");
+    expect(text).toContain("**Total: 26 DKP**");
+    expect(text).toContain("💰 Robe of Sand → Annmain for 30 DKP");
+    expect(text).not.toContain("Bo's Staff");
+    expect(text).toContain("**Fix My Attendance**");
+    expect(text).toContain("**Add Missed Item**");
+    expect(text.trimEnd().endsWith(REVIEW_RESPONSIBILITY)).toBe(true);
+    expect(text).toContain("It is your responsibility to ensure the accuracy of your DKP data");
+    expect(text).toContain("may lead to DKP docks or other interventions by our leadership team");
+    expect(text.length).toBeLessThanOrEqual(2000);
+    // Once the raid has closed, items are locked: the overview says so instead of offering the button.
+    expect(reviewMessage({ ...r, itemsOpen: false }, { guildName: "True North" })).toContain("items are locked");
+    // A very long raid still fits in one Discord message, with the instructions and the warning intact.
+    const long = reviewMessage({ ...r, checks: Array.from({ length: 60 }, (_, i) => ({ label: `Kill ${i + 1}: A Mob With A Long Name`, on: true, worth: 100 })) }, { guildName: "True North", eventUrl: "https://tn.example/schedule/1" });
+    expect(long.length).toBeLessThanOrEqual(2000);
+    expect(long.trimEnd().endsWith(REVIEW_RESPONSIBILITY)).toBe(true);
+  });
+
+  it("a single award raid shows one line and what Kill or No Kill would pay", async () => {
+    await ensureStarterPayoutTypes(db);
+    const p = Object.fromEntries((await listPayoutTypes(db)).map((x) => [x.name, x.id]));
+    const [single] = await db.insert(eventTemplates).values({ name: "Single Raid Event", singleAward: true }).returning();
+    await saveEventTypePayouts(db, officer, on, single!.id, [
+      { payoutTypeId: p.Kill!, amount: 25 },
+      { payoutTypeId: p["No Kill"]!, amount: 4 },
+    ]);
+    const ev = await liveEvent({ typeId: single!.id, mobId: null });
+    await recordTick(db, ev.id, 0, [A], 1);
+    const open = (await attendanceReview(db, on.settings, (await getEvent(db, ev.id))!, A))!;
+    expect(open).toMatchObject({ single: true, checks: [], open: { ifKill: 25, ifNoKill: 4 } });
+    expect(reviewMessage(open, { guildName: "" })).toContain("Kill pays 25 DKP, No Kill pays 4 DKP");
+    await setSingleOutcome(db, officer, on, (await getEvent(db, ev.id))!, "kill");
+    const killed = (await attendanceReview(db, on.settings, (await getEvent(db, ev.id))!, A))!;
+    expect(killed).toMatchObject({ open: null, total: 25 });
+    expect(reviewMessage(killed, { guildName: "" })).toContain("**Total: 25 DKP**");
+  });
+
+  it("sends each once, retries what was cut off, and sums the event up in one audit entry", async () => {
+    await values();
+    const ev = await liveEvent();
+    await recordTick(db, ev.id, 0, [A, B, OFFICER], 3);
+    await queueAttendanceReviews(db, on, ev);
+    const t0 = new Date();
+    const first = await claimReviewDms(db, 2, t0);
+    expect(first).toHaveLength(2);
+    // Taken rows aren't handed out again, and nothing is summed up while any are still out.
+    const second = await claimReviewDms(db, 5, t0);
+    expect(second).toHaveLength(1);
+    expect(await claimReviewDms(db, 5, t0)).toHaveLength(0);
+    expect(await finishedReviewBatches(db)).toEqual([]);
+    await finishReviewDm(db, ev.id, first[0]!.memberId, "sent");
+    await finishReviewDm(db, ev.id, first[1]!.memberId, "closed");
+    // Discord was unreachable: back in the queue.
+    await finishReviewDm(db, ev.id, second[0]!.memberId, "retry");
+    const again = await claimReviewDms(db, 5, t0);
+    expect(again).toEqual(second);
+    // The bot restarted mid-send: the row is taken again a few minutes later.
+    expect(await claimReviewDms(db, 5, new Date(t0.getTime() + REVIEW_RECLAIM_MS - 1000))).toHaveLength(0);
+    expect(await claimReviewDms(db, 5, new Date(t0.getTime() + REVIEW_RECLAIM_MS + 1000))).toEqual(second);
+    await finishReviewDm(db, ev.id, second[0]!.memberId, "sent");
+    const [batch] = await finishedReviewBatches(db);
+    expect(batch).toMatchObject({ eventId: ev.id, sent: 2, failed: 0, skipped: 0, closed: [first[1]!.memberId] });
+    expect(await reportReviewBatch(db, ev, batch!)).toBe(true);
+    expect(await reportReviewBatch(db, ev, batch!)).toBe(false);
+    expect(await finishedReviewBatches(db)).toEqual([]);
+    const audits = await db.select().from(auditLog).where(eq(auditLog.action, "event.attendance_review"));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.summary).toBe("Attendance overview DMs for Zladen Raid: 2 sent, 1 with DMs closed (pinged in the event channel instead)");
+    expect(audits[0]!.type).toBe("dkp");
   });
 });
