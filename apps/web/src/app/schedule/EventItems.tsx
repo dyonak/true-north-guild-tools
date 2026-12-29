@@ -1,5 +1,5 @@
 import { asc } from "drizzle-orm";
-import { canAddLoot, canEditEvent, dkpVisible, itemCostRequired, MIN_ITEM_COST, formatDateTime, type EventRow, type LootRow } from "@tn/core";
+import { canAddLoot, canRemoveLoot, dkpVisible, itemCostRequired, MIN_ITEM_COST, formatDateTime, type EventRow, type LootRow } from "@tn/core";
 import { characters } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { ItemNameInput } from "@/components/ItemNameInput";
@@ -21,12 +21,12 @@ export async function EventItems({ event: ev, loot, viewer }: { event: EventRow;
   const live = ev.status === "live";
   const canAdd = live && canAddLoot(access, discordId, ev);
   const showCost = dkpVisible(guild, access);
-  // Everyone else enters a cost only for their own characters (checked when it's saved).
-  const anyCost = canEditEvent(access, discordId, ev);
   // With DKP open to everyone, no item goes in without its cost.
   const costRequired = itemCostRequired(guild, ev);
   const roster = canAdd ? await scoped((db) => db.select({ name: characters.name }).from(characters).orderBy(asc(characters.name))) : [];
-  const showRemove = live && anyCost;
+  // Officers and the event's creator remove any item; everyone else, the ones they added themselves.
+  const mayRemove = (l: (typeof loot)[number]) => live && canRemoveLoot(access, discordId, ev, l);
+  const showRemove = loot.some(mayRemove);
   const rows = [...loot].reverse().map((l) => (
     <tr key={l.id}>
       <td>
@@ -42,10 +42,12 @@ export async function EventItems({ event: ev, loot, viewer }: { event: EventRow;
       <td className="muted small">{formatDateTime(l.createdAt, guild.timezone)}</td>
       {showRemove ? (
         <td>
-          <ActionForm action={removeItemAction} confirm={`Remove ${l.name}${l.characterName ? ` (${l.characterName})` : ""}?`}>
-            <input type="hidden" name="lootId" value={l.id} />
-            <Submit className="secondary small">Remove</Submit>
-          </ActionForm>
+          {mayRemove(l) ? (
+            <ActionForm action={removeItemAction} confirm={`Remove ${l.name}${l.characterName ? ` (${l.characterName})` : ""}?`}>
+              <input type="hidden" name="lootId" value={l.id} />
+              <Submit className="secondary small">Remove</Submit>
+            </ActionForm>
+          ) : null}
         </td>
       ) : null}
     </tr>
@@ -90,8 +92,8 @@ export async function EventItems({ event: ev, loot, viewer }: { event: EventRow;
               </datalist>
               {showCost ? (
                 <label>
-                  {anyCost ? "Cost" : "Your winning bid"}
-                  <input name="cost" type="number" step={1} min={costRequired ? MIN_ITEM_COST : 0} required={costRequired} placeholder={costRequired ? (anyCost ? "Winning bid" : "Your items only") : anyCost ? "Optional" : "Your items only"} className="num-input" />
+                  Cost
+                  <input name="cost" type="number" step={1} min={costRequired ? MIN_ITEM_COST : 0} required={costRequired} placeholder={costRequired ? "Winning bid" : "Optional"} className="num-input" />
                 </label>
               ) : null}
               <Submit className="secondary">Add item</Submit>
@@ -102,7 +104,7 @@ export async function EventItems({ event: ev, loot, viewer }: { event: EventRow;
           {ev.status === "closed" || ev.status === "archived"
             ? "The event is closed, so its items are locked."
             : live
-              ? "Applicants and up can add items while the event is active, here or in the event's Discord channel with the Add Item button or /event item add. To take back one you added, use Delete Item or /event item delete there."
+              ? "Applicants and up can add items for any winner while the event is active, here or in the event's Discord channel with the Add Item button or /event item add. You can remove an item you added, here or with Delete Item there."
               : "Items can be added once the event has started."}
         </p>
       </div>

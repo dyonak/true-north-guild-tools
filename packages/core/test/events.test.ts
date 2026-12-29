@@ -484,13 +484,14 @@ describe("events", () => {
     await expect(removeEventLoot(db, applicant, guild, other.loot.id)).rejects.toThrow(/whoever added the item/);
     await removeEventLoot(db, applicant, guild, mine.loot.id);
     await removeEventLoot(db, officer, guild, other.loot.id);
-    // Costs stay with officers and the event's creator.
     const withPoints = { ...guild, settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }) };
-    // Members enter a cost only for their own characters: that's the high bidder charging themselves.
-    await expect(addEventLoot(db, b, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5)).rejects.toThrow(/your own characters/);
+    // Anyone who can add items can price one for any winner (Dustin, 2026-12-29): the cost is charged to the winner.
+    const forAnn = await addEventLoot(db, b, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 7);
+    expect(forAnn.loot).toMatchObject({ cost: 7, memberId: A, addedBy: B });
+    expect((await addEventLoot(db, actorFor(C, ["applicant"], "Cy"), withPoints, ev.id, "Shiny Thing", "Bodru", undefined, 3)).loot).toMatchObject({ cost: 3, memberId: B });
     const own = await addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5);
     expect([own.loot.cost, own.costMissing]).toEqual([5, false]);
-    // With DKP open to everyone a cost is required, at least 1, so only the winner or an editor can add the item.
+    // With DKP open to everyone a cost is required, at least 1, whoever adds the item.
     await expect(addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr")).rejects.toThrow(/needs its cost/);
     await expect(addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 0)).rejects.toThrow(/from 1 to/);
     await expect(addEventLoot(db, b, withPoints, ev.id, "Shiny Thing", "Annclr")).rejects.toThrow(/needs its cost/);

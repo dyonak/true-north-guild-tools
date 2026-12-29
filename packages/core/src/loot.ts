@@ -111,11 +111,6 @@ export function canRemoveLoot(access: Access | null | undefined, actorId: string
 }
 
 /**
- * Who may say what an item cost: officers and the event's creator for anyone,
- * and the high bidder for an item their own character won (Dustin,
- * 2026-12-22), since a cost is charged to the winner.
- */
-/**
  * Once DKP is open to Everyone, every item added to a DKP event needs its cost,
  * at least 1 (Dustin, 2026-12-28). Not while DKP is still being tested, and not
  * at an event that started before DKP did, where nothing counts.
@@ -125,9 +120,12 @@ export function itemCostRequired(guild: GuildLike, ev: Pick<EventRow, "awardsDkp
   return guild.settings.features.dkp === "everyone" && ev.awardsDkp && !ev.beforeDkpStart;
 }
 
-export function canSetItemCost(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy">, winnerId: string) {
-  return canEditEvent(access, actorId, ev) || (!!access?.isGuildMember && !!actorId && winnerId === actorId);
-}
+/**
+ * Who may say what an item cost: anyone who may add items, for any winner
+ * (Dustin, 2026-12-29: "let everyone add any item. We'll always say it's the
+ * winner's responsibility but we want to make sure everyone can correct the
+ * record."). Before that, members could only price their own characters' wins.
+ */
 
 function requireLootOpen(guild: GuildLike, actor: Actor, ev: EventRow) {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
@@ -169,13 +167,6 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
   const who = characterName.trim();
   const [character] = who ? await db.select().from(characters).where(sql`lower(${characters.name}) = ${who.toLowerCase()}`).limit(1) : [];
   if (!character) throw new UserError(who ? `There's no character called ${who} on the roster.` : "Pick the character who won the item.");
-  if (cost != null && !canSetItemCost(actor.access, actor.discordId, ev, character.memberId)) {
-    throw new PermissionError(
-      costRequired
-        ? "Every item needs its cost, and you can only enter a cost for an item one of your own characters won. For anyone else, the winner, an officer or the event's creator adds it."
-        : "You can only enter a cost for an item one of your own characters won. For anyone else, an officer or the event's creator enters it. Leave cost empty.",
-    );
-  }
   const item = await resolveLootItem(db, raw, wiki);
   const [row] = await db
     .insert(eventLoot)
