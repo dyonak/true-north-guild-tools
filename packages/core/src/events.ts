@@ -1429,25 +1429,6 @@ export async function findEventByDiscordEvent(db: Tx, discordEventId: string) {
   return row;
 }
 
-/** Largest event image we accept (Discord takes up to about 10 MB; keep the database small). */
-export const MAX_EVENT_IMAGE_BYTES = 4 * 1024 * 1024;
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-
-export async function saveEventImage(db: Tx, actor: Actor, image: { contentType: string; bytes: Uint8Array }) {
-  if (!IMAGE_TYPES.includes(image.contentType)) throw new UserError("Event images must be PNG, JPEG, GIF, or WebP.");
-  if (image.bytes.byteLength > MAX_EVENT_IMAGE_BYTES) throw new UserError("Event images must be 4 MB or smaller.");
-  const [row] = await db
-    .insert(eventImages)
-    .values({ contentType: image.contentType, data: Buffer.from(image.bytes).toString("base64"), createdBy: actor.discordId })
-    .returning({ id: eventImages.id });
-  return row!.id;
-}
-
-export async function getEventImage(db: Tx, imageId: number) {
-  const [row] = await db.select().from(eventImages).where(eq(eventImages.id, imageId));
-  return row ? { contentType: row.contentType, bytes: Buffer.from(row.data, "base64") } : null;
-}
-
 export async function setEventDiscord(db: Tx, eventId: number, ids: { channelId?: string | null; threadId?: string | null; panelMessageId?: string | null }) {
   await db.update(events).set({ ...ids, updatedAt: new Date() }).where(eq(events.id, eventId));
 }

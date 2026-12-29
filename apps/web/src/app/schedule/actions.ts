@@ -26,6 +26,7 @@ import {
   officerUpdateSignup,
   parseZonedDateTime,
   viewerTimeZone,
+  removeEventImage,
   saveEventImage,
   setRollingAttendance,
   setTickAttendance,
@@ -62,14 +63,32 @@ function readEvent(fd: FormData, guildTimezone: string): EventInput {
   };
 }
 
-/** The uploaded image: a new image id, null to remove it, or undefined to keep the current one. */
+/**
+ * The form's image: a new upload (saved to the image library), the library
+ * image picked, null for none, or undefined to keep the current one (the
+ * image field isn't on the form of a no-DKP event).
+ */
 async function readImage(fd: FormData, actor: Parameters<typeof saveEventImage>[1]): Promise<number | null | undefined> {
   const file = fd.get("image");
   if (file instanceof File && file.size > 0) {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    return scoped((db) => saveEventImage(db, actor, { contentType: file.type, bytes }));
+    return scoped((db) => saveEventImage(db, actor, { contentType: file.type, bytes, name: file.name, thumb: str(fd, "imageThumb") }));
   }
-  return fd.get("removeImage") === "on" ? null : undefined;
+  const picked = fd.get("imageId");
+  if (typeof picked !== "string") return undefined;
+  if (!picked) return null;
+  const id = Number(picked);
+  if (!Number.isInteger(id) || id <= 0) throw new UserError("Pick an image from the library.");
+  return id;
+}
+
+/** Takes an image out of the library, from the event form's picker. */
+export async function removeEventImageAction(imageId: number): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireEvents();
+    await scoped((db) => removeEventImage(db, v.actor, Number(imageId)));
+    return "Removed from the image library.";
+  });
 }
 
 export async function createEventAction(_: ActionState, fd: FormData): Promise<ActionState> {

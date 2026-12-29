@@ -11,6 +11,7 @@ export * from "./guild-settings";
 export * from "./branding";
 export * from "./event-taxonomy";
 export * from "./events";
+export * from "./event-images";
 export * from "./zoned-time";
 export * from "./event-summary";
 export * from "./mobs";

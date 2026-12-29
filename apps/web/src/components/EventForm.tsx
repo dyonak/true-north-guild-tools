@@ -3,6 +3,7 @@ import { TypeMobFields } from "./TypeMobFields";
 import { ActionForm, type ActionState } from "./ActionForm";
 import { DkpOnly, DraftDateTime, DraftSubmit, EventDraftProvider, RaidConflictWarning, type DraftGroupEvent, type DraftRaid } from "./EventDraft";
 import { EventRoles, type CustomRoleValue } from "./RoleBoard";
+import { EventImagePicker, type PickerImage } from "./EventImagePicker";
 
 export interface EventFormValues {
   id?: number;
@@ -39,7 +40,10 @@ export function EventForm({
   allowNone,
   raids,
   groupEvents,
+  images,
 }: {
+  /** The guild's image library. */
+  images: PickerImage[];
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   values: EventFormValues;
   /** The event types this person may pick (see eventFormChoices): never one they'd be refused. */
@@ -151,32 +155,11 @@ export function EventForm({
           />
         </label>
         <DkpOnly>
-        <div className="row">
-          {values.imageId ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={`/api/event-image/${values.imageId}`}
-              alt="Event image"
-              className="event-image"
-            />
-          ) : null}
-          <label>
-            {values.imageId ? "Replace image" : "Image (optional)"}
-            <input
-              type="file"
-              name="image"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-            />
-          </label>
-          {values.imageId ? (
-            <label className="check">
-              <input type="checkbox" name="removeImage" /> Remove image
-            </label>
-          ) : null}
-        </div>
+        <EventImagePicker imageId={values.imageId} library={images} />
         <p className="muted small">
           The image is the cover of the event&apos;s Discord event. PNG, JPEG,
-          GIF, or WebP up to 4 MB; Discord shows it at 800×320.
+          GIF, or WebP up to 4 MB; Discord shows it at 800×320. Uploaded images
+          are kept in the image library for everyone creating events.
         </p>
         </DkpOnly>
         <div className="row">
