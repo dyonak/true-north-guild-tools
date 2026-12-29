@@ -915,6 +915,44 @@ export async function setSignup(db: Tx, actor: Actor, guild: GuildLike, eventId:
   });
 }
 
+/** Takes your own signup off an event, so you count as not having answered. Like signing up, only until the event starts. */
+export async function removeSignup(db: Tx, actor: Actor, guild: GuildLike, eventId: number): Promise<{ removed: boolean; promoted: string[] }> {
+  requireFeature(guild, actor.access);
+  if (!actor.access?.isGuildMember || !actor.discordId) throw new PermissionError("Only guild members can sign up.");
+  const memberId = actor.discordId;
+  return db.transaction(async (tx) => {
+    const [ev] = await tx.select().from(events).where(eq(events.id, eventId)).for("update");
+    if (!ev) throw new UserError("Event not found.");
+    if (!signupsOpen(ev)) throw new UserError("Signups are closed: this event has already started.");
+    const [gone] = await tx
+      .delete(eventSignups)
+      .where(and(eq(eventSignups.eventId, eventId), eq(eventSignups.memberId, memberId)))
+      .returning();
+    if (!gone) return { removed: false, promoted: [] };
+    await tx.update(events).set({ panelDirtyAt: new Date(), lastActivityAt: new Date() }).where(eq(events.id, eventId));
+    const changes = await rebalance(tx, eventId);
+    await recordAudit(tx, actor, {
+      type: "event",
+      action: "event.signup_removed",
+      summary: `${actor.name} removed their signup for ${ev.title}`,
+      entityType: "event",
+      entityId: eventId,
+      before: { status: gone.status, characterId: gone.characterId, waitlisted: gone.waitlisted },
+    });
+    return { removed: true, promoted: changes.promoted };
+  });
+}
+
+/** One member's own answer on each of the given events, with the character they picked. */
+export async function memberSignups(db: Tx, memberId: string, eventIds: number[]) {
+  if (!eventIds.length) return [];
+  return db
+    .select({ eventId: eventSignups.eventId, status: eventSignups.status, waitlisted: eventSignups.waitlisted, characterName: characters.name })
+    .from(eventSignups)
+    .leftJoin(characters, eq(characters.id, eventSignups.characterId))
+    .where(and(eq(eventSignups.memberId, memberId), inArray(eventSignups.eventId, eventIds)));
+}
+
 /** Officers, and the event's creator, move a signup to another role, place it (bypassing limits), or remove it. */
 export async function officerUpdateSignup(
   db: Tx,

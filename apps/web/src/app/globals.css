@@ -360,8 +360,23 @@ table.values-grid th { text-align: left; white-space: nowrap; padding-right: 1re
 .timer-status.s-window_passed, .timer-status.s-due { color: var(--accent-2); border-color: var(--accent-2); }
 .timer-status.s-live { color: #fff; background: var(--ok); border-color: var(--ok); }
 .timer-name { font-weight: 600; }
-.timer-rsvp { white-space: nowrap; color: var(--muted); }
-.timer-rsvp.rsvp-going { color: var(--text); }
+/* The viewer's own RSVP: Next 7 days, the calendar popup, the event page. */
+.rsvp-controls { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
+.rsvp select { width: auto; max-width: 13rem; padding: 0.2rem 0.4rem; font-size: 0.85rem; }
+.rsvp .msg, .rsvp-note { margin: 0.3rem 0 0; }
+.rsvp-note { color: var(--muted); max-width: 30rem; }
+.rsvp-status { white-space: nowrap; font-size: 0.9rem; }
+.rsvp-status.rsvp-declined, .rsvp-status.rsvp-tentative { color: var(--muted); }
+button.rsvp-go { background: var(--ok); color: #fff; }
+.timer-rsvp .rsvp-controls, .event-head-rsvp .rsvp-controls { justify-content: flex-end; }
+.timer-rsvp .rsvp-note, .timer-rsvp .msg, .event-head-rsvp .rsvp-note, .event-head-rsvp .msg { text-align: right; margin-left: auto; }
+.event-head { display: flex; gap: 0.75rem 1.5rem; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 1rem; }
+.event-head h1 { margin: 0; }
+.modal-rsvp { border-top: 1px solid var(--border); margin-top: 0.9rem; padding-top: 0.75rem; display: grid; gap: 0.4rem; }
+@media (max-width: 700px) {
+  .timer-rsvp .rsvp-controls, .event-head-rsvp .rsvp-controls { justify-content: flex-start; }
+  .timer-rsvp .rsvp-note, .timer-rsvp .msg, .event-head-rsvp .rsvp-note, .event-head-rsvp .msg { text-align: left; margin-left: 0; }
+}
 .timer-sub { margin: 0.35rem 0 0 10.25rem; color: var(--muted); }
 @media (max-width: 700px) {
   .timer-main { grid-template-columns: 1fr; gap: 0.2rem; }

@@ -66,6 +66,8 @@ import {
   recordTick,
   setClassGroup,
   setSignup,
+  removeSignup,
+  memberSignups,
   setTickAttendance,
   startEvent,
   type EventInput,
@@ -201,6 +203,23 @@ describe("events", () => {
     const view = (await eventView(db, ev.id))!;
     expect(view.signups.find((s) => s.memberId === A)!.waitlisted).toBe(false);
     expect(view.signups.find((s) => s.memberId === B)!.status).toBe("tentative");
+  });
+
+  it("lets a member remove their own signup until the event starts, moving the waitlist up", async () => {
+    const healer = await groupId("Healer");
+    const ev = await createEvent(db, officer, guild, input({ roleSlots: [{ groupId: healer, required: 1, allowed: 1 }] }));
+    await setSignup(db, b, guild, ev.id, "going", chars.boDruid!);
+    await setSignup(db, a, guild, ev.id, "going", chars.annCleric!);
+    expect(await memberSignups(db, A, [ev.id])).toEqual([{ eventId: ev.id, status: "going", waitlisted: true, characterName: "Annclr" }]);
+    expect(await removeSignup(db, b, guild, ev.id)).toEqual({ removed: true, promoted: [A] });
+    const view = (await eventView(db, ev.id))!;
+    expect(view.signups.map((s) => s.memberId)).toEqual([A]);
+    expect(view.signups[0]!.waitlisted).toBe(false);
+    // Nothing to remove the second time; they can sign up again.
+    expect(await removeSignup(db, b, guild, ev.id)).toEqual({ removed: false, promoted: [] });
+    expect((await setSignup(db, b, guild, ev.id, "tentative", chars.boDruid!)).status).toBe("tentative");
+    await db.update(events).set({ startAt: new Date(Date.now() - 60_000) }).where(eq(events.id, ev.id));
+    await expect(removeSignup(db, b, guild, ev.id)).rejects.toThrow(/already started/);
   });
 
   it("applies the hard cap and lets officers place someone anyway", async () => {

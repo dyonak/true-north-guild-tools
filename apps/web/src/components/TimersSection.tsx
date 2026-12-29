@@ -1,7 +1,5 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { boardIncludesTests, dkpVisible, formatLimit, hourlyRoleTerms, instructionsFor, listHourlyRoleMobValues, listHourlyRoles, loadTimerBoard, roleIcon, roleTakesMob, splitHolders, TIMER_EVENT_DAYS, type HourlyRole, type HourlyRoleMobValue } from "@tn/core";
-import { eventSignups } from "@tn/db";
-import { TimersBoard, type BoardEventView, type RoleStartView, type Rsvp, type TimerView } from "@/components/TimersBoard";
+import { boardIncludesTests, dkpVisible, formatLimit, hourlyRoleTerms, instructionsFor, listHourlyRoleMobValues, listHourlyRoles, loadTimerBoard, memberSignups, roleIcon, signupCharacters, signupsOpen, roleTakesMob, splitHolders, TIMER_EVENT_DAYS, type HourlyRole, type HourlyRoleMobValue } from "@tn/core";
+import { TimersBoard, type BoardEventView, type RoleStartView, type TimerView } from "@/components/TimersBoard";
 import { GuideText } from "@/app/dkp/GuideText";
 import { setTodAction, startRoleAction, stopRoleAction } from "@/app/timers/actions";
 import { scoped } from "@/lib/site";
@@ -58,21 +56,8 @@ export async function TimersSection({ viewer }: { viewer: Viewer }) {
   // Roles nobody holds aren't listed; signing in to those is /role start (Dustin, 2026-12-28).
   const active = groups(other);
   const mineNow = board.holders.find((x) => x.memberId === viewer.discordId);
-  // The viewer's own signup on each listed event, shown as a note beside it.
-  const ids = board.events.map((e) => e.id);
-  const signups = ids.length
-    ? await scoped((db) =>
-        db
-          .select({ eventId: eventSignups.eventId, status: eventSignups.status, waitlisted: eventSignups.waitlisted })
-          .from(eventSignups)
-          .where(and(eq(eventSignups.memberId, viewer.discordId), inArray(eventSignups.eventId, ids))),
-      )
-    : [];
-  const rsvpOf = (id: number): Rsvp | null => {
-    const s = signups.find((x) => x.eventId === id);
-    if (!s) return null;
-    return s.status === "going" && s.waitlisted ? "waitlist" : s.status;
-  };
+  // The viewer's own signup on each listed event, and the characters they can sign up with.
+  const [signups, characters] = await scoped(async (db) => [await memberSignups(db, viewer.discordId, board.events.map((e) => e.id)), await signupCharacters(db, viewer.discordId)] as const);
   const events: BoardEventView[] = board.events.map((e) => ({
     id: e.id,
     title: e.title,
@@ -80,7 +65,7 @@ export async function TimersSection({ viewer }: { viewer: Viewer }) {
     live: e.status === "live",
     typeName: e.typeName,
     testMode: e.testMode,
-    rsvp: rsvpOf(e.id),
+    rsvp: { eventId: e.id, open: signupsOpen({ status: e.status, startAt: e.startAt }, board.now), mine: signups.find((x) => x.eventId === e.id) ?? null },
   }));
   return (
     <section id="timers" className="schedule-section">
@@ -90,7 +75,7 @@ export async function TimersSection({ viewer }: { viewer: Viewer }) {
         updated every minute. Use Edit timer to set a mob&apos;s last time of death. Sign in to an hourly role with <code>/role start</code> (or a mob&apos;s Start button here), and out with Stop or{" "}
         <code>/role stop</code>.
       </p>
-      <TimersBoard timers={timers} events={events} now={board.now.toISOString()} setTod={setTodAction} active={active} mine={mineNow ? { roleId: mineNow.roleId, roleName: mineNow.roleName, mobId: mineNow.mobId } : null} startRole={startRoleAction} stopRole={stopRoleAction} />
+      <TimersBoard timers={timers} events={events} characters={characters.map((c) => ({ id: c.id, name: c.name, level: c.level, className: c.className }))} now={board.now.toISOString()} setTod={setTodAction} active={active} mine={mineNow ? { roleId: mineNow.roleId, roleName: mineNow.roleName, mobId: mineNow.mobId } : null} startRole={startRoleAction} stopRole={stopRoleAction} />
     </section>
   );
 }

@@ -14,6 +14,8 @@ import {
   recordKill,
   recordNoKill,
   setSingleOutcome,
+  setSignup,
+  removeSignup,
   removeKill,
   reverseManual,
   bonusText,
@@ -130,6 +132,32 @@ export async function signupOfficerAction(_: ActionState, fd: FormData): Promise
     );
     return "Saved.";
   }, ["/schedule"]);
+}
+
+export interface RsvpResult extends ActionState {
+  /** Set when the character looks under the event's minimum level; the signup still counts. */
+  levelNote?: string;
+}
+
+/** Your own RSVP from the web: Going or Tentative with one of your characters, Not Going, or taking your signup off. */
+export async function rsvpAction(eventId: number, answer: string, characterId: number | null): Promise<RsvpResult> {
+  let levelNote: string | undefined;
+  const result = await runAction(async () => {
+    const v = await requireEvents();
+    if (!Number.isInteger(eventId)) throw new UserError("Event not found.");
+    if (answer === "remove") {
+      await scoped((db) => removeSignup(db, v.actor, v.guild, eventId));
+      return "Signup removed.";
+    }
+    if (answer !== "going" && answer !== "tentative" && answer !== "declined") throw new UserError("Pick Going, Tentative or Not Going.");
+    const r = await scoped((db) => setSignup(db, v.actor, v.guild, eventId, answer, answer === "declined" ? null : Number.isInteger(characterId) ? characterId : null));
+    if (r.levelWarning && r.minLevel !== null) {
+      const who = r.characterName ?? "Your character";
+      levelNote = `This event is for level ${r.minLevel}+ and ${who} ${r.levelWarning === "low" ? `is level ${r.characterLevel} on the roster` : "has no level on the roster"}. You're still signed up.`;
+    }
+    return "Saved.";
+  }, ["/schedule"]);
+  return { ...result, levelNote };
 }
 
 /** The attendance grid: puts someone on one checkpoint, or takes them off it. Members change themselves, officers anyone. */

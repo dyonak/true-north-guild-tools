@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, dkpVisible, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listMobs, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, dkpVisible, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listMobs, signupCharacters, signupsOpen, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
+import { EventRsvp } from "@/components/EventRsvp";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { LocalTime } from "@/components/LocalTime";
 import { PeoplePicker } from "@/components/PeoplePicker";
@@ -373,6 +374,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
     ...[...attended].map(([mid, name]) => ({ id: mid, name, attended: true })).sort((a, b) => a.name.localeCompare(b.name)),
     ...roster.filter((r) => !attended.has(r.id)).map((r) => ({ ...r, attended: false })),
   ];
+  const mySignup = view.signups.find((s) => s.memberId === viewer.discordId);
+  const rsvp = { eventId: ev.id, open: signupsOpen(ev), mine: mySignup ? { status: mySignup.status, waitlisted: mySignup.waitlisted, characterName: mySignup.characterName } : null };
+  const characters = rsvp.open ? (await scoped((db) => signupCharacters(db, viewer.discordId))).map((c) => ({ id: c.id, name: c.name, level: c.level, className: c.className })) : [];
   const open = ev.status === "scheduled" || ev.status === "live" || ev.status === "closed";
   const facts = [view.typeName, dkp ? null : "No DKP", view.mobName ? `Mob: ${view.mobName}` : null, ev.minLevel ? `Minimum level: ${ev.minLevel}` : null].filter(Boolean);
 
@@ -381,12 +385,15 @@ export default async function EventPage({ params, searchParams }: { params: Prom
       <p className="small">
         <Link href="/schedule">← Schedule</Link>
       </p>
-      <h1>
-        {ev.title} <span className="badge">{STATUS_LABEL[ev.status]}</span>
-        {ev.status === "live" && (ev.endedAt || ev.checksPausedAt) ? <span className="badge">{ev.endedAt ? "raid ended" : "paused"}</span> : null}
-        {ev.testMode ? <span className="badge">test</span> : null}
-        {ev.seriesId && view.seriesActive ? <span className="badge">weekly</span> : null}
-      </h1>
+      <div className="event-head">
+        <h1>
+          {ev.title} <span className="badge">{STATUS_LABEL[ev.status]}</span>
+          {ev.status === "live" && (ev.endedAt || ev.checksPausedAt) ? <span className="badge">{ev.endedAt ? "raid ended" : "paused"}</span> : null}
+          {ev.testMode ? <span className="badge">test</span> : null}
+          {ev.seriesId && view.seriesActive ? <span className="badge">weekly</span> : null}
+        </h1>
+        {ev.status !== "cancelled" && access.isGuildMember ? <EventRsvp rsvp={rsvp} characters={characters} className="event-head-rsvp" /> : null}
+      </div>
       {sp.created ? <p className="msg ok">Event created. The bot makes its Discord channel within a minute.</p> : null}
       {sp.created && Number(sp.overlapped) > 0 ? (
         <p className="msg warn">
