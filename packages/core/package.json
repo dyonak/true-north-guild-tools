@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./decay-math": "./src/dkp-decay-math.ts",
-    "./gear-math": "./src/gear-math.ts"
+    "./gear-math": "./src/gear-math.ts",
+    "./event-image-sizes": "./src/event-image-sizes.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."

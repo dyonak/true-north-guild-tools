@@ -54,6 +54,9 @@ import {
   getEventImage,
   markDiscordEvent,
   saveEventImage,
+  listEventImages,
+  getEventImageThumb,
+  removeEventImage,
   updateEvent,
   eventSynopsis,
   eventView,
@@ -695,6 +698,31 @@ describe("events", () => {
     expect(at).toEqual(closedAt);
     expect((await getEvent(db, ev.id))!.todSource).toBe("close");
     expect((await db.select().from(mobs).where(eq(mobs.id, mob!.id)))[0]!.lastDeathAt).toEqual(closedAt);
+  });
+
+  it("keeps uploaded images in a library: one copy per file, removed ones stay on their events", async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 9, 9, 9]);
+    const thumb = `data:image/jpeg;base64,${Buffer.from([1, 2, 3]).toString("base64")}`;
+    const first = await saveEventImage(db, a, { contentType: "image/png", bytes: png, name: "Lord Gaduuz.png", thumb });
+    const second = await saveEventImage(db, officer, { contentType: "image/png", bytes: new Uint8Array([137, 80, 78, 71, 8]), name: "  ", thumb: "data:text/html;base64,AAAA" });
+    // The same file again is the same library image.
+    expect(await saveEventImage(db, officer, { contentType: "image/png", bytes: png, name: "copy.png" })).toBe(first);
+    expect(await listEventImages(db)).toMatchObject([{ id: second, name: `Image ${second}`, createdBy: officer.discordId }, { id: first, name: "Lord Gaduuz", createdBy: a.discordId }]);
+    expect((await getEventImageThumb(db, first))!).toEqual({ contentType: "image/jpeg", bytes: Buffer.from([1, 2, 3]) });
+    // A thumbnail that isn't a small JPEG is dropped: the grid shows the image itself.
+    expect((await getEventImageThumb(db, second))!.contentType).toBe("image/png");
+    // Members remove only their own uploads; officers any.
+    await expect(removeEventImage(db, a, second)).rejects.toThrow(/uploaded/);
+    const ev = await createEvent(db, officer, guild, input({ imageId: first }));
+    await removeEventImage(db, a, first);
+    await removeEventImage(db, officer, second);
+    expect(await listEventImages(db)).toEqual([]);
+    await expect(removeEventImage(db, officer, first)).rejects.toThrow(/not found/);
+    expect((await getEvent(db, ev.id))!.imageId).toBe(first);
+    expect(await getEventImage(db, first)).not.toBeNull();
+    // Uploading the file again puts it back.
+    expect(await saveEventImage(db, officer, { contentType: "image/png", bytes: png })).toBe(first);
+    expect((await listEventImages(db)).map((i) => i.id)).toEqual([first]);
   });
 
   it("stores an event image, and an edit asks for the Discord event to be updated", async () => {

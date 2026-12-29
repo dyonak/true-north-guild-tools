@@ -330,6 +330,13 @@
       "when": 1798564687113,
       "tag": "0046_guild_logos",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798570984083,
+      "tag": "0047_event_image_library",
+      "breakpoints": true
     }
   ]
 }

@@ -698,16 +698,31 @@ export const eventSeries = pgTable("event_series", {
   createdAt: createdAt(),
 });
 
-/** Cover images uploaded for events; used for the event's Discord event. */
-export const eventImages = pgTable("event_images", {
-  id: serial("id").primaryKey(),
-  guildId: guildId(),
-  contentType: text("content_type").notNull(),
-  /** Base64 image data (a few MB at most). */
-  data: text("data").notNull(),
-  createdBy: discordId("created_by"),
-  createdAt: createdAt(),
-});
+/**
+ * The guild's event image library: every cover image uploaded for an event,
+ * offered again on the event form. An event's image is its Discord event's cover.
+ */
+export const eventImages = pgTable(
+  "event_images",
+  {
+    id: serial("id").primaryKey(),
+    guildId: guildId(),
+    contentType: text("content_type").notNull(),
+    /** Base64 image data (a few MB at most). */
+    data: text("data").notNull(),
+    /** The uploaded file's name without its extension; null on images from before the library. */
+    name: text("name"),
+    /** Hex SHA-256 of the image bytes: the same file uploaded twice is one library image. */
+    sha256: text("sha256"),
+    /** A small base64 JPEG for the library grid, made in the uploader's browser; null = show the image itself. */
+    thumb: text("thumb"),
+    /** Set when someone removes the image from the library; events that use it keep it. */
+    hiddenAt: timestamp("hidden_at", { withTimezone: true }),
+    createdBy: discordId("created_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("event_images_sha256_idx").on(t.guildId, t.sha256)],
+);
 
 /**
  * A guild's logo for the site header (Settings > Branding): one per guild,
