@@ -24,7 +24,7 @@ export const eventCommand = new SlashCommandBuilder()
           .setDescription("Record an item that dropped at this event")
           .addStringOption((o) => o.setName("item").setDescription("Item name or wiki link").setRequired(true).setAutocomplete(true).setMaxLength(300))
           .addStringOption((o) => o.setName("character").setDescription("The character who won it").setRequired(true).setAutocomplete(true))
-          .addIntegerOption((o) => o.setName("cost").setDescription("What the winner spent on it (the winning bid), if your guild records it").setMinValue(0).setMaxValue(100000)),
+          .addIntegerOption((o) => o.setName("cost").setDescription("What the winner spent on it (the winning bid). Needed once your guild uses DKP").setMinValue(0).setMaxValue(100000)),
       )
       .addSubcommand((s) =>
         s

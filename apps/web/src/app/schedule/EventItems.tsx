@@ -1,5 +1,5 @@
 import { asc } from "drizzle-orm";
-import { canAddLoot, canEditEvent, dkpVisible, formatDateTime, type EventRow, type LootRow } from "@tn/core";
+import { canAddLoot, canEditEvent, dkpVisible, itemCostRequired, MIN_ITEM_COST, formatDateTime, type EventRow, type LootRow } from "@tn/core";
 import { characters } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { ItemNameInput } from "@/components/ItemNameInput";
@@ -23,6 +23,8 @@ export async function EventItems({ event: ev, loot, viewer }: { event: EventRow;
   const showCost = dkpVisible(guild, access);
   // Everyone else enters a cost only for their own characters (checked when it's saved).
   const anyCost = canEditEvent(access, discordId, ev);
+  // With DKP open to everyone, no item goes in without its cost.
+  const costRequired = itemCostRequired(guild, ev);
   const roster = canAdd ? await scoped((db) => db.select({ name: characters.name }).from(characters).orderBy(asc(characters.name))) : [];
   const showRemove = live && anyCost;
   const rows = [...loot].reverse().map((l) => (
@@ -89,7 +91,7 @@ export async function EventItems({ event: ev, loot, viewer }: { event: EventRow;
               {showCost ? (
                 <label>
                   {anyCost ? "Cost" : "Your winning bid"}
-                  <input name="cost" type="number" step={1} min={0} placeholder={anyCost ? "Optional" : "Your items only"} className="num-input" />
+                  <input name="cost" type="number" step={1} min={costRequired ? MIN_ITEM_COST : 0} required={costRequired} placeholder={costRequired ? (anyCost ? "Winning bid" : "Your items only") : anyCost ? "Optional" : "Your items only"} className="num-input" />
                 </label>
               ) : null}
               <Submit className="secondary">Add item</Submit>

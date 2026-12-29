@@ -12,7 +12,7 @@ import {
   type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
 } from "discord.js";
-import { eventMobLoot, featureEnabled, findItem, listEventLoot, lootDeleteOptions, matchLootItem, MAX_AMOUNT, removeEventLoot, requireItemButtons, UserError, winnerCharacters, type Actor, type EventRow } from "@tn/core";
+import { eventMobLoot, featureEnabled, itemCostRequired, MIN_ITEM_COST, findItem, listEventLoot, lootDeleteOptions, matchLootItem, MAX_AMOUNT, removeEventLoot, requireItemButtons, UserError, winnerCharacters, type Actor, type EventRow } from "@tn/core";
 import type { BotContext } from "./context";
 import { recordEventItem } from "./commands/item";
 import { log } from "./log";
@@ -78,14 +78,15 @@ function remember(p: Pending) {
 const quiet = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] as never[] } } as const;
 
 /** "25" → 25; empty → null. */
-export function parseCost(raw: string): number | null {
+export function parseCost(raw: string, required = false): number | null {
   const text = raw.trim().replace(/\s*dkp$/i, "");
-  if (!text) return null;
-  if (!/^\d+$/.test(text) || Number(text) > MAX_AMOUNT) throw new UserError(`The DKP must be a whole number from 0 to ${MAX_AMOUNT}, or left empty.`);
+  if (!text && !required) return null;
+  const min = required ? MIN_ITEM_COST : 0;
+  if (!/^\d+$/.test(text) || Number(text) < min || Number(text) > MAX_AMOUNT) throw new UserError(`The DKP must be a whole number from ${min} to ${MAX_AMOUNT}${required ? "" : ", or left empty"}.`);
   return Number(text);
 }
 
-export function addItemForm(eventId: number, mobLoot: Awaited<ReturnType<typeof eventMobLoot>>, withCost: boolean) {
+export function addItemForm(eventId: number, mobLoot: Awaited<ReturnType<typeof eventMobLoot>>, withCost: boolean, costRequired = false) {
   const modal = new ModalBuilder().setCustomId(ITEM_ID.addForm(eventId)).setTitle("Add Item");
   if (mobLoot) {
     modal.addLabelComponents(
@@ -115,8 +116,8 @@ export function addItemForm(eventId: number, mobLoot: Awaited<ReturnType<typeof 
     modal.addLabelComponents(
       new LabelBuilder()
         .setLabel("DKP")
-        .setDescription("The winning bid. Leave empty if no DKP was spent.")
-        .setTextInputComponent(new TextInputBuilder().setCustomId(F.cost).setStyle(TextInputStyle.Short).setMaxLength(6).setRequired(false).setPlaceholder("25")),
+        .setDescription(costRequired ? `The winning bid, at least ${MIN_ITEM_COST}.` : "The winning bid. Leave empty if no DKP was spent.")
+        .setTextInputComponent(new TextInputBuilder().setCustomId(F.cost).setStyle(TextInputStyle.Short).setMinLength(costRequired ? 1 : 0).setMaxLength(6).setRequired(costRequired).setPlaceholder("25")),
     );
   }
   return modal;
@@ -201,11 +202,12 @@ type ItemInteraction = ButtonInteraction<"cached"> | StringSelectMenuInteraction
 /** Handles the item buttons, their forms and their follow-up picks. `redraw` refreshes the panel. */
 export async function handleItemForms(ctx: BotContext, actor: Actor, ev: EventRow, interaction: ItemInteraction, action: string, token: string | undefined, redraw: () => Promise<void>) {
   const withCost = featureEnabled(ctx.guild.settings, "dkp", actor.access);
+  const costRequired = itemCostRequired(ctx.guild, ev);
 
   if (interaction.isButton() && action === "additem") {
     requireItemButtons(ctx.guild, actor, ev, "add");
     const mobLoot = await ctx.run((db) => eventMobLoot(db, ev));
-    await interaction.showModal(addItemForm(ev.id, mobLoot, withCost));
+    await interaction.showModal(addItemForm(ev.id, mobLoot, withCost, costRequired));
     return;
   }
 
@@ -235,7 +237,7 @@ export async function handleItemForms(ctx: BotContext, actor: Actor, ev: EventRo
     if (!typed && !known) throw new UserError("Pick an item from the list or type its name.");
     const winnerId = fields.getSelectedUsers(F.winner, true).first()?.id;
     if (!winnerId) throw new UserError("Pick who won the item.");
-    const cost = has(F.cost) ? parseCost(fields.getTextInputValue(F.cost)) : null;
+    const cost = has(F.cost) ? parseCost(fields.getTextInputValue(F.cost), costRequired) : null;
 
     const p: Pending = { eventId: ev.id, userId: interaction.user.id, item: null, typed, matches: [], winnerId, character: null, characters: [], cost, at: Date.now() };
     if (typed) {
