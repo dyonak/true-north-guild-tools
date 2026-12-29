@@ -67,6 +67,8 @@ import {
   officerUpdateSignup,
   parseZonedDateTime,
   recordTick,
+  hourlyRaidDisplayEnd,
+  lastTimedChecks,
   setClassGroup,
   setSignup,
   removeSignup,
@@ -260,6 +262,21 @@ describe("events", () => {
     const ev = await createEvent(db, officer, guild, input());
     await expect(setSignup(db, a, guild, ev.id, "going", chars.boDruid!)).rejects.toThrow(/isn't one of your characters/);
     await expect(setSignup(db, a, guild, ev.id, "going", null)).rejects.toThrow(/Pick a character/);
+  });
+
+  it("finds each event's latest hourly check for the calendar, kills aside", async () => {
+    const ev = await createEvent(db, officer, guild, input());
+    const other = await createEvent(db, officer, guild, input());
+    await startEvent(db, ev.id, TZ);
+    expect((await lastTimedChecks(db, [ev.id, other.id])).size).toBe(0);
+    await recordTick(db, ev.id, 0, [A], 1);
+    const t1 = (await recordTick(db, ev.id, 1, [A], 1))!;
+    const hourOne = new Date("2026-12-29T21:00:00Z");
+    await db.update(eventTicks).set({ takenAt: hourOne }).where(eq(eventTicks.id, t1.tick.id));
+    await db.insert(eventTicks).values({ guildId: t1.tick.guildId, eventId: ev.id, idx: 100, kind: "kill", takenAt: new Date("2026-12-29T23:30:00Z") });
+    const last = await lastTimedChecks(db, [ev.id, other.id]);
+    expect(last.get(ev.id)).toEqual(hourOne);
+    expect(last.has(other.id)).toBe(false);
   });
 
   it("takes attendance checkpoints and lets members fix their own until archived", async () => {
@@ -1040,5 +1057,36 @@ describe("events that don't award DKP", () => {
     await createEvent(db, a, guild, group({ startAt: at(20) }));
     await createEvent(db, officer, guild, input({ title: "Sunday Raid", startAt: at(40) }));
     expect((await loadTimerBoard(db)).events.map((e) => e.title)).toEqual(["Sunday Raid"]);
+  });
+});
+
+describe("hourlyRaidDisplayEnd", () => {
+  const start = new Date("2026-12-29T20:00:00Z");
+  const at = (h: number, m = 0) => new Date(start.getTime() + (h * 60 + m) * 60_000);
+  const raid = { startAt: start, endedAt: null as Date | null, status: "live" as const, awardsDkp: true, singleAward: false };
+
+  it("is one hour until a check is taken, then an hour past the latest check", () => {
+    expect(hourlyRaidDisplayEnd(raid, null)).toEqual(at(1));
+    expect(hourlyRaidDisplayEnd(raid, at(0))).toEqual(at(1));
+    expect(hourlyRaidDisplayEnd(raid, at(1))).toEqual(at(2));
+    expect(hourlyRaidDisplayEnd(raid, at(3))).toEqual(at(4));
+  });
+
+  it("follows checks that a pause pushed later", () => {
+    expect(hourlyRaidDisplayEnd(raid, at(2, 20))).toEqual(at(3, 20));
+  });
+
+  it("stops growing when the raid is stopped, and ends at the stop", () => {
+    expect(hourlyRaidDisplayEnd({ ...raid, endedAt: at(2, 10) }, at(2))).toEqual(at(2, 10));
+    // The final check taken at the stop adds nothing.
+    expect(hourlyRaidDisplayEnd({ ...raid, endedAt: at(2, 45) }, at(2, 45))).toEqual(at(2, 45));
+    expect(hourlyRaidDisplayEnd({ ...raid, endedAt: at(0, 20) }, at(0))).toEqual(at(1));
+    expect(hourlyRaidDisplayEnd({ ...raid, status: "archived", endedAt: at(3, 5) }, at(3))).toEqual(at(3, 5));
+  });
+
+  it("leaves other events at the calendar's hour", () => {
+    expect(hourlyRaidDisplayEnd({ ...raid, status: "scheduled" }, null)).toBeNull();
+    expect(hourlyRaidDisplayEnd({ ...raid, awardsDkp: false }, null)).toBeNull();
+    expect(hourlyRaidDisplayEnd({ ...raid, singleAward: true }, at(2))).toBeNull();
   });
 });

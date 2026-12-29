@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ne, sql } from "drizzle-orm";
-import { canCreateAnyEvent, featureEnabled, canAddLoot, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, memberSignups, projectedOccurrences, signupCharacters, signupsOpen, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
+import { canCreateAnyEvent, featureEnabled, canAddLoot, canEditEvent, hourlyRaidDisplayEnd, lastTimedChecks, listClassGroups, listEventsBetween, listEventTypes, listMobs, memberSignups, projectedOccurrences, signupCharacters, signupsOpen, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
 import { eventSignups } from "@tn/db";
 import { WeekCalendar, type CalendarItem } from "@/components/WeekCalendar";
 import { TimersSection } from "@/components/TimersSection";
@@ -41,7 +41,9 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     discordScheduledEvents(guild, from, to),
     scoped((db) => projectedOccurrences(db, from, to, guild.timezone)),
   ]);
-  const [mine, characters] = await scoped(async (db) => [await memberSignups(db, viewer.discordId, rows.map((e) => e.id)), await signupCharacters(db, viewer.discordId)] as const);
+  const [mine, characters, lastChecks] = await scoped(
+    async (db) => [await memberSignups(db, viewer.discordId, rows.map((e) => e.id)), await signupCharacters(db, viewer.discordId), await lastTimedChecks(db, rows.filter((e) => e.awardsDkp && !e.singleAward && e.status !== "scheduled").map((e) => e.id))] as const,
+  );
   const canCreate = canCreateAnyEvent(viewer.access, types);
   const sum = (eventId: number, pick: (c: (typeof counts)[number]) => boolean) => counts.filter((c) => c.eventId === eventId && pick(c)).reduce((a, c) => a + c.n, 0);
   // Test events (made before the switch reached Everyone) are only for officers and Guild Admins.
@@ -52,6 +54,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       key: `e${e.id}`,
       title: e.title,
       start: e.startAt.toISOString(),
+      // An hourly raid grows by an hour at each attendance check until it's stopped (Dustin, 2026-12-29).
+      end: hourlyRaidDisplayEnd(e, lastChecks.get(e.id))?.toISOString() ?? null,
       href: e.channelId ? discordChannelUrl(guild, e.channelId) : null,
       kind: "event" as const,
       started: e.status !== "scheduled",

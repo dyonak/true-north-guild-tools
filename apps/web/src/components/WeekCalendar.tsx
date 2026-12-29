@@ -15,7 +15,7 @@ export interface CalendarItem {
   kind: "event" | "discord";
   title: string;
   start: string;
-  /** End time, when known (Discord events). Our events show as one hour. */
+  /** End time, when known (Discord events, and hourly raids, which grow with each attendance check). Our other events show as one hour. */
   end?: string | null;
   /** No specific time: shown in the lane above the hours. */
   allDay?: boolean;
@@ -67,10 +67,38 @@ function minutesIntoDay(d: Date) {
   return d.getHours() * 60 + d.getMinutes();
 }
 
+/** The part of an item that falls on one day, in minutes from that day's midnight. */
+interface DayPart {
+  item: CalendarItem;
+  startMin: number;
+  endMin: number;
+  /** Carried over from the day before: no title bar clipping needed, it just continues. */
+  continued: boolean;
+}
+
+/** Splits an item into one part per local day it covers, so a raid that runs past midnight carries on into the next column. */
+export function dayParts(item: CalendarItem): { day: Date; part: DayPart }[] {
+  const s = new Date(item.start);
+  const minutes = item.end ? (new Date(item.end).getTime() - s.getTime()) / 60_000 : DEFAULT_MINUTES;
+  let left = Math.max(MIN_BLOCK_MINUTES, minutes);
+  let startMin = minutesIntoDay(s);
+  let day = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+  const out: { day: Date; part: DayPart }[] = [];
+  // At most a week of columns; the first part always shows, later ones only if there's something worth drawing.
+  for (let i = 0; i < 7 && left > 0; i++) {
+    const endMin = Math.min(24 * 60, startMin + left);
+    if (i === 0 || endMin - startMin >= 1) out.push({ day, part: { item, startMin, endMin: i === 0 ? endMin : Math.max(endMin, MIN_BLOCK_MINUTES), continued: i > 0 } });
+    left -= endMin - startMin;
+    startMin = 0;
+    day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+  }
+  return out;
+}
+
 /** Places a day's timed items side by side where they overlap. */
-function layoutDay(items: CalendarItem[]) {
-  const sorted = [...items].sort((a, b) => a.start.localeCompare(b.start));
-  const placed: { item: CalendarItem; top: number; height: number; col: number; cols: number }[] = [];
+function layoutDay(parts: DayPart[]) {
+  const sorted = [...parts].sort((a, b) => a.startMin - b.startMin || a.item.start.localeCompare(b.item.start));
+  const placed: { item: CalendarItem; continued: boolean; top: number; height: number; col: number; cols: number }[] = [];
   let cluster: typeof placed = [];
   let clusterEnd = -1;
   const ends: number[] = [];
@@ -80,17 +108,13 @@ function layoutDay(items: CalendarItem[]) {
     cluster = [];
     ends.length = 0;
   };
-  for (const item of sorted) {
-    const s = new Date(item.start);
-    const startMin = minutesIntoDay(s);
-    const rawEnd = item.end ? (new Date(item.end).getTime() - s.getTime()) / 60_000 : DEFAULT_MINUTES;
-    const endMin = Math.min(24 * 60, startMin + Math.max(MIN_BLOCK_MINUTES, rawEnd));
+  for (const { item, startMin, endMin, continued } of sorted) {
     if (startMin >= clusterEnd) flush();
     let col = ends.findIndex((e) => e <= startMin);
     if (col === -1) col = ends.length;
     ends[col] = endMin;
     clusterEnd = Math.max(clusterEnd, endMin);
-    const p = { item, top: (startMin / 60) * HOUR_PX, height: ((endMin - startMin) / 60) * HOUR_PX, col, cols: 1 };
+    const p = { item, continued, top: (startMin / 60) * HOUR_PX, height: ((endMin - startMin) / 60) * HOUR_PX, col, cols: 1 };
     cluster.push(p);
     placed.push(p);
   }
@@ -128,15 +152,19 @@ export function WeekCalendar({ weekOf, items, characters = [] }: { weekOf: strin
   }, [weekOf]);
 
   const { timed, untimed } = useMemo(() => {
-    const t = new Map<string, CalendarItem[]>();
+    const t = new Map<string, DayPart[]>();
     const u = new Map<string, CalendarItem[]>();
     const inWeek = new Set(days.map(localDayKey));
     for (const it of items) {
-      const s = new Date(it.start);
-      const k = localDayKey(s);
-      if (!inWeek.has(k)) continue;
-      const target = it.allDay ? u : t;
-      target.set(k, [...(target.get(k) ?? []), it]);
+      if (it.allDay) {
+        const k = localDayKey(new Date(it.start));
+        if (inWeek.has(k)) u.set(k, [...(u.get(k) ?? []), it]);
+        continue;
+      }
+      for (const { day, part } of dayParts(it)) {
+        const k = localDayKey(day);
+        if (inWeek.has(k)) t.set(k, [...(t.get(k) ?? []), part]);
+      }
     }
     return { timed: t, untimed: u };
   }, [items, days]);
@@ -215,7 +243,7 @@ export function WeekCalendar({ weekOf, items, characters = [] }: { weekOf: strin
               const k = localDayKey(d);
               return (
                 <div key={k} className={`cal-col${k === today ? " today" : ""}`} style={{ backgroundSize: `100% ${HOUR_PX}px` }}>
-                  {layoutDay(timed.get(k) ?? []).map(({ item: it, top, height, col, cols }) => (
+                  {layoutDay(timed.get(k) ?? []).map(({ item: it, continued, top, height, col, cols }) => (
                     <div
                       key={it.key}
                       role="button"
@@ -226,7 +254,7 @@ export function WeekCalendar({ weekOf, items, characters = [] }: { weekOf: strin
                       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(it)}
                       title={it.title}
                     >
-                      <span className="cal-time">{time.format(new Date(it.start))}</span>
+                      {continued ? null : <span className="cal-time">{time.format(new Date(it.start))}</span>}
                       <span className="cal-title">{it.title}</span>
                       {height >= 40 && it.going !== undefined ? <span className="cal-meta">{it.going} going</span> : null}
                       {it.editHref ? (
@@ -286,7 +314,8 @@ function EventDetail({ item: it, characters, onClose }: { item: CalendarItem; ch
           <dt>When</dt>
           <dd>
             {it.allDay ? new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(start) : when.format(start)}
-            {end && !it.allDay ? ` to ${endFmt.format(end)}` : null}
+            {/* A running raid has no end yet: its block only reaches an hour past the latest attendance check. */}
+            {end && !it.allDay && !it.active ? ` to ${endFmt.format(end)}` : null}
           </dd>
           {it.typeName ? (
             <>
