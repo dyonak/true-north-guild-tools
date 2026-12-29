@@ -74,6 +74,8 @@ const B = "300000000000000004";
 const TZ = "America/Chicago";
 
 const on = { settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }), timezone: TZ };
+/** DKP still being tested by officers: item costs are optional until it opens to Everyone. */
+const testing = { settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "officers" } }), timezone: TZ };
 const off = { settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "off" } }), timezone: TZ };
 const perChar = { settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" }, dkp: { spending: "character" } }), timezone: TZ };
 
@@ -497,7 +499,7 @@ describe("event awards", () => {
       await recordTick(db, ev.id, 0, [A], 1);
       // Nothing is decided while it runs, and an item decides nothing.
       expect(await singleAward(db, ev, await currentValues(db, ev.templateId))).toMatchObject({ outcome: "open", awards: [], ifKill: 25, ifNoKill: 4 });
-      const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Annmain");
+      const loot = await addEventLoot(db, officer, testing, ev.id, "Robe", "Annmain");
       expect(loot.todRecorded).toBe(false);
       expect(await gridTotals(ev.id)).toEqual({});
       expect((await getEvent(db, ev.id))!.endedAt).toBeNull();
@@ -661,7 +663,7 @@ describe("event awards", () => {
     const ev = await liveEvent();
     // Zladen has no variance: /tod and the first item record nothing on the event.
     expect((await recordTod(db, a, on, "Zladen")).todRecorded).toBe(false);
-    expect((await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru")).todRecorded).toBe(false);
+    expect((await addEventLoot(db, officer, testing, ev.id, "Robe", "Bodru")).todRecorded).toBe(false);
     expect(await pendingKills(db, ev.id)).toHaveLength(0);
     expect((await getEvent(db, ev.id))!.todAt).toBeNull();
     const kill = await recordKill(db, officer, on, ev);
@@ -692,7 +694,7 @@ describe("event awards", () => {
     const preview = async () => (await eventDkp(db, (await getEvent(db, ev.id))!)).totals.map((t) => [t.characterName, t.total]);
     // A time of death or an item takes no checkpoint and pays nothing.
     expect((await recordTod(db, b, on, "Zladen")).todRecorded).toBe(false);
-    const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru");
+    const loot = await addEventLoot(db, officer, testing, ev.id, "Robe", "Bodru");
     expect(loot.todRecorded).toBe(false);
     expect(await pendingKills(db, ev.id)).toEqual([]);
     expect(await preview()).toEqual([["Annmain", 1], ["Bodru", 1]]);
@@ -721,7 +723,7 @@ describe("event awards", () => {
     await values();
     await db.update(mobs).set({ varianceMinutes: 60 }).where(eq(mobs.id, ids.zladen!));
     const ev = await liveEvent();
-    const loot = await addEventLoot(db, officer, on, ev.id, "Robe", "Bodru");
+    const loot = await addEventLoot(db, officer, testing, ev.id, "Robe", "Bodru");
     expect(loot.todSet).not.toBeNull();
     expect(loot.todRecorded).toBe(false);
     expect(await pendingKills(db, ev.id)).toEqual([]);
@@ -735,6 +737,10 @@ describe("event awards", () => {
     expect(await ledger()).toHaveLength(0);
     expect((await getEvent(db, ev.id))!.payoutDirtyAt).toBeNull();
     await expect(addEventLoot(db, officer, off, ev.id, "Robe", "Bodru", undefined, 10)).rejects.toThrow(/costs can't be recorded/);
+    // Once DKP is open to everyone, no item goes in without a cost of at least 1.
+    await expect(addEventLoot(db, officer, on, ev.id, "Robe", "Bodru")).rejects.toThrow(/needs its cost/);
+    await expect(addEventLoot(db, officer, on, ev.id, "Robe", "Bodru", undefined, 0)).rejects.toThrow(/from 1 to/);
+    expect((await addEventLoot(db, officer, testing, ev.id, "Robe", "Bodru", undefined, 0)).loot.cost).toBe(0);
   });
 });
 

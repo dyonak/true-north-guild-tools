@@ -424,8 +424,9 @@ describe("events", () => {
     // Delete Item lists "Item → Name (DKP)": everything for officers, only their own adds for members.
     const withPoints = { ...guild, settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }) };
     const one = await addEventLoot(db, a, withPoints, ev.id, "Mirage", "Annwar", undefined, 25);
-    const two = await addEventLoot(db, b, withPoints, ev.id, "Mirage", "Bodru");
-    const three = await addEventLoot(db, b, withPoints, ev.id, "Mirage", "Bodru");
+    // Added before DKP opened to everyone, when a cost was optional.
+    const two = await addEventLoot(db, b, guild, ev.id, "Mirage", "Bodru");
+    const three = await addEventLoot(db, b, guild, ev.id, "Mirage", "Bodru");
     const loot = await listEventLoot(db, ev.id);
     expect(lootDeleteOptions(loot, officer.access, officer.discordId, live, true)).toEqual([
       { label: "Mirage → Annwar (25 DKP)", value: String(one.loot.id) },
@@ -452,8 +453,10 @@ describe("events", () => {
     await expect(addEventLoot(db, b, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5)).rejects.toThrow(/your own characters/);
     const own = await addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5);
     expect([own.loot.cost, own.costMissing]).toEqual([5, false]);
-    expect((await addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr")).costMissing).toBe(true);
-    expect((await addEventLoot(db, b, withPoints, ev.id, "Shiny Thing", "Annclr")).costMissing).toBe(false);
+    // With DKP open to everyone a cost is required, at least 1, so only the winner or an editor can add the item.
+    await expect(addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr")).rejects.toThrow(/needs its cost/);
+    await expect(addEventLoot(db, a, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 0)).rejects.toThrow(/from 1 to/);
+    await expect(addEventLoot(db, b, withPoints, ev.id, "Shiny Thing", "Annclr")).rejects.toThrow(/needs its cost/);
     expect((await addEventLoot(db, officer, withPoints, ev.id, "Shiny Thing", "Annclr", undefined, 5)).loot.cost).toBe(5);
     // Test events stay with the people who can edit them.
     const test = await createEvent(db, actorFor(ADMIN, []), adminsOnly, input());

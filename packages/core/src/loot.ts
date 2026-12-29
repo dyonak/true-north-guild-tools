@@ -115,6 +115,16 @@ export function canRemoveLoot(access: Access | null | undefined, actorId: string
  * and the high bidder for an item their own character won (Dustin,
  * 2026-12-22), since a cost is charged to the winner.
  */
+/**
+ * Once DKP is open to Everyone, every item added to a DKP event needs its cost,
+ * at least 1 (Dustin, 2026-12-28). Not while DKP is still being tested, and not
+ * at an event that started before DKP did, where nothing counts.
+ */
+export const MIN_ITEM_COST = 1;
+export function itemCostRequired(guild: GuildLike, ev: Pick<EventRow, "awardsDkp" | "beforeDkpStart">) {
+  return guild.settings.features.dkp === "everyone" && ev.awardsDkp && !ev.beforeDkpStart;
+}
+
 export function canSetItemCost(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy">, winnerId: string) {
   return canEditEvent(access, actorId, ev) || (!!access?.isGuildMember && !!actorId && winnerId === actorId);
 }
@@ -145,15 +155,22 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
   requireDkpEvent(ev, "items");
   if (!canAddLoot(actor.access, actor.discordId, ev)) throw new PermissionError("Only guild applicants and members can record loot.");
   requireLootOpen(guild, actor, ev);
+  const costRequired = itemCostRequired(guild, ev);
+  if (costRequired && cost == null) throw new UserError(`Every item needs its cost: enter the winning bid, at least ${MIN_ITEM_COST} DKP.`);
   if (cost != null) {
     if (!featureEnabled(guild.settings, "dkp", actor.access)) throw new UserError("Item costs can't be recorded yet. Leave cost empty.");
-    if (!Number.isInteger(cost) || cost < 0 || cost > MAX_AMOUNT) throw new UserError(`The cost must be a whole number from 0 to ${MAX_AMOUNT}.`);
+    const min = costRequired ? MIN_ITEM_COST : 0;
+    if (!Number.isInteger(cost) || cost < min || cost > MAX_AMOUNT) throw new UserError(`The cost must be a whole number from ${min} to ${MAX_AMOUNT}.`);
   }
   const who = characterName.trim();
   const [character] = who ? await db.select().from(characters).where(sql`lower(${characters.name}) = ${who.toLowerCase()}`).limit(1) : [];
   if (!character) throw new UserError(who ? `There's no character called ${who} on the roster.` : "Pick the character who won the item.");
   if (cost != null && !canSetItemCost(actor.access, actor.discordId, ev, character.memberId)) {
-    throw new PermissionError("You can only enter a cost for an item one of your own characters won. For anyone else, an officer or the event's creator enters it. Leave cost empty.");
+    throw new PermissionError(
+      costRequired
+        ? "Every item needs its cost, and you can only enter a cost for an item one of your own characters won. For anyone else, the winner, an officer or the event's creator adds it."
+        : "You can only enter a cost for an item one of your own characters won. For anyone else, an officer or the event's creator enters it. Leave cost empty.",
+    );
   }
   const item = await resolveLootItem(db, raw, wiki);
   const [row] = await db
