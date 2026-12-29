@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
-import { updateCharacterAction } from "@/lib/character-actions";
+import { setSkillAction, updateCharacterAction } from "@/lib/character-actions";
 
 type Option = { id: number; name: string };
 
@@ -215,5 +215,61 @@ export function AddSkillToggle({ children, label = "+ Add skill" }: { children: 
         Done
       </button>
     </div>
+  );
+}
+
+/**
+ * A tradeskill's value shown as the number itself; clicking it opens a list of 1-300
+ * with the current value selected, and picking one saves it.
+ */
+export function SkillValueSelect({
+  characterId,
+  skillId,
+  skillName,
+  value,
+}: {
+  characterId: number;
+  skillId: number;
+  skillName: string;
+  value: number;
+}) {
+  const [shown, setShown] = useState(value);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  useEffect(() => setShown(value), [value]);
+  return (
+    <>
+      <select
+        className="skill-value"
+        aria-label={`${skillName} value`}
+        title={error ?? `Change ${skillName} value`}
+        value={shown}
+        disabled={pending}
+        onChange={(e) => {
+          const next = Number(e.currentTarget.value);
+          const before = shown;
+          setShown(next);
+          setError(null);
+          startTransition(async () => {
+            const fd = new FormData();
+            fd.set("id", String(characterId));
+            fd.set("skillId", String(skillId));
+            fd.set("value", String(next));
+            const r = await setSkillAction({}, fd);
+            if (r.error) {
+              setShown(before);
+              setError(r.error);
+            }
+          });
+        }}
+      >
+        {/* Older entries can be 0; keep it listed so the number still shows. */}
+        {value === 0 ? <option value={0}>0</option> : null}
+        {Array.from({ length: 300 }, (_, i) => (
+          <option key={i + 1} value={i + 1}>{i + 1}</option>
+        ))}
+      </select>
+      {error ? <span className="msg error small" role="alert">{error}</span> : null}
+    </>
   );
 }

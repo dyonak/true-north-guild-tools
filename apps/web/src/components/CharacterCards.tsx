@@ -4,6 +4,7 @@ import {
   CharacterAutoSave,
   CharacterNameInput,
   OriginalOwnerField,
+  SkillValueSelect,
 } from "@/components/CharacterClient";
 import { GearSetTags, NewGearSet } from "@/components/GearSetTags";
 import { RaidIcon } from "@/components/RaidIcon";
@@ -171,7 +172,12 @@ export function CharacterCards({
             <ul className="skills">
               {c.skills.map((s) => (
                 <li key={s.skillId}>
-                  {s.skillName} <strong>{s.value}</strong>
+                  {s.skillName}{" "}
+                  {canEdit ? (
+                    <SkillValueSelect characterId={c.id} skillId={s.skillId} skillName={s.skillName} value={s.value} />
+                  ) : (
+                    <strong>{s.value}</strong>
+                  )}
                   {canEdit ? (
                     <ActionForm action={removeSkillAction}>
                       <input type="hidden" name="id" value={c.id} />
