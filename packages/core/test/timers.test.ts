@@ -176,6 +176,14 @@ describe("tracking", () => {
     await expect(startTracking(db, a, timersOff, "Zladen")).rejects.toThrow(/aren't turned on/);
   });
 
+  it("time before DKP started isn't paid", async () => {
+    await startTracking(db, a, on, "Zladen");
+    await backdate(95 * 60_000);
+    // DKP started 30 minutes ago: only that half hour is paid, at 6 an hour.
+    const started = { settings: guildSettingsSchema.parse({ ...on.settings, dkp: { startAt: new Date(Date.now() - 30 * 60_000).toISOString() } }) };
+    expect((await stopTracking(db, a, started, null)).amount).toBe(3);
+  });
+
   it("one mob at a time; stop pays the highest-level character, rounded down", async () => {
     await startTracking(db, a, on, "Zladen");
     await backdate(95 * 60_000);

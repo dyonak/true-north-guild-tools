@@ -18,7 +18,7 @@ import { formatSpan, mobTimer, type MobTimer } from "./timers";
  * STARTER_HOURLY_ROLE in @tn/db), and officers can build another just like it.
  */
 
-type GuildLike = { settings: Pick<GuildSettings, "features"> };
+type GuildLike = { settings: Pick<GuildSettings, "features"> & Partial<Pick<GuildSettings, "dkp">> };
 
 export type HourlyRole = typeof hourlyRoles.$inferSelect;
 export type HourlyRoleMobValue = typeof hourlyRoleMobValues.$inferSelect;
@@ -535,7 +535,10 @@ async function closeSession(db: Tx, actor: Actor, guild: GuildLike, sessionId: n
     const ms = at.getTime() - s.session.signedInAt.getTime();
     const pointsOn = (guild.settings.features.dkp ?? "off") !== "off";
     const perHour = hourlyRoleTerms(s.role, s.own).perHour;
-    const amount = pointsOn ? hourlyPayout(perHour, ms) : null;
+    // Time before DKP started earns nothing: a session that was open then is paid from that moment.
+    const dkpStart = guild.settings.dkp?.startAt ? new Date(guild.settings.dkp.startAt).getTime() : null;
+    const paidMs = dkpStart === null ? ms : Math.max(0, at.getTime() - Math.max(s.session.signedInAt.getTime(), dkpStart));
+    const amount = pointsOn ? hourlyPayout(perHour, paidMs) : null;
     const lead = await leadCharacter(tx, s.session.memberId);
     await tx
       .update(trackingSessions)
@@ -544,7 +547,7 @@ async function closeSession(db: Tx, actor: Actor, guild: GuildLike, sessionId: n
     const who = s.memberName ?? s.session.memberId;
     const minutes = Math.max(0, Math.floor(ms / 60_000));
     const why = reason === "officer" ? `stopped by ${actor.name}` : CLOSE_WHY[reason];
-    const payoutText = amount === null ? "" : `: ${formatSpan(ms)} × ${perHour}/hour = ${amount} DKP`;
+    const payoutText = amount === null ? "" : `: ${formatSpan(paidMs)} × ${perHour}/hour = ${amount} DKP`;
     await recordAudit(tx, actor, {
       type: "timers",
       action: "hourly_role.stop",

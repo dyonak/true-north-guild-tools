@@ -4,6 +4,7 @@ import Link from "next/link";
 import { currentItemImport, decayStatus, DEFAULT_WELCOME_MESSAGE, FEATURE_LEVEL_LABEL, gameLinkCounts, iconCounts, IMPORT_PAGE_SIZE } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
+import { LocalTime } from "@/components/LocalTime";
 import { DkpDecayFields } from "@/components/DkpDecayFields";
 import { WelcomeTestButton } from "@/components/WelcomeTestButton";
 import { discordServerInfo, type DiscordChannel, type DiscordRole } from "@/lib/discord-server";
@@ -330,6 +331,15 @@ export default async function SettingsPage() {
                   </option>
                 ))}
               </select>
+              <span className="muted small">
+                {s.dkp.startAt ? (
+                  <>
+                    DKP started <LocalTime iso={s.dkp.startAt} />. Events that started before then pay nothing.
+                  </>
+                ) : (
+                  "Choosing Everyone starts DKP: every balance and all pending DKP goes to zero when you save, and only events that start after that pay. This happens once."
+                )}
+              </span>
             </label>
             <label>
               Mob timers

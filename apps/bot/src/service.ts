@@ -1,7 +1,7 @@
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials, type Interaction } from "discord.js";
 import { Cron } from "croner";
 import type { AppConfig } from "@tn/config";
-import { runDueDecay, UserError, type Actor } from "@tn/core";
+import { applyDkpStart, runDueDecay, UserError, type Actor } from "@tn/core";
 import { listGuildBotTokens, listServedGuilds, type Db, type GuildContext } from "@tn/db";
 import { autocompleteCharacter, handleCharacter } from "./commands/character";
 import { commandPayload, dmCommandPayload } from "./commands/index";
@@ -259,6 +259,9 @@ export class BotService {
     r.decaying = true;
     try {
       const { ctx } = r;
+      // DKP just opened to Everyone: zero what came before (the web does this on save; this covers a save that was cut short).
+      const started = await ctx.run((db) => applyDkpStart(db, ctx.guild));
+      if (started) log.info(`[${ctx.guild.slug}] DKP started: ${started.members} balances zeroed, ${started.events} earlier events pay nothing`);
       const done = await ctx.run((db) => runDueDecay(db, ctx.guild));
       for (const d of done) log.info(`[${ctx.guild.slug}] DKP decay for ${d.boundary.toISOString()}: ${d.total} from ${d.members} members`);
     } catch (err) {

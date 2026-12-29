@@ -83,6 +83,15 @@ function stampDecay(before: GuildSettings["dkp"]["decay"], next: GuildSettings["
 }
 
 /**
+ * DKP starts the first time the feature goes to Everyone, and only once:
+ * moving the switch down and back up later doesn't start it again.
+ */
+function stampDkpStart(before: GuildSettings, features: GuildSettings["features"], now = new Date()): string | undefined {
+  if (before.dkp.startAt) return before.dkp.startAt;
+  return features.dkp === "everyone" && before.features.dkp !== "everyone" ? now.toISOString() : undefined;
+}
+
+/**
  * Saves a guild's Settings tab. Guild Leaders and Guild Admins can change
  * settings; only Guild Admins (and service operators) can change who the Guild
  * Leaders and Guild Admins are, and a Guild Admin can't remove themselves, so
@@ -110,7 +119,7 @@ export async function saveGuildSettings(db: Tx, actor: Actor, guild: GuildContex
     channels: { ...before.channels, ...input.channels },
     features: input.features,
     events: input.events,
-    dkp: input.dkp ? { ...input.dkp, decay: stampDecay(before.dkp.decay, input.dkp.decay) } : before.dkp,
+    dkp: { ...(input.dkp ? { ...input.dkp, decay: stampDecay(before.dkp.decay, input.dkp.decay) } : before.dkp), startAt: stampDkpStart(before, input.features) },
     welcome: input.welcome ?? before.welcome,
     guildLeaders: input.guildLeaders,
     guildAdmins: input.guildAdmins,

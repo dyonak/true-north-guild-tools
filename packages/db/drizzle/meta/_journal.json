@@ -302,6 +302,13 @@
       "when": 1798482261089,
       "tag": "0042_gear_enchants",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798503060198,
+      "tag": "0043_dkp_start",
+      "breakpoints": true
     }
   ]
 }

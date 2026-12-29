@@ -759,6 +759,8 @@ export const events = pgTable("events", {
   testMode: boolean("test_mode").notNull().default(false),
   /** Copied from the event type when the event is made and fixed from then on. False = a no-DKP signup event: no voice channel, attendance, items, kills, bonuses or Discord event. */
   awardsDkp: boolean("awards_dkp").notNull().default(true),
+  /** Started before DKP did (settings dkp.startAt): pays nothing and none of its ledger rows count. Set once, when DKP starts (core dkp-start.ts). */
+  beforeDkpStart: boolean("before_dkp_start").notNull().default(false),
   /** A single award raid: follows its type, also when the type is changed with /event type. */
   singleAward: boolean("single_award").notNull().default(false),
   /** A no-DKP event that a DKP raid was scheduled over: the raid ({ title, startAt }) its creator is still to be told about in the event's channel. */

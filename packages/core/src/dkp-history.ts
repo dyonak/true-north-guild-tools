@@ -99,7 +99,8 @@ async function pendingAwards(db: Tx, settings: Pick<GuildSettings, "events">, me
 export async function memberTransactions(db: Tx, settings: Pick<GuildSettings, "events">, memberId: string, { page, now = new Date() }: { page?: number; now?: Date } = {}) {
   const isPending = inArray(events.status, [...PENDING]);
   // While an event is pending its automatic awards come from pendingAwards, not the ledger.
-  const mine = and(eq(dkpLedger.memberId, memberId), sql`(${isPending} and ${isAutomatic}) is not true`);
+  // Rows of events that started before DKP did never count, so they aren't part of the history.
+  const mine = and(eq(dkpLedger.memberId, memberId), sql`(${isPending} and ${isAutomatic}) is not true`, sql`${events.beforeDkpStart} is not true`);
   const read = async (where: SQL | undefined, limit?: number): Promise<Transaction[]> => {
     const q = db
       .select({

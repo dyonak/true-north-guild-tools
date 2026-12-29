@@ -115,6 +115,12 @@ const dkpOptionsSchema = z
      */
     spending: z.enum(DKP_SPENDING).default("pooled"),
     decay: dkpDecaySchema,
+    /**
+     * When DKP started for the guild: the moment the DKP feature first went to
+     * Everyone. Balances were zeroed then and only events that start at or
+     * after it pay (core dkp-start.ts). Set by the server, never by the form.
+     */
+    startAt: z.iso.datetime().optional(),
   })
   .prefault({});
 
