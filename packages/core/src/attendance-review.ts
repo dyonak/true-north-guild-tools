@@ -140,7 +140,10 @@ function reviewText(r: AttendanceReview, opts: { guildName: string; eventUrl?: s
   const buttons = opts.buttons !== false;
   const out: string[] = [];
   out.push(`📋 **Your attendance at ${r.title}** (<t:${unix(r.startAt)}:D>)${opts.guildName ? ` · ${opts.guildName}` : ""}`);
-  out.push(`This is what's recorded for you. Please check it now: the raid closes <t:${unix(r.closeAt)}:R> and its DKP is paid when it's archived <t:${unix(r.archiveAt)}:R>.`);
+  // Dustin, 2026-12-29: say when loot and attendance lock, not that the raid "closes".
+  out.push(
+    `This is what's recorded for you. Please check it now: ${r.itemsOpen ? `loot will be locked for this raid <t:${unix(r.closeAt)}:R>` : "loot is already locked for this raid"} and attendance will be locked <t:${unix(r.archiveAt)}:R>, at which time the raid will be archived.`,
+  );
   out.push("", `**Attendance**${r.character ? ` (DKP goes to ${r.character})` : ""}`);
   if (r.single) {
     out.push("✅ You're on the raid's attendance.");
@@ -163,15 +166,15 @@ function reviewText(r: AttendanceReview, opts: { guildName: string; eventUrl?: s
   out.push("", "**Something wrong or missing?**");
   out.push(
     buttons
-      ? `• Attendance: press **Fix My Attendance** below and ${r.single ? "say whether you were at the raid" : "select every check you were at"}. You can do this until the raid is archived.`
-      : `• Attendance: use **My attendance** in the event's channel${opts.eventUrl ? " or on its page" : ""}. You can do this until the raid is archived.`,
+      ? `• Attendance: press **Fix My Attendance** below and ${r.single ? "say whether you were at the raid" : "select every check you were at"}. You can do this until attendance is locked.`
+      : `• Attendance: use **My attendance** in the event's channel${opts.eventUrl ? " or on its page" : ""}. You can do this until attendance is locked.`,
   );
   out.push(
     r.itemsOpen
       ? buttons
-        ? `• An item you won isn't listed: press **Add Missed Item** below. Items lock when the raid closes <t:${unix(r.closeAt)}:R>.`
-        : `• An item you won isn't listed: use **Add Item** in the event's channel. Items lock when the raid closes <t:${unix(r.closeAt)}:R>.`
-      : "• An item you won isn't listed: the raid has closed and its items are locked, so ask an officer.",
+        ? `• An item you won isn't listed: press **Add Missed Item** below. Loot locks <t:${unix(r.closeAt)}:R>.`
+        : `• An item you won isn't listed: use **Add Item** in the event's channel. Loot locks <t:${unix(r.closeAt)}:R>.`
+      : "• An item you won isn't listed: loot is locked for this raid, so ask an officer.",
   );
   out.push("• Anything else, like a wrong item or price: ask an officer before the raid is archived.");
   if (opts.eventUrl) out.push(`• The full raid: ${opts.eventUrl}`);
