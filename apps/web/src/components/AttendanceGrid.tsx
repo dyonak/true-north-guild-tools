@@ -145,6 +145,25 @@ export function AttendanceGrid({
               );
             })}
           </tbody>
+          {shown.length ? (
+            <tfoot>
+              <tr>
+                <th scope="row">Total members</th>
+                {checks.map((c) => (
+                  <td key={c.id}>{shown.filter((r) => r.ticks.includes(c.id) || r.recorded?.[c.id] != null).length}</td>
+                ))}
+                {everyone.map((e) => (
+                  <td key={e.label}>{shown.filter((r) => (r.recorded ? r.recorded[`p${e.payoutTypeId ?? "bonus"}`] != null : r.ticks.length > 0)).length}</td>
+                ))}
+                {showHand ? <td>{shown.filter((r) => r.hand).length}</td> : null}
+                {showWorth ? (
+                  <td className="total" title="DKP earned by everyone at this event">
+                    {shown.reduce((n, r) => n + total(r), 0)}
+                  </td>
+                ) : null}
+              </tr>
+            </tfoot>
+          ) : null}
         </table>
       </div>
       {error ? <p className="msg error">{error}</p> : null}
