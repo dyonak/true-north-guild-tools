@@ -309,6 +309,13 @@
       "when": 1798503060198,
       "tag": "0043_dkp_start",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798506687748,
+      "tag": "0044_item_announce",
+      "breakpoints": true
     }
   ]
 }

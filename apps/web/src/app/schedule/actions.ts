@@ -257,7 +257,7 @@ export async function addItemAction(_: ActionState, fd: FormData): Promise<Actio
     // A new wiki link: read the page (name and stats) before the database work, which shouldn't wait on the wiki.
     const link = pastedWikiLink(raw);
     const wiki = link && !(await scoped((db) => itemByUrl(db, link))) ? await readWikiItem(link) : undefined;
-    const r = await scoped((db) => addEventLoot(db, v.actor, v.guild, Number(str(fd, "eventId")), raw, str(fd, "character") ?? "", wiki, cost));
+    const r = await scoped((db) => addEventLoot(db, v.actor, v.guild, Number(str(fd, "eventId")), raw, str(fd, "character") ?? "", wiki, cost, { announce: true }));
     const note = r.added ? " It's new to the item list." : r.known ? "" : " It isn't in the item list, so it was kept as typed.";
     const spent = r.loot.cost ? ` Cost: ${r.loot.cost}.` : r.costMissing ? " No cost was entered, so nothing was charged. If you bid on it, remove it and add it again with your winning bid." : "";
     return `${r.loot.name} added for ${r.loot.characterName}.${spent}${note}`;

@@ -149,7 +149,11 @@ export async function suggestRosterCharacters(db: Tx, text: string, limit = 25) 
 }
 
 /** Records an item that dropped at a running event and the character who won it. */
-export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, eventId: number, raw: string, characterName: string, wiki?: WikiLookup, cost?: number | null) {
+/**
+ * `opts.announce`: the add didn't come through Discord (the site), so the bot
+ * posts it in the event's discussion thread on its next pass.
+ */
+export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, eventId: number, raw: string, characterName: string, wiki?: WikiLookup, cost?: number | null, opts: { announce?: boolean } = {}) {
   const [ev] = await db.select().from(events).where(eq(events.id, eventId));
   if (!ev) throw new UserError("Event not found.");
   requireDkpEvent(ev, "items");
@@ -175,7 +179,7 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
   const item = await resolveLootItem(db, raw, wiki);
   const [row] = await db
     .insert(eventLoot)
-    .values({ eventId, itemId: item.itemId, name: item.name, url: item.url, characterId: character.id, characterName: character.name, memberId: character.memberId, cost: cost ?? null, addedBy: actor.discordId })
+    .values({ eventId, itemId: item.itemId, name: item.name, url: item.url, characterId: character.id, characterName: character.name, memberId: character.memberId, cost: cost ?? null, addedBy: actor.discordId, announce: !!opts.announce })
     .returning();
   await chargeItem(db, actor, row!, ev.title);
   await db.update(events).set({ panelDirtyAt: new Date() }).where(eq(events.id, eventId));
@@ -339,4 +343,35 @@ export function lootDeleteOptions(
       return { label: full.length > 100 ? `${full.slice(0, 99)}…` : full, value: String(l.id) };
     })
     .slice(-PICK_LIMIT);
+}
+
+// ---------------------------------------------------------------------------
+// Items added on the site, announced in Discord by the bot
+// ---------------------------------------------------------------------------
+
+/** "💰 Mirage went to **Kaela** @Kaela at Sandlord. Cost: **25**." The line Discord shows for a recorded item. */
+export function lootLine(loot: Pick<LootRow, "name" | "url" | "characterName" | "memberId" | "cost">, eventTitle: string) {
+  const name = loot.url ? `[${loot.name}](<${loot.url}>)` : `**${loot.name}**`;
+  const who = `${loot.characterName ? `**${loot.characterName}**` : "nobody"}${loot.memberId ? ` <@${loot.memberId}>` : ""}`;
+  return `💰 ${name} went to ${who} at ${eventTitle}.${loot.cost ? ` Cost: **${loot.cost}**.` : ""}`;
+}
+
+/** An item added on the site this long ago is no longer announced (the bot was down, or the event has no channel). */
+export const LOOT_NOTICE_MAX_AGE_MS = 60 * 60_000;
+
+/** Items added on the site that the bot hasn't announced yet, oldest first, with where to post each. */
+export async function pendingLootNotices(db: Tx, limit = 10) {
+  return db
+    .select({ loot: eventLoot, title: events.title, channelId: events.channelId, threadId: events.threadId, addedByName: members.displayName })
+    .from(eventLoot)
+    .innerJoin(events, eq(events.id, eventLoot.eventId))
+    .leftJoin(members, eq(members.discordId, eventLoot.addedBy))
+    .where(eq(eventLoot.announce, true))
+    .orderBy(asc(eventLoot.id))
+    .limit(limit);
+}
+
+/** The bot announced it, or gave up on it. */
+export async function lootNoticeDone(db: Tx, lootId: number) {
+  await db.update(eventLoot).set({ announce: false }).where(eq(eventLoot.id, lootId));
 }

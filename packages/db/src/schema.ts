@@ -827,6 +827,8 @@ export const eventLoot = pgTable("event_loot", {
   /** What the winner spent on it (the in-game bid), when recorded. */
   cost: integer("cost"),
   addedBy: discordId("added_by"),
+  /** Added on the site: the bot still has to say so in the event's Discord thread. */
+  announce: boolean("announce").notNull().default(false),
   createdAt: createdAt(),
 });
 

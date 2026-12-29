@@ -88,7 +88,7 @@ import {
 } from "@tn/core";
 import type { BotContext } from "./context";
 import { log } from "./log";
-import { handleItemForms, ITEM_ACTIONS, ITEM_ID } from "./event-items";
+import { announceSiteItems, handleItemForms, ITEM_ACTIONS, ITEM_ID } from "./event-items";
 
 /** Custom ids: ev:<action>:<eventId>[:<extra>] */
 const ID = {
@@ -316,6 +316,9 @@ export class EventRunner {
           log.error(`[${this.ctx.guild.slug}] event ${ev.id} step failed`, err);
         }
       }
+      if (this.stopping) return;
+      // Items added on the site since the last pass.
+      await announceSiteItems(this.ctx, (id) => messageNonce("li", id)).catch((err) => log.error(`[${this.ctx.guild.slug}] couldn't announce site items`, err));
       if (this.stopping) return;
       await this.tidyChannels().catch((err) => log.error(`[${this.ctx.guild.slug}] couldn't tidy event channels`, err));
     })();

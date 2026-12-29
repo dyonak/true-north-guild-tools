@@ -1,0 +1,1 @@
+ALTER TABLE "event_loot" ADD COLUMN "announce" boolean DEFAULT false NOT NULL;
