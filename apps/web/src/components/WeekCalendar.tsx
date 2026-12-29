@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { EventRsvp, type RsvpCharacter, type RsvpView } from "@/components/EventRsvp";
 
 export interface CalendarRole {
   name: string;
@@ -48,6 +49,8 @@ export interface CalendarItem {
   cap?: number | null;
   minLevel?: number | null;
   roles?: CalendarRole[];
+  /** Our events: the viewer's own RSVP, for the popup. */
+  rsvp?: RsvpView;
 }
 
 const HOUR_PX = 48;
@@ -100,10 +103,13 @@ function layoutDay(items: CalendarItem[]) {
  * zone. Untimed items sit in a lane above the hours. Clicking an item opens
  * its details.
  */
-export function WeekCalendar({ weekOf, items }: { weekOf: string; items: CalendarItem[] }) {
+export function WeekCalendar({ weekOf, items, characters = [] }: { weekOf: string; items: CalendarItem[]; characters?: RsvpCharacter[] }) {
   // Drawn in the browser only: the server doesn't know the viewer's time zone.
   const [mounted, setMounted] = useState(false);
-  const [open, setOpen] = useState<CalendarItem | null>(null);
+  // Kept by key, so the popup shows fresh numbers and the viewer's new RSVP when the page reloads its data.
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const open = openKey ? (items.find((it) => it.key === openKey) ?? null) : null;
+  const setOpen = (it: CalendarItem | null) => setOpenKey(it?.key ?? null);
   const [now, setNow] = useState(() => new Date());
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => setMounted(true), []);
@@ -247,12 +253,12 @@ export function WeekCalendar({ weekOf, items }: { weekOf: string; items: Calenda
           </li>
         </ul>
       </div>
-      {open ? <EventDetail item={open} onClose={() => setOpen(null)} /> : null}
+      {open ? <EventDetail item={open} characters={characters} onClose={() => setOpen(null)} /> : null}
     </>
   );
 }
 
-function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () => void }) {
+function EventDetail({ item: it, characters, onClose }: { item: CalendarItem; characters: RsvpCharacter[]; onClose: () => void }) {
   const when = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
   const endFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const start = new Date(it.start);
@@ -347,6 +353,12 @@ function EventDetail({ item: it, onClose }: { item: CalendarItem; onClose: () =>
           </table>
         ) : null}
         {it.description ? <p className="modal-description">{it.description}</p> : null}
+        {it.rsvp && (it.rsvp.open || it.rsvp.mine) ? (
+          <div className="modal-rsvp">
+            <strong className="small">Your RSVP</strong>
+            <EventRsvp rsvp={it.rsvp} characters={characters} />
+          </div>
+        ) : null}
         <div className="modal-actions">
           {it.editHref ? (
             <a className="button secondary" href={it.editHref}>

@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { EventRsvp, type RsvpCharacter, type RsvpView } from "@/components/EventRsvp";
 
 export interface TimerView {
   id: number;
@@ -161,19 +162,9 @@ export interface BoardEventView {
   live: boolean;
   typeName: string | null;
   testMode: boolean;
-  /** The viewer's own signup, if they have one. */
-  rsvp: Rsvp | null;
+  /** The viewer's own RSVP and whether signups are still open. */
+  rsvp: RsvpView;
 }
-
-export type Rsvp = "going" | "waitlist" | "tentative" | "declined";
-
-/** The note beside an event on Next 7 days. */
-const RSVP_NOTE: Record<Rsvp, string> = {
-  going: "✅ You are marked as going",
-  waitlist: "⏳ You are on the waitlist",
-  tentative: "❔ You are marked as tentative",
-  declined: "❌ You are marked as not going",
-};
 
 /** "5h 20m", "45m", "2d 3h"; matches the Discord board. */
 function span(ms: number) {
@@ -218,6 +209,7 @@ const LABEL: Record<TimerView["status"], string> = {
 export function TimersBoard({
   timers,
   events,
+  characters,
   now: serverNow,
   setTod,
   active,
@@ -227,6 +219,8 @@ export function TimersBoard({
 }: {
   timers: TimerView[];
   events: BoardEventView[];
+  /** The viewer's characters, for the RSVP dropdown. */
+  characters: RsvpCharacter[];
   now: string;
   setTod: Action;
   /** Hourly roles in use that aren't shown under a mob's timer, by role (as at the bottom of the Discord board). */
@@ -351,7 +345,7 @@ export function TimersBoard({
                     {e.live ? "running now" : `starts in ${span(Date.parse(e.startAt) - now)}`}
                     {e.testMode ? " · test" : ""}
                   </span>
-                  {e.rsvp ? <span className={`timer-rsvp small rsvp-${e.rsvp}`}>{RSVP_NOTE[e.rsvp]}</span> : null}
+                  <EventRsvp rsvp={e.rsvp} characters={characters} className="timer-rsvp" />
                 </div>
               </li>
             ))}

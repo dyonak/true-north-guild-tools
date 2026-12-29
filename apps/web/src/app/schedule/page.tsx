@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ne, sql } from "drizzle-orm";
-import { canCreateAnyEvent, featureEnabled, canAddLoot, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, projectedOccurrences, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
+import { canCreateAnyEvent, featureEnabled, canAddLoot, canEditEvent, listClassGroups, listEventsBetween, listEventTypes, listMobs, memberSignups, projectedOccurrences, signupCharacters, signupsOpen, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
 import { eventSignups } from "@tn/db";
 import { WeekCalendar, type CalendarItem } from "@/components/WeekCalendar";
 import { TimersSection } from "@/components/TimersSection";
@@ -41,6 +41,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     discordScheduledEvents(guild, from, to),
     scoped((db) => projectedOccurrences(db, from, to, guild.timezone)),
   ]);
+  const [mine, characters] = await scoped(async (db) => [await memberSignups(db, viewer.discordId, rows.map((e) => e.id)), await signupCharacters(db, viewer.discordId)] as const);
   const canCreate = canCreateAnyEvent(viewer.access, types);
   const sum = (eventId: number, pick: (c: (typeof counts)[number]) => boolean) => counts.filter((c) => c.eventId === eventId && pick(c)).reduce((a, c) => a + c.n, 0);
   // Test events (made before the switch reached Everyone) are only for officers and Guild Admins.
@@ -79,6 +80,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       })),
       editHref: canEditEvent(viewer.access, viewer.discordId, e) && e.status !== "archived" ? `/schedule/${e.id}` : undefined,
       itemsHref: (e.awardsDkp ? canAddLoot(viewer.access, viewer.discordId, e) : !e.testMode) ? `/schedule/${e.id}` : undefined,
+      rsvp: { eventId: e.id, open: signupsOpen(e), mine: mine.find((s) => s.eventId === e.id) ?? null },
     })),
     // Coming weeks of repeating events: shown here only; each is made for real when the week before starts.
     ...upcoming
@@ -136,11 +138,11 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
           <Link href={`/schedule?week=${shift(week, 7)}#calendar`} className="button secondary">Next week →</Link>
           {canCreate ? <Link href="/schedule/new" className="button">New event</Link> : null}
         </div>
-        <WeekCalendar weekOf={week} items={items} />
+        <WeekCalendar weekOf={week} items={items} characters={characters.map((c) => ({ id: c.id, name: c.name, level: c.level, className: c.className }))} />
         {discord.error && (viewer.access.isGuildAdmin || viewer.access.isSuperAdmin) ? (
           <p className="msg error">Couldn&apos;t read this server&apos;s Discord Events: {discord.error}</p>
         ) : null}
-        <p className="muted small">Signups happen in each event&apos;s Discord channel: open an event and use View in Discord.</p>
+        <p className="muted small">RSVP here (Next 7 days, an event&apos;s popup, or its page) or with the buttons in the event&apos;s Discord channel. Signups close when the event starts.</p>
       </section>
     </>
   );

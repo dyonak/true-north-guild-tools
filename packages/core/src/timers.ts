@@ -101,10 +101,11 @@ export interface BoardEvent {
   id: number;
   title: string;
   startAt: Date;
-  status: string;
+  status: (typeof events.$inferSelect)["status"];
   typeName: string | null;
   channelId: string | null;
   testMode: boolean;
+  minLevel: number | null;
 }
 
 export interface TimerBoard {
@@ -153,7 +154,7 @@ export async function loadTimerBoard(db: Tx, { now = new Date(), includeTests = 
     holders: await openRoleHolders(db),
     events: evRows
       .filter((r) => includeTests || !r.ev.testMode)
-      .map((r) => ({ id: r.ev.id, title: r.ev.title, startAt: r.ev.startAt, status: r.ev.status, typeName: r.typeName, channelId: r.ev.channelId, testMode: r.ev.testMode })),
+      .map((r) => ({ id: r.ev.id, title: r.ev.title, startAt: r.ev.startAt, status: r.ev.status, typeName: r.typeName, channelId: r.ev.channelId, testMode: r.ev.testMode, minLevel: r.ev.minLevel })),
     now,
   };
 }
