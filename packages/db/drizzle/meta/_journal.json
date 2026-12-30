@@ -358,6 +358,13 @@
       "when": 1798655393587,
       "tag": "0050_key_wiki_optional",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798656176841,
+      "tag": "0051_event_bonus_details",
+      "breakpoints": true
     }
   ]
 }

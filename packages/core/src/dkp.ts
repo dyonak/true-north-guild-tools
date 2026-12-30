@@ -913,6 +913,15 @@ function multiplied(amount: number, bonus: CheckBonus | null) {
   return bonus?.kind === "multiplier" ? Math.round(amount * bonus.value) : amount;
 }
 
+export const MAX_JUSTIFICATION = 150;
+
+/** A typed reason, tidied; refuses an empty one. */
+export function cleanJustification(raw: string | null | undefined, what: string) {
+  const why = (raw ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_JUSTIFICATION);
+  if (!why) throw new UserError(`Give a justification for ${what}.`);
+  return why;
+}
+
 /** "+5" or "×1.5". */
 export function bonusText(b: CheckBonus) {
   return b.kind === "flat" ? `+${b.value}` : `×${b.value}`;
@@ -1071,9 +1080,11 @@ export function canSetBonus(guild: GuildLike, access: Access | null | undefined)
  * affects this event, and can change until the event is archived. With
  * `expected` (the Remove Bonus button), it only acts while that's still the bonus there.
  */
-export async function setCheckBonus(db: Tx, actor: Actor, guild: GuildLike, eventId: number, check: string, bonus: CheckBonus | null, expected?: CheckBonus) {
+export async function setCheckBonus(db: Tx, actor: Actor, guild: GuildLike, eventId: number, check: string, input: Pick<CheckBonus, "kind" | "value" | "why"> | null, expected?: CheckBonus) {
   if (!dkpVisible(guild, actor.access)) throw new PermissionError("This isn't turned on for you yet.");
   if (!canSetBonus(guild, actor.access)) throw new PermissionError("Only officers can set a bonus.");
+  // Every bonus says why it was given, who set it and when (Dustin, 2026-12-30).
+  const bonus: CheckBonus | null = input ? { kind: input.kind, value: input.value, why: cleanJustification(input.why, "the bonus"), by: actor.discordId ?? undefined, byName: actor.name, at: new Date().toISOString() } : null;
   if (bonus?.kind === "flat") {
     cleanAmount(bonus.value, "The flat bonus");
     if (bonus.value < 1) throw new UserError("The flat bonus must be at least 1.");
@@ -1102,7 +1113,7 @@ export async function setCheckBonus(db: Tx, actor: Actor, guild: GuildLike, even
     await recordAudit(tx, actor, {
       type: "dkp",
       action: "event.bonus",
-      summary: `${actor.name} ${bonus ? `set the bonus on ${label} at ${ev.title}: ${before ? bonusText(before) : "none"} → ${bonusText(bonus)}` : `removed the ${bonusText(before!)} bonus from ${label} at ${ev.title}`}`,
+      summary: `${actor.name} ${bonus ? `set the bonus on ${label} at ${ev.title}: ${before ? bonusText(before) : "none"} → ${bonusText(bonus)} (${bonus.why})` : `removed the ${bonusText(before!)} bonus from ${label} at ${ev.title}`}`,
       entityType: "event",
       entityId: eventId,
       before: { check: key, bonus: before },
@@ -1348,12 +1359,15 @@ export async function eventDkp(db: Tx, ev: EventRow) {
       memberName: members.displayName,
       characterName: characters.name,
       createdAt: dkpLedger.createdAt,
+      /** The officer who gave it. */
+      byName: sql<string | null>`(select g.display_name from members g where g.guild_id = ${dkpLedger.guildId} and g.discord_id = ${dkpLedger.createdBy})`,
       reversed: sql<boolean>`exists (select 1 from ${dkpLedger} r where r.reverses_id = ${dkpLedger.id})`,
     })
     .from(dkpLedger)
     .innerJoin(members, eq(members.discordId, dkpLedger.memberId))
     .leftJoin(characters, eq(characters.id, dkpLedger.characterId))
-    .where(and(eq(dkpLedger.eventId, ev.id), eq(dkpLedger.reason, "manual")))
+    // Awards made on this event's page: the old kind tied to the event, and adjustments made from it.
+    .where(and(or(eq(dkpLedger.eventId, ev.id), eq(dkpLedger.forEventId, ev.id)), eq(dkpLedger.reason, "manual")))
     .orderBy(desc(dkpLedger.createdAt), desc(dkpLedger.id));
   return { snapshot: snap, locked: !!snapshotOf(ev), pending, totals, manual };
 }
@@ -1393,7 +1407,7 @@ export async function resolveCharacterOrMember(db: Tx, raw: string): Promise<{ m
  * /dkp adjust: an officer adds or takes away points from a character (or a
  * member's highest-level character), with a reason. Not tied to an event.
  */
-export async function adjustDkp(db: Tx, actor: Actor, guild: GuildLike, name: string, amount: number, justification: string) {
+export async function adjustDkp(db: Tx, actor: Actor, guild: GuildLike, name: string, amount: number, justification: string, forEventId: number | null = null) {
   if (!dkpVisible(guild, actor.access)) throw new PermissionError("This isn't turned on for you yet.");
   if (!canEditDkpValues(guild, actor.access)) throw new PermissionError("Only officers and up can adjust points.");
   const n = cleanAmount(amount, "The adjustment", { allowNegative: true })!;
@@ -1403,7 +1417,7 @@ export async function adjustDkp(db: Tx, actor: Actor, guild: GuildLike, name: st
   const who = await resolveCharacterOrMember(db, name);
   const [row] = await db
     .insert(dkpLedger)
-    .values({ memberId: who.memberId, characterId: who.characterId, amount: n, reason: "manual", label: "Adjustment", note: why, createdBy: actor.discordId })
+    .values({ memberId: who.memberId, characterId: who.characterId, amount: n, reason: "manual", label: "Adjustment", note: why, forEventId, createdBy: actor.discordId })
     .returning();
   const target = who.characterName ? `${who.characterName} (${who.memberName})` : who.memberName;
   await recordAudit(db, actor, {
@@ -1420,19 +1434,19 @@ export async function adjustDkp(db: Tx, actor: Actor, guild: GuildLike, name: st
 
 /**
  * The event page's Award individuals: one /dkp adjust for each person picked,
- * to the character they attended with, justified by the event's channel name.
- * Like the command, it counts right away.
+ * to the character they attended with. The justification is the event's
+ * channel name and the reason typed. Like the command, it counts right away.
  */
-export async function adjustForEvent(db: Tx, actor: Actor, guild: GuildLike & { timezone: string }, eventId: number, memberIds: string[], amount: number) {
+export async function adjustForEvent(db: Tx, actor: Actor, guild: GuildLike & { timezone: string }, eventId: number, memberIds: string[], amount: number, justification: string) {
   const [ev] = await db.select().from(events).where(eq(events.id, eventId));
   if (!ev || ev.status === "cancelled") throw new UserError("Event not found.");
   requireDkpEvent(ev, "awards");
   const who = [...new Set(memberIds)];
   if (!who.length) throw new UserError("Pick who gets it.");
-  const why = channelName(ev, guild.timezone);
+  const why = `${channelName(ev, guild.timezone)}: ${cleanJustification(justification, "the award")}`;
   return db.transaction(async (tx) => {
     const chars = await attendingCharacters(tx, eventId, who);
-    for (const id of who) await adjustDkp(tx, actor, guild, chars.get(id)?.name ?? id, amount, why);
+    for (const id of who) await adjustDkp(tx, actor, guild, chars.get(id)?.name ?? id, amount, why, eventId);
     return { count: who.length, amount, justification: why };
   });
 }

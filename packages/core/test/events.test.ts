@@ -1033,7 +1033,7 @@ describe("events that don't award DKP", () => {
     await expect(controlRaid(db, officer, guild, ev.id, "end")).rejects.toThrow(/doesn't award DKP/);
     await expect(setTickAttendance(db, a, guild, ev.id, A, [])).rejects.toThrow(/doesn't award DKP/);
     const dkpOn = { ...guild, settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }) };
-    await expect(setCheckBonus(db, officer, dkpOn, ev.id, "all", { kind: "flat", value: 5 })).rejects.toThrow(/doesn't award DKP/);
+    await expect(setCheckBonus(db, officer, dkpOn, ev.id, "all", { kind: "flat", value: 5, why: "Good raid" })).rejects.toThrow(/doesn't award DKP/);
   });
 
   it("can't change between a type that awards DKP and one that doesn't", async () => {

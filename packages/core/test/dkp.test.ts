@@ -328,8 +328,8 @@ describe("event awards", () => {
     const h1 = await recordTick(db, ev.id, 1, [B], 1);
     const kill = await recordKill(db, officer, on, ev);
     await recordKillVoice(db, kill.tick.id, [A], false);
-    await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 1.5 });
-    await setCheckBonus(db, officer, on, ev.id, "1", { kind: "flat", value: 5 });
+    await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 1.5, why: "Good raid" });
+    await setCheckBonus(db, officer, on, ev.id, "1", { kind: "flat", value: 5, why: "Good raid" });
     await awardManual(db, officer, on, ev.id, { payoutTypeId: null, amount: 4, memberIds: [B] });
     const w = (await attendanceWorth(db, (await getEvent(db, ev.id))!))!;
     expect(w.ticks[h1!.tick.id]).toBe(2 + 5);
@@ -369,7 +369,7 @@ describe("event awards", () => {
     await db.update(events).set({ startAt: new Date(Date.now() - 90 * 60_000), channelId: "1", panelMessageId: "1", threadId: "1" }).where(eq(events.id, ev.id));
     const t0 = await recordTick(db, ev.id, 0, [A], 1);
     const t1 = await recordTick(db, ev.id, 1, [A, B], 2);
-    await setCheckBonus(db, officer, on, ev.id, "1", { kind: "flat", value: 5 });
+    await setCheckBonus(db, officer, on, ev.id, "1", { kind: "flat", value: 5, why: "Good raid" });
     await expect(deleteCheckpoint(db, a, on, t1!.tick.id)).rejects.toThrow(/officers/);
     await deleteCheckpoint(db, officer, on, t1!.tick.id);
     expect(await gridTotals(ev.id)).toEqual({ [A]: 1 });
@@ -442,15 +442,23 @@ describe("event awards", () => {
   it("awards individuals as adjustments that count right away, justified by the channel name", async () => {
     await values();
     const ev = await liveEvent({}, [[a, ids.annLow!]]);
-    await expect(adjustForEvent(db, a, on, ev.id, [B], 5)).rejects.toThrow(/officers/i);
-    const r = await adjustForEvent(db, officer, on, ev.id, [A, B, B], -5);
+    await expect(adjustForEvent(db, a, on, ev.id, [B], 5, "Scouting")).rejects.toThrow(/officers/i);
+    await expect(adjustForEvent(db, officer, on, ev.id, [B], 5, "  ")).rejects.toThrow(/justification/);
+    const r = await adjustForEvent(db, officer, on, ev.id, [A, B, B], -5, " Left  early ");
     expect(r).toMatchObject({ count: 2, amount: -5 });
-    expect(r.justification).toMatch(/^[a-z]{3}-\d+-zladen-raid$/);
-    expect((await ledger()).map((x) => [x.memberId, x.characterId, x.amount, x.label, x.note, x.eventId])).toEqual([
-      [A, ids.annLow, -5, "Adjustment", r.justification, null],
-      [B, ids.bo, -5, "Adjustment", r.justification, null],
+    expect(r.justification).toMatch(/^[a-z]{3}-\d+-zladen-raid: Left early$/);
+    expect((await ledger()).map((x) => [x.memberId, x.characterId, x.amount, x.label, x.note, x.eventId, x.forEventId])).toEqual([
+      [A, ids.annLow, -5, "Adjustment", r.justification, null, ev.id],
+      [B, ids.bo, -5, "Adjustment", r.justification, null, ev.id],
     ]);
     expect((await allBalances(db)).byMember.get(B)!.balance).toBe(-5);
+    // The event's page lists each one with who gave it, and removing one gives the DKP back right away.
+    const listed = (await eventDkp(db, ev)).manual;
+    expect(listed.map((m) => [m.memberName, m.amount, m.note, m.byName, m.reversed])).toEqual(expect.arrayContaining([["Bo", -5, r.justification, officer.name, false]]));
+    expect(listed).toHaveLength(2);
+    await reverseManual(db, officer, on, listed.find((m) => m.memberName === "Bo")!.id);
+    expect((await eventDkp(db, ev)).manual.filter((m) => !m.reversed)).toHaveLength(1);
+    expect((await allBalances(db)).byMember.get(B)!.balance).toBe(0);
   });
 
   it("a single checkpoint can be changed without touching ones the page didn't show", async () => {
@@ -476,7 +484,7 @@ describe("event awards", () => {
     const snap = await currentValues(db, ids.type!);
     await db.update(events).set({ payoutRule: { ...snap, payouts: [...snap.payouts, { id: old!.id, name: "No kill", trigger: "no_kill", recipients: "voice", amount: 3 }] } }).where(eq(events.id, ev.id));
     await recordTick(db, ev.id, 0, [A], 1);
-    await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 2 });
+    await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 2, why: "Good raid" });
     await autoCloseEvent(db, ev.id);
     await settleEvent(db, on, ev.id);
     // On time 1×2, No kill 3.
@@ -549,11 +557,11 @@ describe("event awards", () => {
       const [t] = await pendingKills(db, ev.id);
       await recordKillVoice(db, t!.id, [A, B], false);
       expect(await gridTotals(ev.id)).toEqual({}); // still open: an item can come until it closes
-      await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 2 });
+      await setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 2, why: "Good raid" });
       expect(await bonusChecks(db, (await getEvent(db, ev.id))!)).toEqual([]);
       await autoCloseEvent(db, ev.id);
       expect(await gridTotals(ev.id)).toEqual({ [A]: 8, [B]: 8 });
-      await setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5 });
+      await setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5, why: "Good raid" });
       expect(await gridTotals(ev.id)).toEqual({ [A]: 9, [B]: 9 });
       expect(await gridTotals(ev.id)).toEqual(await pageTotals(ev.id));
       expect((await archiveWithAwards(db, on, ev.id))!.written).toBe(4);
@@ -623,18 +631,18 @@ describe("event awards", () => {
     expect(await totals()).toEqual({ [A]: 1 + 2 + 25, [B]: 1 + 25 });
 
     // Flat on all pays at every check, also ones taken later.
-    const all = await setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5 });
+    const all = await setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5, why: "Good raid" });
     expect(all.lines.map((l) => [l.name, l.base, l.pays])).toEqual(expect.arrayContaining([["On time", 1, 6], ["Hourly", 2, 7], ["Kill", 25, 30]]));
     await recordTick(db, ev.id, 2, [B], 1);
     expect(await totals()).toEqual({ [A]: 28 + 15, [B]: 26 + 2 + 15 });
 
     // A check's own bonus replaces the one on all checks; a label works as well as a key.
-    const one = await setCheckBonus(db, officer, on, ev.id, "Hour 1", { kind: "multiplier", value: 1.3 });
+    const one = await setCheckBonus(db, officer, on, ev.id, "Hour 1", { kind: "multiplier", value: 1.3, why: "Good raid" });
     expect(one).toMatchObject({ label: "Hour 1", check: { base: 2, pays: 3, people: 1 } });
     expect(await totals()).toEqual({ [A]: 28 + 10 + 1, [B]: 43 });
     const checks = await bonusChecks(db, (await getEvent(db, ev.id))!);
     expect(checks.find((c) => c.label === "Hour 3")).toMatchObject({ people: null, bonus: null });
-    expect(checks.find((c) => c.label === "Hour 1")!.bonus).toEqual({ kind: "multiplier", value: 1.3 });
+    expect(checks.find((c) => c.label === "Hour 1")!.bonus).toMatchObject({ kind: "multiplier", value: 1.3 });
 
     // The Remove Bonus button of an older message leaves a newer bonus alone.
     await expect(setCheckBonus(db, officer, on, ev.id, "1", null, { kind: "flat", value: 9 })).rejects.toThrow(/already changed/);
@@ -643,9 +651,9 @@ describe("event awards", () => {
     await expect(setCheckBonus(db, officer, on, ev.id, "1", null)).rejects.toThrow(/no bonus on Hour 1/);
 
     // A removed kill takes its bonus with it, so the next kill starts clean.
-    await setCheckBonus(db, officer, on, ev.id, "100", { kind: "flat", value: 9 });
+    await setCheckBonus(db, officer, on, ev.id, "100", { kind: "flat", value: 9, why: "Good raid" });
     await removeKill(db, officer, on, kill.tick.id);
-    expect((await getEvent(db, ev.id))!.bonuses).toEqual({ all: { kind: "flat", value: 5 } });
+    expect((await getEvent(db, ev.id))!.bonuses).toEqual({ all: { kind: "flat", value: 5, why: "Good raid", by: officer.discordId, byName: officer.name, at: expect.any(String) } });
 
     await archiveWithAwards(db, on, ev.id);
     expect((await allBalances(db)).byMember.get(B)!.balance).toBe(1 + 2 + 10);
@@ -656,15 +664,17 @@ describe("event awards", () => {
   it("limits check bonuses to officers and valid values", async () => {
     await values();
     const ev = await liveEvent();
-    const flat = { kind: "flat" as const, value: 5 };
+    const flat = { kind: "flat" as const, value: 5, why: "Good raid" };
     await expect(setCheckBonus(db, a, on, ev.id, "all", flat)).rejects.toThrow(/Only officers/);
     // Being the event's creator isn't enough.
     await db.update(events).set({ createdBy: A }).where(eq(events.id, ev.id));
     await expect(setCheckBonus(db, a, on, ev.id, "all", flat)).rejects.toThrow(/Only officers/);
     await expect(setCheckBonus(db, officer, off, ev.id, "all", flat)).rejects.toThrow(/isn't turned on/);
     await expect(setCheckBonus(db, officer, on, ev.id, "nope", flat)).rejects.toThrow(/Pick an attendance check/);
-    await expect(setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 11 })).rejects.toThrow(/at most 10/);
-    await expect(setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 0 })).rejects.toThrow(/at least 1/);
+    await expect(setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5 })).rejects.toThrow(/justification/);
+    await expect(setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 5, why: "   " })).rejects.toThrow(/justification/);
+    await expect(setCheckBonus(db, officer, on, ev.id, "all", { kind: "multiplier", value: 11, why: "Good raid" })).rejects.toThrow(/at most 10/);
+    await expect(setCheckBonus(db, officer, on, ev.id, "all", { kind: "flat", value: 0, why: "Good raid" })).rejects.toThrow(/at least 1/);
   });
 
   it("records kills only from /event kill (not /tod or items), and takes a removed kill back", async () => {
@@ -851,8 +861,8 @@ describe("items, hand awards and balances", () => {
     const ev = await liveEvent({}, [[a, ids.annLow!]]);
     await recordTick(db, ev.id, 0, [A, B], 2);
     await recordTick(db, ev.id, 1, [A], 1);
-    await setCheckBonus(db, officer, on, ev.id, "0", { kind: "flat", value: 4 });
-    await setCheckBonus(db, officer, on, ev.id, "1", { kind: "multiplier", value: 2 });
+    await setCheckBonus(db, officer, on, ev.id, "0", { kind: "flat", value: 4, why: "Good raid" });
+    await setCheckBonus(db, officer, on, ev.id, "1", { kind: "multiplier", value: 2, why: "Good raid" });
     await addEventLoot(db, officer, on, ev.id, "Robe", "Annalt", undefined, 3);
     await adjustDkp(db, officer, on, "Annalt", -10, "Left early");
     await autoCloseEvent(db, ev.id);

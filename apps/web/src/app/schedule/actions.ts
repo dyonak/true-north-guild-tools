@@ -245,7 +245,7 @@ export async function bonusAction(_: ActionState, fd: FormData): Promise<ActionS
     const value = Number(str(fd, "value") || NaN);
     if (kind !== "remove" && kind !== "flat" && kind !== "multiplier") throw new UserError("Pick a bonus type.");
     if (kind !== "remove" && !Number.isFinite(value)) throw new UserError("The bonus must be a number.");
-    const r = await scoped((db) => setCheckBonus(db, v.actor, v.guild, Number(str(fd, "eventId")), str(fd, "check") ?? "", kind === "remove" ? null : { kind, value }));
+    const r = await scoped((db) => setCheckBonus(db, v.actor, v.guild, Number(str(fd, "eventId")), str(fd, "check") ?? "", kind === "remove" ? null : { kind, value, why: str(fd, "why") ?? "" }));
     return r.bonus ? `${bonusText(r.bonus)} on ${r.label} saved. It applies when the event is archived.` : `Bonus removed from ${r.label}.`;
   }, ["/schedule"]);
 }
@@ -256,7 +256,7 @@ export async function adjustAction(_: ActionState, fd: FormData): Promise<Action
     const v = await requireEvents();
     const amount = Number(str(fd, "amount") || NaN);
     if (!Number.isInteger(amount)) throw new UserError("The amount must be a whole number.");
-    const r = await scoped((db) => adjustForEvent(db, v.actor, v.guild, Number(str(fd, "eventId")), fd.getAll("memberId").map(String).filter(Boolean), amount));
+    const r = await scoped((db) => adjustForEvent(db, v.actor, v.guild, Number(str(fd, "eventId")), fd.getAll("memberId").map(String).filter(Boolean), amount, str(fd, "why") ?? ""));
     return `Adjusted ${r.count} ${r.count === 1 ? "person" : "people"} by ${r.amount > 0 ? "+" : ""}${r.amount} for ${r.justification}.`;
   }, ["/schedule"]);
 }
@@ -265,7 +265,7 @@ export async function reverseManualAction(_: ActionState, fd: FormData): Promise
   return runAction(async () => {
     const v = await requireEvents();
     await scoped((db) => reverseManual(db, v.actor, v.guild, Number(str(fd, "ledgerId"))));
-    return "Taken back.";
+    return "Award removed.";
   }, ["/schedule"]);
 }
 

@@ -34,6 +34,10 @@ describe("/event bonus reply", () => {
     expect(bonusReply({ ...base, label: "Hour 2", bonus, check: { base: 5, pays: 10, people: 21, inherited: null } }, "Olive")).toBe("✅ **×2** on **Hour 2**, set by Olive. It now pays **10** DKP each instead of 5, to 21 people.");
     expect(bonusReply({ ...base, label: "Hour 2", bonus: null, check: { base: 5, pays: 5, people: 21, inherited: null } }, "Olive")).toBe("🗑️ Bonus removed from **Hour 2** by Olive. It pays **5** DKP each again, to 21 people.");
   });
+  it("adds the justification", () => {
+    const bonus = { kind: "flat" as const, value: 5, why: "Held the camp overnight" };
+    expect(bonusReply({ ...base, label: "Hour 2", bonus, check: { base: 5, pays: 10, people: 1, inherited: null } }, "Olive")).toBe("✅ **+5** on **Hour 2**, set by Olive · Held the camp overnight. It now pays **10** DKP each instead of 5, to 1 person.");
+  });
   it("lists each payout for all checks", () => {
     const r = bonusReply({ label: "all checks", bonus: { kind: "flat", value: 5 }, check: null, lines: [{ name: "On time", base: 10, pays: 15 }], own: [{ label: "Hour 2", bonus: { kind: "multiplier", value: 2 } }] }, "Olive");
     expect(r).toBe("✅ **+5** on **all checks**, including later ones, set by Olive.\nDKP each: On time 10 → **15**\nKeeping their own bonus: Hour 2 (×2).");
