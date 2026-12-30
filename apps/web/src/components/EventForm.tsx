@@ -1,4 +1,4 @@
-import { mobLinkOf, RAID_CONFLICT_AFTER_MINUTES, RAID_CONFLICT_BEFORE_MINUTES, type ClassGroup, type EventType, type Mob, type RoleSlot } from "@tn/core";
+import { MIN_LEVEL_CHOICES, mobLinkOf, RAID_CONFLICT_AFTER_MINUTES, RAID_CONFLICT_BEFORE_MINUTES, type ClassGroup, type EventType, type Mob, type RoleSlot } from "@tn/core";
 import { TypeMobFields } from "./TypeMobFields";
 import { ActionForm, type ActionState } from "./ActionForm";
 import { DkpOnly, DraftDateTime, DraftSubmit, EventDraftProvider, RaidConflictWarning, type DraftGroupEvent, type DraftRaid } from "./EventDraft";
@@ -17,6 +17,8 @@ export interface EventFormValues {
   roleSlots: RoleSlot[];
   signupCap: number | null;
   minLevel: number | null;
+  /** No-DKP events: the top of the level range. */
+  maxLevel: number | null;
   /** null = the server's setting. */
   reminderMinutes: number | null;
   customRoles: CustomRoleValue[];
@@ -162,23 +164,45 @@ export function EventForm({
           are kept in the image library for everyone creating events.
         </p>
         </DkpOnly>
-        <div className="row">
-          <label>
-            Minimum level
-            <select name="minLevel" defaultValue={values.minLevel ?? ""}>
-              <option value="">(none)</option>
-              {Array.from({ length: 21 }, (_, i) => 40 + i).map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <p className="muted small">
-          Characters under the minimum level can still sign up; they get a
-          private note to check their level on My characters.
-        </p>
+        <DkpOnly
+          otherwise={
+            <>
+              <div className="row">
+                <div className="level-range" role="group" aria-labelledby="level-range-label">
+                  <span id="level-range-label">Level range</span>
+                  <span className="level-range-inputs">
+                    <input name="minLevel" type="number" min={1} max={60} step={1} inputMode="numeric" defaultValue={values.minLevel ?? ""} aria-label="Lowest level" />
+                    <span> to </span>
+                    <input name="maxLevel" type="number" min={1} max={60} step={1} inputMode="numeric" defaultValue={values.maxLevel ?? ""} aria-label="Highest level" />
+                  </span>
+                </div>
+              </div>
+              <p className="muted small">
+                Levels 1 to 60. Leave both blank for no level range. Characters
+                outside the range can still sign up; they get a private note to
+                check their level on My characters.
+              </p>
+            </>
+          }
+        >
+          <div className="row">
+            <label>
+              Minimum level
+              <select name="minLevel" defaultValue={values.minLevel ?? ""}>
+                <option value="">(none)</option>
+                {MIN_LEVEL_CHOICES.map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p className="muted small">
+            Characters under the minimum level can still sign up; they get a
+            private note to check their level on My characters.
+          </p>
+        </DkpOnly>
       </div>
 
       <div className="panel">

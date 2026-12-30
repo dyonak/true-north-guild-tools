@@ -42,6 +42,12 @@ export function readMinLevel(fd: FormData): number | null {
   return v ? Number(v) : null;
 }
 
+/** Reads the optional maxLevel field: the top of a no-DKP event's level range. */
+export function readMaxLevel(fd: FormData): number | null {
+  const v = str(fd, "maxLevel");
+  return v ? Number(v) : null;
+}
+
 /** Reads the optional reminderMinutes field (blank = the server's setting). */
 export function readReminder(fd: FormData): number | null {
   const v = str(fd, "reminderMinutes");

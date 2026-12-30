@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ne, sql } from "drizzle-orm";
-import { canCreateAnyEvent, featureEnabled, canAddLoot, canEditEvent, hourlyRaidDisplayEnd, lastTimedChecks, listClassGroups, listEventsBetween, listEventTypes, listMobs, memberSignups, projectedOccurrences, signupCharacters, signupsOpen, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
+import { canCreateAnyEvent, featureEnabled, canAddLoot, canEditEvent, hourlyRaidDisplayEnd, lastTimedChecks, levelRangeLabel, listClassGroups, listEventsBetween, listEventTypes, listMobs, memberSignups, projectedOccurrences, signupCharacters, signupsOpen, STATUS_LABEL, toZonedInputs, type RoleSlot } from "@tn/core";
 import { eventSignups } from "@tn/db";
 import { WeekCalendar, type CalendarItem } from "@/components/WeekCalendar";
 import { TimersSection } from "@/components/TimersSection";
@@ -75,7 +75,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
       tentative: sum(e.id, (c) => c.status === "tentative"),
       waitlist: sum(e.id, (c) => c.waitlisted),
       cap: e.signupCap,
-      minLevel: e.minLevel,
+      levels: levelRangeLabel(e),
       roles: ((e.roleSlots as RoleSlot[]) ?? []).map((r) => ({
         name: groups.find((g) => g.id === r.groupId)?.name ?? "Role",
         going: sum(e.id, (c) => c.status === "going" && !c.waitlisted && c.groupId === r.groupId),
@@ -104,7 +104,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         description: u.description || null,
         imageUrl: u.imageId ? `/api/event-image/${u.imageId}` : null,
         cap: u.signupCap,
-        minLevel: u.minLevel,
+        levels: levelRangeLabel(u),
         editHref: canEditEvent(viewer.access, viewer.discordId, { createdBy: u.createdBy }) ? `/schedule/${u.fromEventId}` : undefined,
       })),
     // A Discord event the bot made for one of our events is the same event: show it once.

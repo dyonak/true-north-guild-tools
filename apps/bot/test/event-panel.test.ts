@@ -95,6 +95,8 @@ describe("event channel and panel", () => {
     const before = renderPanel(view({ awardsDkp: false }), ctx, new Date(start.getTime() - 60_000));
     expect(buttonLabels(before)).toEqual(["Going", "Tentative", "Can't make it"]);
     expect(before.embeds[0]!.toJSON().description).not.toContain("🔊");
+    expect(renderPanel(view({ awardsDkp: false, minLevel: 20, maxLevel: 30 }), ctx, new Date(start.getTime() - 60_000)).embeds[0]!.toJSON().description).toContain("⭐ Level 20 to 30");
+    expect(renderPanel(view({ minLevel: 50 }), ctx, new Date(start.getTime() - 60_000)).embeds[0]!.toJSON().description).toContain("⭐ Level 50+");
     const running = renderPanel(view({ awardsDkp: false, status: "live" }), ctx, new Date(start.getTime() + 60_000));
     expect(buttonLabels(running)).toEqual([]);
     expect(running.embeds[0]!.toJSON().description).not.toContain("/event item add");
@@ -173,6 +175,13 @@ describe("level note", () => {
     expect(note).toContain("**Annclr** is level 45");
     expect(note).toContain("https://truenorth.page/characters");
     expect(levelNote({ ...base, characterLevel: null, levelWarning: "missing" }, "https://x.test")).toContain("has no level");
+  });
+  it("names the range on events with a level range, for characters under or over it", () => {
+    const range = { minLevel: 20, maxLevel: 30, characterName: "Annclr" };
+    const over = levelNote({ ...range, characterLevel: 45, levelWarning: "high" }, "https://x.test")!;
+    expect(over).toContain("levels 20 to 30");
+    expect(over).toContain("**Annclr** is level 45");
+    expect(levelNote({ ...range, characterLevel: 12, levelWarning: "low" }, "https://x.test")).toContain("is level 12");
   });
   it("says nothing otherwise", () => {
     expect(levelNote({ ...base, levelWarning: null }, "https://x.test")).toBeNull();

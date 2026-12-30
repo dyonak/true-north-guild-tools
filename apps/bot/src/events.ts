@@ -86,6 +86,8 @@ import {
   type Actor,
   type EventRow,
   type EventView,
+  levelRangeLabel,
+  levelRangeText,
   type SignupResult,
   type SignupStatus,
 } from "@tn/core";
@@ -162,7 +164,8 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
   const lines = [`🗓️ <t:${unix(ev.startAt)}:F> (<t:${unix(ev.startAt)}:R>)`];
   if (view.typeName) lines.unshift(`🏷️ ${view.typeName}`);
   if (voice) lines.push(`🔊 <#${voice}>`);
-  if (ev.minLevel) lines.push(`⭐ Level ${ev.minLevel}+`);
+  const levels = levelRangeLabel(ev);
+  if (levels) lines.push(`⭐ Level ${levels}`);
   if (!dkp) {
     if (ev.status === "live") lines.push(`**Active** · this channel is removed <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   } else if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
@@ -1098,12 +1101,13 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
   }
 }
 
-/** After a signup is confirmed: a private heads-up when the character looks under the event's minimum level. */
-export function levelNote(r: Pick<SignupResult, "levelWarning" | "minLevel" | "characterLevel" | "characterName">, webUrl: string) {
-  if (!r.levelWarning || r.minLevel === null) return null;
+/** After a signup is confirmed: a private heads-up when the character looks outside the event's levels. */
+export function levelNote(r: Pick<SignupResult, "levelWarning" | "minLevel" | "characterLevel" | "characterName"> & { maxLevel?: number | null }, webUrl: string) {
+  const levels = levelRangeText(r);
+  if (!r.levelWarning || !levels) return null;
   const who = r.characterName ? `**${r.characterName}**` : "Your character";
-  const level = r.levelWarning === "low" ? `is level ${r.characterLevel} on the roster` : "has no level on the roster";
-  return `ℹ️ This event is for level ${r.minLevel}+ and ${who} ${level}. You're still signed up. If the roster level is out of date, fix it on your My characters page: ${webUrl.replace(/\/$/, "")}/characters`;
+  const level = r.levelWarning === "missing" ? "has no level on the roster" : `is level ${r.characterLevel} on the roster`;
+  return `ℹ️ This event is for ${levels} and ${who} ${level}. You're still signed up. If the roster level is out of date, fix it on your My characters page: ${webUrl.replace(/\/$/, "")}/characters`;
 }
 
 async function sendLevelNote(ctx: BotContext, interaction: ButtonInteraction | StringSelectMenuInteraction, r: SignupResult) {

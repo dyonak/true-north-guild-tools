@@ -337,6 +337,13 @@
       "when": 1798570984083,
       "tag": "0047_event_image_library",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798645271659,
+      "tag": "0048_event_level_range",
+      "breakpoints": true
     }
   ]
 }
