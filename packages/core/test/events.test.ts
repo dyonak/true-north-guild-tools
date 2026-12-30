@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
-import { characters, classes, classGroups, eventLoot, eventSignups, events, eventTicks, eventTemplates, items, members, mobs, type Db } from "@tn/db";
+import { and, eq, inArray } from "drizzle-orm";
+import { auditLog, characters, classes, classGroups, eventLoot, eventSignups, events, eventTicks, eventTemplates, items, members, mobs, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
   settleEvent,
@@ -624,6 +624,10 @@ describe("events", () => {
     expect(await inferTod(db, ev, "close")).toBeNull();
     await expect(recordBatphone(db, b, guild, "   ")).rejects.toThrow(/Write the message/);
     expect(await recordBatphone(db, b, guild, " Train in 10 ")).toBe("Train in 10");
+    // The jokerphone is the same message with its own audit entry.
+    expect(await recordBatphone(db, b, guild, " Group for Night Harbor ", "jokerphone")).toBe("Group for Night Harbor");
+    const sent = await db.select().from(auditLog).where(inArray(auditLog.action, ["batphone.sent", "jokerphone.sent"]));
+    expect(sent.map((r) => r.summary)).toEqual(expect.arrayContaining([expect.stringMatching(/sent a batphone: Train in 10$/), expect.stringMatching(/sent a jokerphone: Group for Night Harbor$/)]));
   });
 
   it("retypes a batphone raid from its thread, for officers and whoever sent it", async () => {

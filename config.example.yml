@@ -41,6 +41,7 @@ discord:
     audit: "000000000000000000"   # private channel for the audit feed
     timers: ""                     # later phases
     batphone: ""                   # later phases
+    jokerphone: ""                 # set in Admin > Settings
     raidVoice: ""                  # later phases
     eventCategory: ""              # set in Admin > Settings
 

@@ -5,7 +5,7 @@ describe("command guide", () => {
   it("groups commands into General, Timers & Tracking, Character and Event", () => {
     expect(COMMAND_GUIDE.map((c) => c.title)).toEqual(["General", "Timers & Tracking", "Character", "Event"]);
     const general = COMMAND_GUIDE.find((c) => c.id === "general")!.commands.map((c) => c.command);
-    expect(general).toEqual(expect.arrayContaining(["/batphone", "/who", "/item search"]));
+    expect(general).toEqual(expect.arrayContaining(["/batphone · /bp", "/jokerphone · /jp", "/who", "/item search"]));
     const timers = COMMAND_GUIDE.find((c) => c.id === "timers")!.commands.map((c) => c.command);
     expect(timers).toEqual(["/pop", "/tod", "/role start", "/role stop", "/role enable · /role disable"]);
     const event = COMMAND_GUIDE.find((c) => c.id === "event")!.commands.map((c) => c.command);

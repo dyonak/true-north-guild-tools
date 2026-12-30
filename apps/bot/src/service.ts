@@ -8,7 +8,7 @@ import { commandPayload, dmCommandPayload } from "./commands/index";
 import { autocompleteItem, handleItem, handleItemButton, ITEM_LINK_PREFIX } from "./commands/item";
 import { autocompleteEventType, BONUS_BUTTON_PREFIX, handleBonusButton, handleEvent } from "./commands/event";
 import { autocompleteDkp, handleDkp } from "./commands/dkp";
-import { autocompleteMob, handleBatphone, handlePop, handleTod } from "./commands/pop";
+import { autocompleteMob, handleBatphone, handlePop, handleTod, PHONE_COMMANDS } from "./commands/pop";
 import { handleHelp } from "./commands/help";
 import { autocompleteWho, handleWho, handleWhoSelect, WHO_SELECT_ID } from "./commands/who";
 import { BotContext } from "./context";
@@ -469,7 +469,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "pop") await handlePop(ctx, interaction, events).finally(() => board?.soon());
       else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events).finally(() => board?.soon());
       else if (interaction.commandName === "role") await handleRole(ctx, interaction, () => board?.soon());
-      else if (interaction.commandName === "batphone") await handleBatphone(ctx, interaction);
+      else if (PHONE_COMMANDS[interaction.commandName]) await handleBatphone(ctx, interaction, PHONE_COMMANDS[interaction.commandName]);
       else if (interaction.commandName === "item") await handleItem(ctx, interaction);
       else if (interaction.commandName === "dkp") await handleDkp(ctx, interaction);
       else if (interaction.commandName === "event") await handleEvent(ctx, interaction, async (id, now) => {
