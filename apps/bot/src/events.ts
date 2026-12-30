@@ -59,6 +59,7 @@ import {
   releaseInterestNudge,
   myTickIds,
   nextEventStep,
+  beganMessage,
   recordTick,
   reminderMemberIds,
   setEventDiscord,
@@ -89,6 +90,7 @@ import {
   type SignupResult,
   type SignupStatus,
 } from "@tn/core";
+import { guildSiteUrl, platformDb } from "@tn/db";
 import type { BotContext } from "./context";
 import { log } from "./log";
 import { announceSiteItems, handleItemForms, ITEM_ACTIONS, ITEM_ID } from "./event-items";
@@ -467,6 +469,7 @@ export class EventRunner {
       else if (step.kind === "close_notice") await this.closeNotice(ev);
       else if (step.kind === "no_show_ping") await this.pingNoShows(ev);
       else if (step.kind === "tod_note") await this.todNote(ev);
+      else if (step.kind === "began_note") await this.beganNote(ev);
       else if (step.kind === "raid_conflict") await this.raidConflict(ev);
       const next = await this.ctx.run((db) => getEvent(db, ev.id));
       if (!next) return;
@@ -686,6 +689,15 @@ export class EventRunner {
     // Only mobs with a respawn time take a time of death.
     if (view?.mobTimed) await post(channel, todInstructions(view.mobName ?? ev.title), [], messageNonce("d", ev.id));
     await this.ctx.run((db) => markEventNotice(db, ev.id, "todNote"));
+  }
+
+  /** The raid has started: say so once in its channel, with links to its thread and its page on the site. */
+  private async beganNote(ev: EventRow) {
+    const channel = await this.channelOf(ev);
+    // guild_domains is a platform table (no row-level security), so read it on the platform connection.
+    const site = (await guildSiteUrl(platformDb(), this.ctx.guild, this.ctx.config)).replace(/\/$/, "");
+    await post(channel, beganMessage({ threadId: ev.threadId, eventUrl: `${site}/schedule/${ev.id}` }), [], messageNonce("b", ev.id));
+    await this.ctx.run((db) => markEventNotice(db, ev.id, "beganNote"));
   }
 
   /** Once closed (by hand or on its own): items lock, attendance stays editable. A mob event with no time of death takes the close time. */
