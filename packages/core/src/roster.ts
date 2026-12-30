@@ -1,9 +1,11 @@
-import { and, asc, eq, gte, ilike, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import {
   characterKeys,
   characterSkills,
   characters,
   classes,
+  eventLoot,
+  events,
   keys,
   members,
   races,
@@ -741,6 +743,67 @@ export async function searchRoster(db: Tx, f: RosterFilters) {
     )
     .limit(1000);
   return rows;
+}
+
+/** The keys and tradeskills of the listed characters, for the roster's Characters view. */
+export async function rosterCharacterDetails(db: Tx, characterIds: number[]) {
+  const out = new Map<number, { keys: { id: number; name: string; wikiUrl: string; description: string; isRaid: boolean }[]; skills: { id: number; name: string; value: number }[] }>();
+  if (!characterIds.length) return out;
+  for (const id of characterIds) out.set(id, { keys: [], skills: [] });
+  const [keyRows, skillRows] = await Promise.all([
+    db
+      .select({ characterId: characterKeys.characterId, id: keys.id, name: keys.name, wikiUrl: keys.wikiUrl, description: keys.description, isRaid: keys.isRaid })
+      .from(characterKeys)
+      .innerJoin(keys, eq(keys.id, characterKeys.keyId))
+      .where(inArray(characterKeys.characterId, characterIds))
+      .orderBy(sql`${keys.isRaid} desc`, asc(keys.name)),
+    db
+      .select({ characterId: characterSkills.characterId, id: skills.id, name: skills.name, value: characterSkills.value })
+      .from(characterSkills)
+      .innerJoin(skills, eq(skills.id, characterSkills.skillId))
+      .where(inArray(characterSkills.characterId, characterIds))
+      .orderBy(asc(skills.name)),
+  ]);
+  for (const { characterId, ...k } of keyRows) out.get(characterId)?.keys.push(k);
+  for (const { characterId, ...s } of skillRows) out.get(characterId)?.skills.push(s);
+  return out;
+}
+
+/**
+ * Every member for the roster's Members view, by name, including those with
+ * no characters. `lastPurchase` is the latest item they won at an event
+ * (test events don't count).
+ */
+export async function rosterMembers(db: Tx, opts: { includeDeparted?: boolean } = {}) {
+  const [rows, loot] = await Promise.all([
+    db
+      .select({
+        discordId: members.discordId,
+        displayName: members.displayName,
+        username: members.username,
+        roles: members.roles,
+        status: members.status,
+        inServer: members.inServer,
+      })
+      .from(members)
+      .where(opts.includeDeparted ? undefined : eq(members.status, "active"))
+      .orderBy(asc(sql`lower(${members.displayName})`)),
+    db
+      .selectDistinctOn([eventLoot.memberId], {
+        memberId: eventLoot.memberId,
+        name: eventLoot.name,
+        url: eventLoot.url,
+        itemId: eventLoot.itemId,
+        cost: eventLoot.cost,
+        at: eventLoot.createdAt,
+      })
+      .from(eventLoot)
+      .innerJoin(events, eq(events.id, eventLoot.eventId))
+      .where(and(sql`${eventLoot.memberId} is not null`, eq(events.testMode, false)))
+      .orderBy(eventLoot.memberId, desc(eventLoot.createdAt), desc(eventLoot.id)),
+  ]);
+  const last = new Map(loot.map(({ memberId, ...l }) => [memberId!, l]));
+  return rows.map((m) => ({ ...m, lastPurchase: last.get(m.discordId) ?? null }));
 }
 
 /** Autocomplete helper: characters the actor can manage whose name starts with the text. */

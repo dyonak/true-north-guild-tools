@@ -20,6 +20,8 @@ import {
   removeCharacterSkill,
   resolveImportRow,
   resolveRoleMap,
+  rosterCharacterDetails,
+  rosterMembers,
   searchRoster,
   setCharacterSkill,
   stageImport,
@@ -192,6 +194,12 @@ describe("characters", () => {
     await setCharacterSkill(db, bob, c.id, "Mining", 300);
     const found = await searchRoster(db, { skillId: (await db.query.skills.findFirst({ where: (s, { eq }) => eq(s.name, "Carpentry") }))!.id, minSkill: 150 });
     expect(found.map((r) => [r.name, r.skillValue])).toEqual([["Thrandor", 186]]);
+    const details = await rosterCharacterDetails(db, [c.id, 999999]);
+    expect(details.get(c.id)!.skills.map((x) => [x.name, x.value])).toEqual([["Carpentry", 186], ["Mining", 300]]);
+    expect(details.get(c.id)!.keys).toEqual([]);
+    expect(details.get(999999)).toEqual({ keys: [], skills: [] });
+    // Members with no characters are on the member list too.
+    expect((await rosterMembers(db)).map((m) => m.displayName)).toEqual(expect.arrayContaining(["Alice", "Bob"]));
     await removeCharacterSkill(db, bob, c.id, "Mining");
     await expect(removeCharacterSkill(db, bob, c.id, "Mining")).rejects.toThrow(/no Mining/);
 

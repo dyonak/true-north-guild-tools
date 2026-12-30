@@ -29,6 +29,7 @@ import {
   recordTod,
   recordBatphone,
   addEventLoot,
+  rosterMembers,
   pendingLootNotices,
   lootNoticeDone,
   lootLine,
@@ -400,6 +401,20 @@ describe("events", () => {
       const r = await controlRaid(db, officer, guild, ev.id, "end", new Date(ev.startAt.getTime() + 45 * 60_000));
       expect(r.final?.label ?? null).toBe(retype ? "Hour 1" : null);
     }
+  });
+
+  it("lists members for the roster with their latest item, leaving out test events", async () => {
+    const ev = await createEvent(db, recruiter, guild, rInput());
+    await startEvent(db, ev.id, TZ);
+    await addEventLoot(db, officer, guild, ev.id, "Old Thing", "Annclr");
+    await addEventLoot(db, officer, guild, ev.id, "Shiny Thing", "Annclr");
+    const list = await rosterMembers(db);
+    const ann = list.find((m) => m.discordId === A)!;
+    expect([ann.lastPurchase?.name, ann.lastPurchase?.cost]).toEqual(["Shiny Thing", null]);
+    expect(list.filter((m) => m.discordId !== A).every((m) => m.lastPurchase === null)).toBe(true);
+    expect(list.map((m) => m.displayName)).toEqual([...list.map((m) => m.displayName)].sort((x, y) => x.toLowerCase().localeCompare(y.toLowerCase())));
+    await db.update(events).set({ testMode: true }).where(eq(events.id, ev.id));
+    expect((await rosterMembers(db)).find((m) => m.discordId === A)!.lastPurchase).toBeNull();
   });
 
   it("deletes an event before or after it starts, but not once archived", async () => {
