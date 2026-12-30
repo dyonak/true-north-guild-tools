@@ -274,9 +274,10 @@ describe("events", () => {
     expect((await lastTimedChecks(db, [ev.id, other.id])).size).toBe(0);
     await recordTick(db, ev.id, 0, [A], 1);
     const t1 = (await recordTick(db, ev.id, 1, [A], 1))!;
-    const hourOne = new Date("2026-12-29T21:00:00Z");
+    // After the On time check just taken, whatever today is.
+    const hourOne = new Date(Date.now() + 3_600_000);
     await db.update(eventTicks).set({ takenAt: hourOne }).where(eq(eventTicks.id, t1.tick.id));
-    await db.insert(eventTicks).values({ guildId: t1.tick.guildId, eventId: ev.id, idx: 100, kind: "kill", takenAt: new Date("2026-12-29T23:30:00Z") });
+    await db.insert(eventTicks).values({ guildId: t1.tick.guildId, eventId: ev.id, idx: 100, kind: "kill", takenAt: new Date(hourOne.getTime() + 9_000_000) });
     const last = await lastTimedChecks(db, [ev.id, other.id]);
     expect(last.get(ev.id)).toEqual(hourOne);
     expect(last.has(other.id)).toBe(false);
