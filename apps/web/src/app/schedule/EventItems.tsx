@@ -104,7 +104,7 @@ export async function EventItems({ event: ev, loot, viewer }: { event: EventRow;
           {ev.status === "closed" || ev.status === "archived"
             ? "The event is closed, so its items are locked."
             : live
-              ? "Applicants and up can add items for any winner while the event is active, here or in the event's Discord channel with the Add Item button or /event item add. You can remove an item you added, here or with Delete Item there."
+              ? "Applicants and up can add items for any winner while the event is active, here or in the event's Discord thread with /event item add. You can remove an item you added, here or with /event item delete there."
               : "Items can be added once the event has started."}
         </p>
       </div>

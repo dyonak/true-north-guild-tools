@@ -30,10 +30,6 @@ import {
   pendingLootNotices,
   lootNoticeDone,
   lootLine,
-  eventMobLoot,
-  matchLootItem,
-  winnerCharacters,
-  lootDeleteOptions,
   requireItemButtons,
   itemWins,
   customRolesOf,
@@ -438,47 +434,14 @@ describe("events", () => {
     expect((await getEvent(db, ev.id))!.title).toBe("Officer edit");
   });
 
-  it("fills in the Add Item and Delete Item forms", async () => {
-    const [mob] = await db.insert(mobs).values({ name: "Sandlord", loot: [{ name: "Robe of Shifting Sand", url: "https://monstersandmemories.wiki/wiki/Robe_of_Shifting_Sand" }, { name: "robe of shifting sand" }, { name: "Mirage" }] }).returning();
-    const ev = await createEvent(db, officer, guild, input({ mobId: mob!.id }));
-    // The form's item list is what the event's mob drops, without repeats.
-    expect((await eventMobLoot(db, ev))!.items.map((i) => i.name)).toEqual(["Robe of Shifting Sand", "Mirage"]);
-    expect(await eventMobLoot(db, { mobId: null })).toBeNull();
+  it("opens the Add Item and Delete Item buttons only while items can be recorded", async () => {
+    const ev = await createEvent(db, officer, guild, input());
     // Items can't be recorded before the raid starts.
     expect(() => requireItemButtons(guild, a, ev, "add")).toThrow(/once the event has started/);
     await startEvent(db, ev.id, TZ);
     const live = (await getEvent(db, ev.id))!;
     requireItemButtons(guild, a, live, "add");
     expect(() => requireItemButtons(guild, actorFor("300000000000000099", [], "Guest"), live, "add")).toThrow(/applicants and members/);
-
-    // A typed name: exact (any case) is used as is, a part of it brings the closest names, an unknown one is kept.
-    await db.insert(items).values([{ name: "Robe of Shifting Sand" }, { name: "Robe of the Oracle" }, { name: "Mirage" }]);
-    expect(await matchLootItem(db, " robe of shifting sand ")).toEqual({ exact: "Robe of Shifting Sand" });
-    expect(await matchLootItem(db, "robe")).toEqual({ typed: "robe", matches: ["Robe of Shifting Sand", "Robe of the Oracle"] });
-    expect(await matchLootItem(db, "Brand New Thing")).toEqual({ typed: "Brand New Thing", matches: [] });
-    expect(await matchLootItem(db, "https://monstersandmemories.wiki/wiki/Mirage")).toEqual({ exact: "https://monstersandmemories.wiki/wiki/Mirage" });
-
-    // The winner: the character they signed up with, their only character, or a list to pick from.
-    expect(await winnerCharacters(db, ev.id, B)).toEqual({ character: "Bodru" });
-    expect(await winnerCharacters(db, ev.id, A)).toEqual({ choices: [{ name: "Annclr", detail: "Cleric" }, { name: "Annwar", detail: "Fighter" }] });
-    await db.insert(eventSignups).values({ eventId: ev.id, memberId: A, characterId: chars.annWar!, status: "going" });
-    expect(await winnerCharacters(db, ev.id, A)).toEqual({ character: "Annwar" });
-    await expect(winnerCharacters(db, ev.id, OFFICER)).rejects.toThrow(/no characters/);
-
-    // Delete Item lists "Item → Name (DKP)": everything for officers, only their own adds for members.
-    const withPoints = { ...guild, settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }) };
-    const one = await addEventLoot(db, a, withPoints, ev.id, "Mirage", "Annwar", undefined, 25);
-    // Added before DKP opened to everyone, when a cost was optional.
-    const two = await addEventLoot(db, b, guild, ev.id, "Mirage", "Bodru");
-    const three = await addEventLoot(db, b, guild, ev.id, "Mirage", "Bodru");
-    const loot = await listEventLoot(db, ev.id);
-    expect(lootDeleteOptions(loot, officer.access, officer.discordId, live, true)).toEqual([
-      { label: "Mirage → Annwar (25 DKP)", value: String(one.loot.id) },
-      { label: "Mirage → Bodru (no DKP) (1 of 2)", value: String(two.loot.id) },
-      { label: "Mirage → Bodru (no DKP) (2 of 2)", value: String(three.loot.id) },
-    ]);
-    expect(lootDeleteOptions(loot, a.access, a.discordId, live, false)).toEqual([{ label: "Mirage → Annwar", value: String(one.loot.id) }]);
-    expect(lootDeleteOptions(loot, c.access, c.discordId, live, true)).toEqual([]);
   });
 
   it("queues items added on the site for the bot to announce, and only those", async () => {

@@ -93,7 +93,7 @@ import {
 import { guildSiteUrl, platformDb } from "@tn/db";
 import type { BotContext } from "./context";
 import { log } from "./log";
-import { announceSiteItems, handleItemForms, ITEM_ACTIONS, ITEM_ID } from "./event-items";
+import { announceSiteItems, handleItemButtons, ITEM_ACTIONS, ITEM_ID } from "./event-items";
 import { sendAttendanceReviews } from "./attendance-review";
 
 /** The My attendance button's id: also under the attendance overview DM, where it works the same. */
@@ -168,7 +168,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
   if (!dkp) {
     if (ev.status === "live") lines.push(`**Active** · this channel is removed <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   } else if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
-  else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with **Add Item** below, or \`/event item add\` in the discussion thread.`);
+  else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/event item add\` in the discussion thread: **Add Item** below shows how.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
   const next = dkp ? nextCheck(ev, timedTickCount(view.ticks, ev), now) : null;
   if (next && ev.checksPausedAt) lines.push(`⏸️ Paused <t:${unix(ev.checksPausedAt)}:R>. ${next.label} attendance is taken ${untilCheck(next.at, now)} after the raid resumes.`);
@@ -238,7 +238,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
     new ButtonBuilder().setCustomId(ID.kill(ev.id)).setLabel("Add Kill").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(ID.noKill(ev.id)).setLabel("Add No-Kill").setStyle(ButtonStyle.Secondary),
   );
-  // Items can be recorded while the raid is live, on every raid type: a form each, so they work where people can't send messages.
+  // Items can be recorded while the raid is live, on every raid type. Each button explains its /event item command and links the thread to type it in.
   const itemRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(ITEM_ID.add(ev.id)).setLabel("Add Item").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(ITEM_ID.remove(ev.id)).setLabel("Delete Item").setStyle(ButtonStyle.Danger).setDisabled(!view.loot.length),
@@ -941,7 +941,7 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     if (fresh && runner) await runner.refreshPanel(fresh).catch((e) => log.error("panel refresh failed", e));
   };
 
-  if (ITEM_ACTIONS.has(action ?? "")) return handleItemForms(ctx, actor, ev, interaction, action!, extra, redraw);
+  if (ITEM_ACTIONS.has(action ?? "")) return handleItemButtons(ctx, actor, ev, interaction, action!);
   // Everything below is a button or a pick list.
   if (interaction.isModalSubmit()) return;
 
