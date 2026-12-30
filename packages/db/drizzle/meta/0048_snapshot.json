@@ -1,5 +1,5 @@
 {
-  "id": "c80074f5-5fab-4d17-a6e1-5e27b5258d15",
+  "id": "a6cc23ab-451b-45e7-bb0b-bb61feb935d9",
   "prevId": "ae707bd3-a10a-4f8a-bb6c-e65f2a2d40e0",
   "version": "7",
   "dialect": "postgresql",
@@ -2955,12 +2955,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "max_level": {
-          "name": "max_level",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "group_overrides": {
           "name": "group_overrides",
           "type": "jsonb",
@@ -3159,6 +3153,12 @@
         },
         "tod_note_at": {
           "name": "tod_note_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "began_note_at": {
+          "name": "began_note_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

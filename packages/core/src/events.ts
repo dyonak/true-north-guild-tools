@@ -776,10 +776,18 @@ export async function autoCloseEvent(db: Tx, id: number) {
   return ev;
 }
 
-export async function markEventNotice(db: Tx, id: number, notice: "closeWarned" | "closeNotice" | "noShowPinged" | "todNote") {
+export async function markEventNotice(db: Tx, id: number, notice: "closeWarned" | "closeNotice" | "noShowPinged" | "todNote" | "beganNote") {
   const now = new Date();
   const col =
-    notice === "closeWarned" ? { closeWarnedAt: now } : notice === "closeNotice" ? { closeNoticeAt: now } : notice === "todNote" ? { todNoteAt: now } : { noShowPingedAt: now };
+    notice === "closeWarned"
+      ? { closeWarnedAt: now }
+      : notice === "closeNotice"
+        ? { closeNoticeAt: now }
+        : notice === "todNote"
+          ? { todNoteAt: now }
+          : notice === "beganNote"
+            ? { beganNoteAt: now }
+            : { noShowPingedAt: now };
   await db.update(events).set(col).where(eq(events.id, id));
 }
 
@@ -1339,6 +1347,7 @@ export type EventStep =
   | { kind: "close_notice" }
   | { kind: "no_show_ping" }
   | { kind: "tod_note" }
+  | { kind: "began_note" }
   | { kind: "raid_conflict" }
   | { kind: "discord_event"; action: DiscordEventAction };
 
@@ -1443,6 +1452,9 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
       return { kind: "tick", idx: tickCount, missed: (tickCount < MAX_TICKS || !!stopped) && t >= due + TICK_MINUTES * 60_000 };
     }
   }
+  // A raid that has started says so once, with where to add items. After the checks, so a failed post can't hold
+  // one up. One that was already closed when the bot got to it (offline through the whole raid) doesn't.
+  if (ev.status === "live" && !ev.beganNoteAt) return { kind: "began_note" };
   // The event has begun, so its start reminder goes away (people took it for an
   // attendance check). After the checks, so a failed delete can't hold one up.
   if (ev.reminderMessageId && ev.status !== "scheduled") return { kind: "clear_reminder" };
@@ -1452,6 +1464,12 @@ export function nextEventStep(ev: EventRow, settings: Pick<GuildSettings, "event
   if (discord) return { kind: "discord_event", action: discord };
   if (ev.panelDirtyAt) return { kind: "panel" };
   return null;
+}
+
+/** The note posted in a raid's channel when it starts: where to add items and use the other /event commands. */
+export function beganMessage(links: { threadId: string | null; eventUrl: string }) {
+  const thread = links.threadId ? `the thread <#${links.threadId}>` : "the event's thread";
+  return `This event has begun! To add items or use other \`/event\` commands use ${thread} or the event's page on the website <${links.eventUrl}>`;
 }
 
 /** Records what the bot did to an event's Discord event. id "" = none, don't make one. */

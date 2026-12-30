@@ -172,8 +172,8 @@ function reviewText(r: AttendanceReview, opts: { guildName: string; eventUrl?: s
   out.push(
     r.itemsOpen
       ? buttons
-        ? `• An item you won isn't listed: press **Add Missed Item** below. Loot locks <t:${unix(r.closeAt)}:R>.`
-        : `• An item you won isn't listed: use **Add Item** in the event's channel. Loot locks <t:${unix(r.closeAt)}:R>.`
+        ? `• An item you won isn't listed: press **Add Missed Item** below for how to add it with \`/event item add\`. Loot locks <t:${unix(r.closeAt)}:R>.`
+        : `• An item you won isn't listed: use \`/event item add\` in the event's thread. Loot locks <t:${unix(r.closeAt)}:R>.`
       : "• An item you won isn't listed: loot is locked for this raid, so ask an officer.",
   );
   out.push("• Anything else, like a wrong item or price: ask an officer before the raid is archived.");

@@ -817,6 +817,8 @@ export const events = pgTable("events", {
   batphone: boolean("batphone").notNull().default(false),
   /** The "record the time of death" note was posted in the channel. */
   todNoteAt: ts("tod_note_at"),
+  /** "This event has begun" was posted in the channel (DKP raids only). */
+  beganNoteAt: ts("began_note_at"),
   /** Time of death of the event's mob, and how it was set: tod (the command), item (first item recorded), close (closed with none). */
   todAt: ts("tod_at"),
   todBy: discordId("tod_by"),

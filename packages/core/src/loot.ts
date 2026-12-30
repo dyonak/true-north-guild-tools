@@ -1,7 +1,7 @@
 import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
 import type { Access } from "./access";
-import { characters, classes, eventLoot, events, eventSignups, items, members, mobs, type Tx } from "@tn/db";
+import { characters, eventLoot, events, items, members, mobs, type Tx } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { canEditEvent, requireDkpEvent, type EventRow } from "./events";
@@ -240,100 +240,14 @@ export async function findItem(db: Tx, name: string): Promise<Item | undefined> 
 }
 
 // ---------------------------------------------------------------------------
-// The raid panel's Add Item and Delete Item forms
+// The raid panel's Add Item and Delete Item buttons
 // ---------------------------------------------------------------------------
-
-/** Most options one Discord pick list can hold. */
-const PICK_LIMIT = 25;
 
 /** Why this person can't add or delete items at this event right now; throws it. */
 export function requireItemButtons(guild: GuildLike, actor: Actor, ev: EventRow, what: "add" | "delete") {
   requireDkpEvent(ev, "items");
   if (what === "add" && !canAddLoot(actor.access, actor.discordId, ev)) throw new PermissionError("Only guild applicants and members can record loot.");
   requireLootOpen(guild, actor, ev);
-}
-
-/** What the event's mob is known to drop (from its wiki page), for the Add Item form's pick list. */
-export async function eventMobLoot(db: Tx, ev: Pick<EventRow, "mobId">): Promise<{ mobName: string; items: { name: string; url: string | null }[] } | null> {
-  if (!ev.mobId) return null;
-  const [mob] = await db.select({ name: mobs.name, loot: mobs.loot }).from(mobs).where(eq(mobs.id, ev.mobId));
-  if (!mob) return null;
-  const seen = new Set<string>();
-  const list: { name: string; url: string | null }[] = [];
-  for (const l of Array.isArray(mob.loot) ? (mob.loot as { name?: string; url?: string | null }[]) : []) {
-    const name = l.name?.trim();
-    if (!name || name.length > 100 || seen.has(name.toLowerCase())) continue;
-    seen.add(name.toLowerCase());
-    list.push({ name, url: l.url ?? null });
-  }
-  return list.length ? { mobName: mob.name, items: list.slice(0, PICK_LIMIT) } : null;
-}
-
-/**
- * What the Add Item form's typed text means. A wiki link or an exact name is
- * used as is; anything else comes back with the closest names from the item
- * list, for the person to pick from (Discord forms can't suggest as you type).
- */
-export async function matchLootItem(db: Tx, raw: string): Promise<{ exact: string } | { typed: string; matches: string[] }> {
-  const text = raw.trim().replace(/\s+/g, " ");
-  if (!text) throw new UserError("Name the item, or paste its wiki link.");
-  if (/^https?:\/\//i.test(text)) return { exact: text };
-  const [byName] = await db.select({ name: items.name }).from(items).where(sql`lower(${items.name}) = ${text.toLowerCase()}`).limit(1);
-  if (byName) return { exact: byName.name };
-  const rows = await suggestItems(db, text, PICK_LIMIT - 1);
-  return { typed: text.slice(0, 100), matches: rows.map((r) => r.name).filter((n) => n.length <= 100) };
-}
-
-/**
- * The character a member won an item on: the one they signed up to this event
- * with, or their only character. A member with several and no signup comes
- * back with the list to pick from.
- */
-export async function winnerCharacters(db: Tx, eventId: number, memberId: string): Promise<{ character: string } | { choices: { name: string; detail: string }[] }> {
-  const [signed] = await db
-    .select({ name: characters.name })
-    .from(eventSignups)
-    .innerJoin(characters, eq(characters.id, eventSignups.characterId))
-    .where(and(eq(eventSignups.eventId, eventId), eq(eventSignups.memberId, memberId), eq(characters.memberId, memberId)))
-    .limit(1);
-  if (signed) return { character: signed.name };
-  const rows = await db
-    .select({ name: characters.name, level: characters.level, className: classes.name })
-    .from(characters)
-    .leftJoin(classes, eq(classes.id, characters.classId))
-    .where(eq(characters.memberId, memberId))
-    .orderBy(asc(characters.name));
-  if (!rows.length) throw new UserError("That member has no characters on the roster, so they can't be given an item.");
-  if (rows.length === 1) return { character: rows[0]!.name };
-  return { choices: rows.slice(0, PICK_LIMIT).map((c) => ({ name: c.name, detail: [c.level ? `Level ${c.level}` : null, c.className].filter(Boolean).join(" ") || "No class set" })) };
-}
-
-/**
- * The Delete Item form's list: "Item → Name (25 DKP)" for each entry this
- * person may delete, newest last. Repeats of the same line get a number. The
- * DKP part is left out for people who don't see DKP yet.
- */
-export function lootDeleteOptions(
-  loot: Pick<LootRow, "id" | "name" | "characterName" | "cost" | "addedBy">[],
-  access: Access | null | undefined,
-  actorId: string | null | undefined,
-  ev: Pick<EventRow, "createdBy">,
-  showDkp: boolean,
-) {
-  const mine = loot.filter((l) => canRemoveLoot(access, actorId, ev, l));
-  const label = (l: (typeof mine)[number]) => `${l.name} → ${l.characterName ?? "nobody"}${showDkp ? ` (${l.cost != null ? `${l.cost} DKP` : "no DKP"})` : ""}`;
-  const counts = new Map<string, number>();
-  for (const l of mine) counts.set(label(l), (counts.get(label(l)) ?? 0) + 1);
-  const seen = new Map<string, number>();
-  return mine
-    .map((l) => {
-      const base = label(l);
-      const n = (seen.get(base) ?? 0) + 1;
-      seen.set(base, n);
-      const full = counts.get(base)! > 1 ? `${base} (${n} of ${counts.get(base)})` : base;
-      return { label: full.length > 100 ? `${full.slice(0, 99)}…` : full, value: String(l.id) };
-    })
-    .slice(-PICK_LIMIT);
 }
 
 // ---------------------------------------------------------------------------
