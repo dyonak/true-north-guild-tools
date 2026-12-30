@@ -100,8 +100,8 @@ export async function handleItem(ctx: BotContext, interaction: ChatInputCommandI
 }
 
 /**
- * Records an item at an event and returns the public message about it. Shared by
- * /event item add and the raid panel's Add Item form. `beforeWikiRead` runs
+ * Records an item at an event and returns the public message about it. Used by
+ * /event item add. `beforeWikiRead` runs
  * first when a new wiki link has to be read, which can take a while.
  */
 export async function recordEventItem(ctx: BotContext, actor: Actor, ev: { id: number; title: string }, raw: string, character: string, cost: number | null, beforeWikiRead?: () => Promise<void>) {

@@ -5,7 +5,7 @@ import { channelName, channelOrderMoves } from "@tn/core";
 import { isPanelOf, levelNote, messageNonce, renderPanel } from "../src/events";
 import { auditNonce } from "../src/audit-feed";
 import { ButtonStyle } from "discord.js";
-import { addItemForm, deleteItemForm, parseCost } from "../src/event-items";
+import { itemHelp } from "../src/event-items";
 
 const start = new Date("2026-12-21T02:00:00Z"); // Sun Dec 20, 8 PM Chicago
 
@@ -131,17 +131,25 @@ describe("event channel and panel", () => {
     expect(buttonLabels(live({ awardsDkp: false }))).not.toContain("Add Item");
   });
 
-  it("builds forms Discord accepts", () => {
-    const add = addItemForm(7, { mobName: "Sandlord", items: [{ name: "Mirage", url: null }] }, true).toJSON();
-    expect(add.custom_id).toBe("ev:additemform:7");
-    expect(add.components.map((c) => (c as { label: string }).label)).toEqual(["Dropped by Sandlord", "Or another item", "Winner", "DKP"]);
-    // No mob drops known and DKP not on for this person: just the item and the winner.
-    expect(addItemForm(7, null, false).toJSON().components.map((c) => (c as { label: string }).label)).toEqual(["Item", "Winner"]);
-    const del = deleteItemForm(7, [{ label: "Mirage → Brakk (25 DKP)", value: "1" }]).toJSON();
-    expect(del.custom_id).toBe("ev:delitemform:7");
-    expect(parseCost(" 25 ")).toBe(25);
-    expect(parseCost("")).toBeNull();
-    expect(() => parseCost("lots")).toThrow(/whole number/);
+  it("answers the item buttons with how to type the command and a link to the thread", () => {
+    const ev = { threadId: "123456789012345678", channelId: "223456789012345678" };
+    const o = { serverId: "323456789012345678", withCost: true, costRequired: true };
+    const add = itemHelp("add", ev, o);
+    expect(add.content).toContain("open this raid's thread <#123456789012345678> and type `/event item add`");
+    expect(add.content).toContain("`character`: the character who won it");
+    expect(add.content).toContain("`cost`: the winning bid in DKP, at least 1.");
+    expect(add.components[0]!.toJSON().components).toMatchObject([{ label: "Open Thread", style: ButtonStyle.Link, url: "https://discord.com/channels/323456789012345678/123456789012345678" }]);
+    // DKP not on for this person: no word about cost.
+    expect(itemHelp("add", ev, { ...o, withCost: false, costRequired: false }).content).not.toMatch(/cost|DKP/);
+    expect(itemHelp("add", ev, { ...o, costRequired: false }).content).toContain("Leave it out if no DKP was spent");
+    const del = itemHelp("delete", ev, o);
+    expect(del.content).toContain("type `/event item delete`");
+    expect(del.content).toContain("goes back to the winner");
+    // No thread: the channel is named instead.
+    const bare = itemHelp("add", { threadId: null, channelId: "223456789012345678" }, o);
+    expect(bare.content).toContain("<#223456789012345678>");
+    expect(bare.components[0]!.toJSON().components).toMatchObject([{ label: "Open Channel", url: "https://discord.com/channels/323456789012345678/223456789012345678" }]);
+    expect(itemHelp("add", { threadId: null, channelId: null }, o).components).toEqual([]);
   });
 
   it("recognises its own panel before and after the start", () => {
