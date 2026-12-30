@@ -212,12 +212,15 @@ export async function popMob(db: Tx, actor: Actor, guild: GuildLike, mobName: st
   return { mob, event, existing, trackingClosed, testMode: event?.testMode ?? featureInTesting(guild.settings, "events") };
 }
 
-/** /batphone and /pop's batphone: audited like every other action. */
-export async function recordBatphone(db: Tx, actor: Actor, guild: GuildLike, message: string) {
+/** The two phones: the batphone calls raids, the jokerphone is the same call for non-raid content, in its own channel. */
+export type PhoneKind = "batphone" | "jokerphone";
+
+/** /batphone (/bp), /jokerphone (/jp) and /pop's batphone: audited like every other action. */
+export async function recordBatphone(db: Tx, actor: Actor, guild: GuildLike, message: string, kind: PhoneKind = "batphone") {
   requireMember(guild, actor);
   const text = message.trim();
   if (!text) throw new UserError("Write the message to send.");
-  if (text.length > 1500) throw new UserError("Keep the batphone under 1500 characters.");
-  await recordAudit(db, actor, { type: "event", action: "batphone.sent", summary: `${actor.name} sent a batphone: ${text.slice(0, 200)}`, entityType: "batphone" });
+  if (text.length > 1500) throw new UserError(`Keep the ${kind} under 1500 characters.`);
+  await recordAudit(db, actor, { type: "event", action: `${kind}.sent`, summary: `${actor.name} sent a ${kind}: ${text.slice(0, 200)}`, entityType: kind });
   return text;
 }

@@ -8,7 +8,7 @@ import { clearRoleCache } from "@/lib/discord";
 import { requireSystemAdmin } from "@/lib/viewer";
 import { clearSiteCache, scoped } from "@/lib/site";
 
-const CHANNEL_KEYS = ["audit", "timers", "batphone", "raidVoice", "eventCategory", "eventTestCategory", "eventArchive", "welcomeFallback"] as const;
+const CHANNEL_KEYS = ["audit", "timers", "batphone", "jokerphone", "raidVoice", "eventCategory", "eventTestCategory", "eventArchive", "welcomeFallback"] as const;
 const ROLE_KEYS = ["applicant", "member", "recruiter", "officer"] as const;
 
 function int(fd: FormData, key: string, label: string): number {

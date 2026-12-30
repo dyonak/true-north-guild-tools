@@ -1,5 +1,5 @@
 import { ChannelType, MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ChatInputCommandInteraction, type GuildMember, type TextChannel } from "discord.js";
-import { featureInTesting, getEvent, MAX_TOD_MINUTES_AGO, popMob, recordBatphone, recordTod, suggestMobs, UserError } from "@tn/core";
+import { featureInTesting, getEvent, MAX_TOD_MINUTES_AGO, popMob, recordBatphone, recordTod, suggestMobs, UserError, type PhoneKind } from "@tn/core";
 import type { BotContext } from "../context";
 import type { EventRunner } from "../events";
 
@@ -16,10 +16,20 @@ export const todCommand = new SlashCommandBuilder()
   .addIntegerOption((o) => o.setName("minutes_ago").setDescription("How many minutes ago it died (default: now; adds to hours_ago)").setMinValue(0).setMaxValue(MAX_TOD_MINUTES_AGO))
   .addIntegerOption((o) => o.setName("hours_ago").setDescription("How many hours ago it died (adds to minutes_ago; up to 14 days)").setMinValue(0).setMaxValue(MAX_TOD_MINUTES_AGO / 60));
 
-export const batphoneCommand = new SlashCommandBuilder()
-  .setName("batphone")
-  .setDescription("Send an @everyone message to the batphone channel")
-  .addStringOption((o) => o.setName("message").setDescription("What to tell everyone").setRequired(true).setMaxLength(1500));
+/** Discord has no command aliases, so each short name is its own command with the same option and handler. */
+const phoneCommand = (name: string, description: string) =>
+  new SlashCommandBuilder()
+    .setName(name)
+    .setDescription(description)
+    .addStringOption((o) => o.setName("message").setDescription("What to tell everyone").setRequired(true).setMaxLength(1500));
+
+export const batphoneCommand = phoneCommand("batphone", "Send an @everyone message to the batphone channel");
+export const bpCommand = phoneCommand("bp", "Short for /batphone: send an @everyone message to the batphone channel");
+export const jokerphoneCommand = phoneCommand("jokerphone", "Send an @everyone message to the jokerphone channel (non-raid content)");
+export const jpCommand = phoneCommand("jp", "Short for /jokerphone: send an @everyone message to the jokerphone channel");
+
+/** Which phone a command name rings; undefined for other commands. */
+export const PHONE_COMMANDS: Record<string, PhoneKind | undefined> = { batphone: "batphone", bp: "batphone", jokerphone: "jokerphone", jp: "jokerphone" };
 
 const unix = (d: Date) => Math.floor(d.getTime() / 1000);
 
@@ -29,22 +39,22 @@ function trackingNote(closed: { memberId: string; roleName: string }[]) {
   return roles.map((role) => ` ${role} stopped for ${closed.filter((c) => c.roleName === role).map((c) => `<@${c.memberId}>`).join(", ")}.`).join("");
 }
 
-async function batphoneChannel(ctx: BotContext): Promise<TextChannel> {
-  const id = ctx.guild.settings.channels.batphone;
-  if (!id) throw new UserError("No batphone channel is set. A Guild Leader or Admin picks one in Admin > Settings.");
+async function phoneChannel(ctx: BotContext, kind: PhoneKind): Promise<TextChannel> {
+  const id = ctx.guild.settings.channels[kind];
+  if (!id) throw new UserError(`No ${kind} channel is set. A Guild Leader or Admin picks one in Admin > Settings.`);
   const guild = await ctx.discordGuild();
   const ch = await guild.channels.fetch(id).catch(() => null);
-  if (!ch || ch.type !== ChannelType.GuildText) throw new UserError("The batphone channel in Settings doesn't exist any more. Pick another in Admin > Settings.");
+  if (!ch || ch.type !== ChannelType.GuildText) throw new UserError(`The ${kind} channel in Settings doesn't exist any more. Pick another in Admin > Settings.`);
   return ch;
 }
 
 /**
- * Sends a batphone. While events are still in testing (Guild Admins or
+ * Sends a batphone or a jokerphone. While events are still in testing (Guild Admins or
  * Officers only), it goes out without the @everyone ping so the guild isn't
  * woken up by a test.
  */
-async function sendBatphone(ctx: BotContext, text: string, from: string, testMode: boolean) {
-  const channel = await batphoneChannel(ctx);
+async function sendBatphone(ctx: BotContext, text: string, from: string, testMode: boolean, kind: PhoneKind = "batphone") {
+  const channel = await phoneChannel(ctx, kind);
   const ping = testMode ? "(test, no ping) " : "@everyone ";
   await channel.send({ content: `📣 ${ping}${text}\n(sent by <@${from}>)`, allowedMentions: { parse: testMode ? [] : ["everyone"], users: [] } });
   return channel;
@@ -87,12 +97,15 @@ export async function handleTod(ctx: BotContext, interaction: ChatInputCommandIn
   if (r.todRecorded) void runner?.runNow().catch(() => undefined);
 }
 
-export async function handleBatphone(ctx: BotContext, interaction: ChatInputCommandInteraction) {
+/** /batphone, /bp, /jokerphone and /jp: the same message, to the batphone or the jokerphone channel. */
+export async function handleBatphone(ctx: BotContext, interaction: ChatInputCommandInteraction, kind: PhoneKind = "batphone") {
   const actor = ctx.actorFor(interaction.member as GuildMember);
-  const text = await ctx.run((db) => recordBatphone(db, actor, ctx.guild, interaction.options.getString("message", true)));
+  // Find the channel first, so a phone with no channel isn't written to the audit log as sent.
+  await phoneChannel(ctx, kind);
+  const text = await ctx.run((db) => recordBatphone(db, actor, ctx.guild, interaction.options.getString("message", true), kind));
   const testMode = featureInTesting(ctx.guild.settings, "events");
-  const channel = await sendBatphone(ctx, text, interaction.user.id, testMode);
-  await interaction.reply({ content: `Batphone sent in <#${channel.id}>.${testMode ? " (Events are still in testing, so it went out without @everyone.)" : ""}`, flags: MessageFlags.Ephemeral });
+  const channel = await sendBatphone(ctx, text, interaction.user.id, testMode, kind);
+  await interaction.reply({ content: `${kind === "jokerphone" ? "Jokerphone" : "Batphone"} sent in <#${channel.id}>.${testMode ? " (Events are still in testing, so it went out without @everyone.)" : ""}`, flags: MessageFlags.Ephemeral });
 }
 
 export async function autocompleteMob(ctx: BotContext, interaction: AutocompleteInteraction) {

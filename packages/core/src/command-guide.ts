@@ -53,9 +53,16 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         events: true,
       },
       {
-        command: "/batphone",
-        what: "Send any message to the batphone channel with an @everyone ping, signed with your name.",
-        example: "/batphone message:Train to Wyrm Lair in 10, bring fire resist",
+        command: "/batphone · /bp",
+        what: "Send any message to the batphone channel with an @everyone ping, signed with your name. /bp is the short name for the same command.",
+        example: "/bp message:Train to Wyrm Lair in 10, bring fire resist",
+        events: true,
+      },
+      {
+        command: "/jokerphone · /jp",
+        what: "The batphone for non-raid content: send any message to the jokerphone channel with an @everyone ping, signed with your name. /jp is the short name for the same command.",
+        example: "/jp message:Group forming for Night Harbor, need a healer and a tank",
+        note: "It only sends the message. It doesn't open an event.",
         events: true,
       },
       {

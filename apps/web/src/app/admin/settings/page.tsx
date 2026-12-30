@@ -263,6 +263,10 @@ export default async function SettingsPage() {
               <ChannelPicker name="channel.batphone" value={s.channels.batphone} channels={discord?.channels ?? null} types={TEXT} />
             </label>
             <label>
+              Jokerphone <span className="small muted">(non-raid content)</span>
+              <ChannelPicker name="channel.jokerphone" value={s.channels.jokerphone} channels={discord?.channels ?? null} types={TEXT} />
+            </label>
+            <label>
               Raid voice
               <ChannelPicker name="channel.raidVoice" value={s.channels.raidVoice} channels={discord?.channels ?? null} types={VOICE} />
             </label>

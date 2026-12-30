@@ -16,6 +16,8 @@ const channelsSchema = z
     audit: optionalSnowflake,
     timers: optionalSnowflake,
     batphone: optionalSnowflake,
+    /** Where /jokerphone posts: the batphone for non-raid content. */
+    jokerphone: optionalSnowflake,
     raidVoice: optionalSnowflake,
     /** Category that holds event channels and the event archive channel. */
     eventCategory: optionalSnowflake,
