@@ -62,6 +62,7 @@ import {
   eventView,
   listClassGroups,
   nextEventStep,
+  beganMessage,
   controlRaid,
   listTicks,
   claimInterestNudge,
@@ -274,9 +275,10 @@ describe("events", () => {
     expect((await lastTimedChecks(db, [ev.id, other.id])).size).toBe(0);
     await recordTick(db, ev.id, 0, [A], 1);
     const t1 = (await recordTick(db, ev.id, 1, [A], 1))!;
-    const hourOne = new Date("2026-12-29T21:00:00Z");
+    // Later than the On time check just taken, whatever today's date is.
+    const hourOne = new Date(Math.floor(Date.now() / 1000) * 1000 + 3_600_000);
     await db.update(eventTicks).set({ takenAt: hourOne }).where(eq(eventTicks.id, t1.tick.id));
-    await db.insert(eventTicks).values({ guildId: t1.tick.guildId, eventId: ev.id, idx: 100, kind: "kill", takenAt: new Date("2026-12-29T23:30:00Z") });
+    await db.insert(eventTicks).values({ guildId: t1.tick.guildId, eventId: ev.id, idx: 100, kind: "kill", takenAt: new Date(hourOne.getTime() + 150 * 60_000) });
     const last = await lastTimedChecks(db, [ev.id, other.id]);
     expect(last.get(ev.id)).toEqual(hourOne);
     expect(last.has(other.id)).toBe(false);
@@ -792,6 +794,7 @@ describe("event timing", () => {
     panelMessageId: "2",
     threadId: "3",
     reminderSentAt: null,
+    beganNoteAt: new Date("2026-12-20T01:00:05Z"),
     panelDirtyAt: null,
     startAt: new Date("2026-12-20T01:00:00Z"),
     endedAt: null,
@@ -842,6 +845,22 @@ describe("event timing", () => {
     const pop = { ...base, status: "live", batphone: true, todNoteAt: null, closeWarnedAt: null } as typeof base;
     expect(nextEventStep(pop, settings, 1, at("2026-12-20T01:10:00Z"))).toEqual({ kind: "tod_note" });
     expect(nextEventStep({ ...pop, todNoteAt: new Date() }, settings, 1, at("2026-12-20T01:10:00Z"))).toBeNull();
+  });
+
+  it("says once that a raid has begun, right after its first attendance check, and never on no-DKP events", () => {
+    const live = { ...base, status: "live", beganNoteAt: null } as typeof base;
+    expect(nextEventStep({ ...base, beganNoteAt: null } as typeof base, settings, 0, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "start" });
+    expect(nextEventStep(live, settings, 0, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "tick", idx: 0, missed: false });
+    expect(nextEventStep(live, settings, 1, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "began_note" });
+    expect(nextEventStep({ ...live, beganNoteAt: new Date() }, settings, 1, at("2026-12-20T01:00:10Z"))).toBeNull();
+    // A batphone raid is live from the moment it's made.
+    expect(nextEventStep({ ...live, batphone: true, todNoteAt: new Date() }, settings, 1, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "began_note" });
+    expect(nextEventStep({ ...live, awardsDkp: false }, settings, 1, at("2026-12-20T01:00:10Z"))).toBeNull();
+    // Closed before the bot got to it: too late to say it has begun.
+    expect(nextEventStep({ ...live, status: "closed", closeNoticeAt: new Date() }, settings, 1, at("2026-12-21T02:00:00Z"))?.kind).not.toBe("began_note");
+    expect(beganMessage({ threadId: "3", eventUrl: "https://tn.example/schedule/7" })).toBe(
+      "This event has begun! To add items or use other `/event` commands use the thread <#3> or the event's page on the website <https://tn.example/schedule/7>",
+    );
   });
 
   it("uses the event's own reminder time when it has one (0 = none)", () => {
