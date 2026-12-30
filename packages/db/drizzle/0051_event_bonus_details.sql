@@ -1,0 +1,2 @@
+ALTER TABLE "dkp_ledger" ADD COLUMN "for_event_id" integer;--> statement-breakpoint
+ALTER TABLE "dkp_ledger" ADD CONSTRAINT "dkp_ledger_for_event_id_events_id_fk" FOREIGN KEY ("for_event_id") REFERENCES "public"."events"("id") ON DELETE set null ON UPDATE no action;

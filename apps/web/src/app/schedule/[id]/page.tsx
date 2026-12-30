@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, dkpVisible, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, levelRangeLabel, listCatalog, listClassGroups, listMobs, signupCharacters, signupsOpen, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, channelName, MAX_JUSTIFICATION, canAddLoot, dkpVisible, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, levelRangeLabel, listCatalog, listClassGroups, listMobs, signupCharacters, signupsOpen, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
 import { EventRsvp } from "@/components/EventRsvp";
+import { TrashIcon } from "@/components/icons";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { LocalTime } from "@/components/LocalTime";
 import { PeoplePicker } from "@/components/PeoplePicker";
@@ -151,24 +152,17 @@ async function Bonus({ event: ev, people, viewer }: { event: EventRow; people: {
   const allBonus = ev.bonuses[ALL_CHECKS];
   const set = [...(allBonus ? [{ key: ALL_CHECKS, label: "All checks", bonus: allBonus }] : []), ...checks.flatMap((c) => (c.bonus ? [{ key: c.key, label: c.label, bonus: c.bonus }] : []))];
   const started = ev.status !== "scheduled";
+  const open = ev.status !== "archived";
+  const given = manual.filter((m) => !m.reversed);
+  // An award made from this page carries the channel name ahead of what was typed.
+  const prefix = `${channelName(ev, viewer.guild.timezone)}: `;
   return (
     <>
       <h2>Bonus</h2>
       <div className="panel">
         <h3 style={{ marginTop: 0 }}>Award the raid</h3>
-        {set.length ? (
-          <p>
-            Bonuses:{" "}
-            {set.map((b, i) => (
-              <span key={b.key}>
-                {i ? ", " : ""}
-                {b.label} <strong>{bonusText(b.bonus)}</strong>
-              </span>
-            ))}
-          </p>
-        ) : null}
-        {ev.status !== "archived" ? (
-          <ActionForm action={bonusAction} keepValues>
+        {open ? (
+          <ActionForm action={bonusAction}>
             <input type="hidden" name="eventId" value={ev.id} />
             <div className="row">
               <label>
@@ -187,14 +181,17 @@ async function Bonus({ event: ev, people, viewer }: { event: EventRow; people: {
                 <select name="kind" defaultValue="flat">
                   <option value="flat">{ev.singleAward ? "Flat (added once to the award)" : "Flat (added at each check)"}</option>
                   <option value="multiplier">Multiplier</option>
-                  <option value="remove">Remove bonus</option>
                 </select>
               </label>
               <label>
                 Amount
-                <input name="value" type="number" step="any" min={0} className="num-input" />
+                <input name="value" type="number" step="any" min={0} required className="num-input" />
               </label>
-              <Submit className="secondary">Save bonus</Submit>
+              <label style={{ flex: 1, minWidth: "14rem" }}>
+                Justification
+                <input name="why" required maxLength={MAX_JUSTIFICATION} placeholder="Why this bonus is being given" />
+              </label>
+              <Submit className="secondary">Add bonus</Submit>
             </div>
             <p className="muted small">
               {ev.singleAward ? "Applies to the Kill or No Kill award, whichever the raid ends with." : "A check's own bonus replaces the one on all checks."} In Discord: /event bonus in the event&apos;s thread.
@@ -203,6 +200,30 @@ async function Bonus({ event: ev, people, viewer }: { event: EventRow; people: {
         ) : (
           <p className="muted small">The event is archived, so its bonuses are final.</p>
         )}
+        {set.length ? (
+          <ul className="bonus-list">
+            {set.map((b) => (
+              <li key={b.key}>
+                <span>
+                  <strong>{bonusText(b.bonus)}</strong> on {b.label}
+                </span>
+                <span>{b.bonus.byName ? `Added by ${b.bonus.byName}` : <span className="muted">Added before details were kept</span>}</span>
+                <span className="muted">{b.bonus.at ? <LocalTime iso={b.bonus.at} short /> : null}</span>
+                <span className="why">{b.bonus.why ?? <span className="muted">No justification</span>}</span>
+                {open ? (
+                  <ActionForm action={bonusAction} confirm={`Remove the ${bonusText(b.bonus)} bonus on ${b.label}?`}>
+                    <input type="hidden" name="eventId" value={ev.id} />
+                    <input type="hidden" name="check" value={b.key} />
+                    <input type="hidden" name="kind" value="remove" />
+                    <button type="submit" className="icon-button trash" aria-label={`Remove the bonus on ${b.label}`} title="Remove this bonus">
+                      <TrashIcon />
+                    </button>
+                  </ActionForm>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
       {started ? (
         <div className="panel">
@@ -215,41 +236,37 @@ async function Bonus({ event: ev, people, viewer }: { event: EventRow; people: {
                 Amount for each
                 <input name="amount" type="number" step={1} min={-100000} max={100000} required className="num-input" />
               </label>
+              <label style={{ flex: 1, minWidth: "14rem" }}>
+                Justification
+                <input name="why" required maxLength={MAX_JUSTIFICATION} placeholder="Why this award is being given" />
+              </label>
               <Submit className="secondary">Adjust DKP</Submit>
             </div>
             <p className="muted small">
-              Runs /dkp adjust for each person, with this event&apos;s channel name as the justification. It counts right away, not when the event is archived. Use a minus to take DKP away.
+              Runs /dkp adjust for each person. Their history shows this event&apos;s channel name with the justification. It counts right away, not when the event is archived. Use a minus to take DKP away.
             </p>
           </ActionForm>
-          {manual.length ? (
-            <>
-              <h4>Awards given earlier</h4>
-              <table>
-                <tbody>
-                  {manual.map((m) => (
-                    <tr key={m.id} className={m.reversed ? "muted" : undefined}>
-                      <td>{m.characterName ?? m.memberName}</td>
-                      <td className="dkp-amount">{m.amount}</td>
-                      <td>
-                        {m.label}
-                        {m.note ? <span className="muted small"> · {m.note}</span> : null}
-                      </td>
-                      <td className="muted small">{formatDateTime(m.createdAt, viewer.guild.timezone)}</td>
-                      <td>
-                        {m.reversed ? (
-                          <span className="small">Taken back</span>
-                        ) : (
-                          <ActionForm action={reverseManualAction} confirm="Take this award back?">
-                            <input type="hidden" name="ledgerId" value={m.id} />
-                            <Submit className="secondary small">Take back</Submit>
-                          </ActionForm>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
+          {given.length ? (
+            <ul className="bonus-list">
+              {given.map((m) => (
+                <li key={m.id}>
+                  <span>
+                    <strong>{m.amount > 0 ? `+${m.amount}` : m.amount}</strong> to {m.characterName ?? m.memberName}
+                  </span>
+                  <span>{m.byName ? `Added by ${m.byName}` : null}</span>
+                  <span className="muted">
+                    <LocalTime iso={m.createdAt.toISOString()} short />
+                  </span>
+                  <span className="why">{m.note ? (m.note.startsWith(prefix) ? m.note.slice(prefix.length) : m.note) : <span className="muted">{m.label ?? "No justification"}</span>}</span>
+                  <ActionForm action={reverseManualAction} confirm={`Remove this award? ${m.characterName ?? m.memberName} ${m.amount > 0 ? "loses" : "gets back"} ${Math.abs(m.amount)} DKP.`}>
+                    <input type="hidden" name="ledgerId" value={m.id} />
+                    <button type="submit" className="icon-button trash" aria-label={`Remove the award to ${m.characterName ?? m.memberName}`} title="Remove this award">
+                      <TrashIcon />
+                    </button>
+                  </ActionForm>
+                </li>
+              ))}
+            </ul>
           ) : null}
         </div>
       ) : null}

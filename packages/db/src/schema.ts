@@ -741,7 +741,8 @@ export const guildLogos = pgTable("guild_logos", {
 });
 
 /** flat = extra points at the check; multiplier = the check's payouts times this. */
-export type CheckBonus = { kind: "flat" | "multiplier"; value: number };
+/** A bonus, with who set it, when and why (bonuses set before justifications were required have only kind and value). */
+export type CheckBonus = { kind: "flat" | "multiplier"; value: number; why?: string; by?: string; byName?: string; at?: string };
 /** "all" or an attendance check's idx → its bonus. */
 export type EventBonuses = Record<string, CheckBonus>;
 
@@ -1250,6 +1251,8 @@ export const dkpLedger = pgTable(
     amount: integer("amount").notNull(),
     reason: ledgerReasonEnum("reason").notNull(),
     eventId: integer("event_id").references(() => events.id),
+    /** For an adjustment made from an event's page (Award individuals): that event, so the page can list it. Unlike event_id it has no say in when the row counts. */
+    forEventId: integer("for_event_id").references(() => events.id, { onDelete: "set null" }),
     trackingSessionId: integer("tracking_session_id").references(() => trackingSessions.id),
     itemAwardId: integer("item_award_id").references(() => itemAwards.id),
     reversesId: bigint("reverses_id", { mode: "number" }).references((): AnyPgColumn => dkpLedger.id),

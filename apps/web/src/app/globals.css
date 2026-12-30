@@ -492,6 +492,11 @@ dialog.modal:has(.track-steps), dialog.modal.role-modal { width: min(34rem, 94vw
 .icon-button { background: none; color: var(--muted); padding: 0.2rem; margin-left: 0.25rem; display: inline-flex; vertical-align: middle; }
 .icon-button:hover { background: var(--panel-2); color: var(--text); }
 .icon-button.trash, .icon-button.trash:hover { color: var(--danger); }
+.bonus-list { list-style: none; padding: 0; margin: 0.75rem 0 0; border-top: 1px solid var(--border); }
+.bonus-list li { display: grid; grid-template-columns: minmax(9rem, 1.2fr) minmax(8rem, 1fr) minmax(8rem, 0.9fr) minmax(10rem, 2.2fr) auto; gap: 0.75rem; align-items: center; padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+.bonus-list .why { overflow-wrap: anywhere; }
+.bonus-list form { margin: 0; }
+@media (max-width: 700px) { .bonus-list li { grid-template-columns: 1fr auto; } .bonus-list li > span { grid-column: 1; } .bonus-list li > form { grid-column: 2; grid-row: 1; } }
 .add-attendee { max-width: 24rem; margin-top: 0.75rem; }
 .people-picker { margin-bottom: 0.75rem; }
 .people-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.25rem 1rem; max-height: 13rem; overflow-y: auto; margin-top: 0.6rem; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: 6px; }

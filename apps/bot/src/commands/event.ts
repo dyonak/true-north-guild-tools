@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type GuildMember } from "discord.js";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, changeEventType, checkpointLabel, controlRaid, EVENT_LIST_HOURS, eventForChannel, featureInTesting, getEvent, MAX_AMOUNT, MAX_MULTIPLIER, recordKill, recordNoKill, sameBonus, setCheckBonus, setSingleOutcome, suggestEventTypes, suggestMobs, upcomingList, UserError } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, changeEventType, checkpointLabel, controlRaid, EVENT_LIST_HOURS, eventForChannel, featureInTesting, getEvent, MAX_AMOUNT, MAX_JUSTIFICATION, MAX_MULTIPLIER, recordKill, recordNoKill, sameBonus, setCheckBonus, setSingleOutcome, suggestEventTypes, suggestMobs, upcomingList, UserError } from "@tn/core";
 import type { CheckBonus } from "@tn/db";
 import type { BotContext } from "../context";
 import { raidControlMessage } from "../events";
@@ -49,14 +49,16 @@ export const eventCommand = new SlashCommandBuilder()
           .setName("multiplier")
           .setDescription("Multiply what one attendance check, or all of them, is worth (officers and up)")
           .addStringOption((o) => o.setName("check").setDescription("Which attendance check, or All checks").setRequired(true).setAutocomplete(true))
-          .addNumberOption((o) => o.setName("value").setDescription("Such as 1.5 or 2").setRequired(true).setMinValue(0.01).setMaxValue(MAX_MULTIPLIER)),
+          .addNumberOption((o) => o.setName("value").setDescription("Such as 1.5 or 2").setRequired(true).setMinValue(0.01).setMaxValue(MAX_MULTIPLIER))
+          .addStringOption((o) => o.setName("justification").setDescription("Why the bonus is being given (shown on the event's page)").setRequired(true).setMaxLength(MAX_JUSTIFICATION)),
       )
       .addSubcommand((s) =>
         s
           .setName("flat")
           .setDescription("Add a flat amount to one attendance check, or to every one of them (officers and up)")
           .addStringOption((o) => o.setName("check").setDescription("Which attendance check, or All checks").setRequired(true).setAutocomplete(true))
-          .addIntegerOption((o) => o.setName("value").setDescription("How much to add at the check").setRequired(true).setMinValue(1).setMaxValue(MAX_AMOUNT)),
+          .addIntegerOption((o) => o.setName("value").setDescription("How much to add at the check").setRequired(true).setMinValue(1).setMaxValue(MAX_AMOUNT))
+          .addStringOption((o) => o.setName("justification").setDescription("Why the bonus is being given (shown on the event's page)").setRequired(true).setMaxLength(MAX_JUSTIFICATION)),
       )
       .addSubcommand((s) =>
         s
@@ -109,7 +111,7 @@ export function eventListEmbed(r: Awaited<ReturnType<typeof upcomingList>>, now 
 
 /** The message after /event bonus: what the check (or each payout) pays now, and who changed it. */
 export function bonusReply(r: Pick<Awaited<ReturnType<typeof setCheckBonus>>, "label" | "bonus" | "check" | "lines" | "own">, by: string) {
-  const head = r.bonus ? `✅ **${bonusText(r.bonus)}** on **${r.label}**${r.check ? "" : ", including later ones"}, set by ${by}` : `🗑️ Bonus removed from **${r.label}** by ${by}`;
+  const head = r.bonus ? `✅ **${bonusText(r.bonus)}** on **${r.label}**${r.check ? "" : ", including later ones"}, set by ${by}${r.bonus.why ? ` · ${r.bonus.why}` : ""}` : `🗑️ Bonus removed from **${r.label}** by ${by}`;
   if (r.check) {
     const { base, pays, people, inherited } = r.check;
     const to = people === null ? "when it's taken" : `to ${people} ${people === 1 ? "person" : "people"}`;
@@ -180,7 +182,7 @@ export async function handleEvent(ctx: BotContext, interaction: ChatInputCommand
   if (!ev) throw new UserError(`Use /event ${[interaction.options.getSubcommandGroup(), sub].filter(Boolean).join(" ")} in the event's channel or its discussion thread.`);
   if (interaction.options.getSubcommandGroup() === "bonus") {
     const value = sub === "flat" ? interaction.options.getInteger("value", true) : sub === "multiplier" ? interaction.options.getNumber("value", true) : null;
-    const bonus = value === null ? null : { kind: sub as "flat" | "multiplier", value };
+    const bonus = value === null ? null : { kind: sub as "flat" | "multiplier", value, why: interaction.options.getString("justification", true) };
     const r = await ctx.run((db) => setCheckBonus(db, actor, ctx.guild, ev.id, interaction.options.getString("check", true), bonus));
     // Public, except while DKP is still being tested: then nobody else should see it.
     const testing = featureInTesting(ctx.guild.settings, "dkp");

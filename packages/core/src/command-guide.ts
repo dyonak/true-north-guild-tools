@@ -213,8 +213,8 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/event bonus multiplier / flat",
-        what: "Put a one-time bonus on one attendance check, or on all checks (later ones too): multiply what it pays, or add a flat amount at each check. Officers and up, in the event's thread or channel until it's archived. The result is posted for everyone, with a Remove Bonus button for officers.",
-        example: "/event bonus multiplier check:Hour 2 value:1.5",
+        what: "Put a one-time bonus on one attendance check, or on all checks (later ones too): multiply what it pays, or add a flat amount at each check. A justification is required. Officers and up, in the event's thread or channel until it's archived. The result is posted for everyone, with a Remove Bonus button for officers.",
+        example: "/event bonus multiplier check:Hour 2 value:1.5 justification:Double DKP weekend",
         note: "Bonuses don't stack: setting one again replaces it, and a check's own bonus wins over All checks. A single award raid has one award, so only All checks applies to it.",
         events: true,
         dkp: true,
