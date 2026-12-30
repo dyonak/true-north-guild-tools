@@ -131,7 +131,11 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
           removes the Discord channel and Discord event within a minute.
         </p>
       ) : null}
-      <h1 style={{ margin: 0 }}>Schedule</h1>
+      <div className="week-nav" style={{ marginBottom: 0 }}>
+        <h1 style={{ margin: 0 }}>Schedule</h1>
+        <span className="spacer" />
+        {canCreate ? <Link href="/schedule/new" className="button">New event</Link> : null}
+      </div>
       {featureEnabled(guild.settings, "timers", viewer.access) ? <TimersSection viewer={viewer} /> : null}
       <section id="calendar" className="schedule-section">
         <div className="week-nav">
@@ -140,7 +144,6 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
           <Link href={`/schedule?week=${shift(week, -7)}#calendar`} className="button secondary">← Previous week</Link>
           <Link href="/schedule#calendar" className="button secondary">This week</Link>
           <Link href={`/schedule?week=${shift(week, 7)}#calendar`} className="button secondary">Next week →</Link>
-          {canCreate ? <Link href="/schedule/new" className="button">New event</Link> : null}
         </div>
         <WeekCalendar weekOf={week} items={items} characters={characters.map((c) => ({ id: c.id, name: c.name, level: c.level, className: c.className }))} />
         {discord.error && (viewer.access.isGuildAdmin || viewer.access.isSuperAdmin) ? (
