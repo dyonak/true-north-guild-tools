@@ -419,6 +419,8 @@ export class EventRunner {
       if (!r) continue;
       const view = await this.ctx.run((db) => eventView(db, ev.id));
       const label = view?.ticks.find((t) => t.id === k.id)?.label ?? checkpointLabel(k);
+      // An hourly raid's final check that was read is like any hourly check: shown in the panel, not posted.
+      if (k.kind === "tick" && !missed && !ev.singleAward) continue;
       const channel = await this.channelOf(ev);
       const icon = k.kind === "tick" ? "📋 Final attendance:" : k.kind === "nokill" ? "🚫" : "☠️";
       // A single award raid: the read joined its one attendance list.
@@ -768,10 +770,15 @@ export class EventRunner {
       }
       return;
     }
-    const text = missed
-      ? `📋 **${label}** attendance was missed because the bot was offline. If you were there, add yourself with **My attendance** in the panel above.`
-      : `📋 **${label}** attendance taken: ${result.recorded} in voice. Missed it? Use **My attendance** in the panel above.`;
-    await post(channel, text, [], messageNonce("k", ev.id, idx));
+    // A check that was taken isn't posted: its count is in the panel's Attendance line, and My attendance fixes it.
+    // Only a missed one is said, since nobody is on it until they add themselves.
+    if (!missed) return;
+    await post(
+      channel,
+      `📋 **${label}** attendance was missed because the bot was offline. If you were there, add yourself with **My attendance** in the panel above.`,
+      [],
+      messageNonce("k", ev.id, idx),
+    );
   }
 
   private async archiveChannel(ev: EventRow): Promise<TextChannel | null> {

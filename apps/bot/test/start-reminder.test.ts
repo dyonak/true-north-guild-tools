@@ -1,4 +1,4 @@
-import { createEvent, getEvent, setEventDiscord, type Actor } from "@tn/core";
+import { createEvent, getEvent, listTicks, setEventDiscord, type Actor } from "@tn/core";
 import { guildSettingsSchema } from "@tn/config";
 import { events, eventSignups, members, type Db } from "@tn/db";
 import { ChannelType, DiscordAPIError } from "discord.js";
@@ -77,18 +77,19 @@ beforeEach(async () => {
 afterAll(teardownDb);
 
 describe("start reminder", () => {
-  it("is deleted in the pass that starts the raid, leaving the attendance note", async () => {
+  it("is deleted in the pass that starts the raid, and the attendance check posts nothing", async () => {
     const id = await reminded();
     await begin(id);
     // A fresh runner, as after a restart: what to delete comes from the database.
     await runner().tick();
+    // The On time check is taken without a post (its count shows in the panel); only the "has begun" note goes out.
     expect(contents()).toEqual([
-      expect.stringContaining("**On time** attendance taken"),
       `This event has begun! To add items or use other \`/event\` commands use the thread <#700000000000000003> or the event's page on the website <https://tn.example/schedule/${id}>`,
     ]);
+    expect(await listTicks(db, id)).toHaveLength(1);
     // Said once: a later pass adds nothing.
     await runner().tick();
-    expect(contents()).toHaveLength(2);
+    expect(contents()).toHaveLength(1);
     expect(await getEvent(db, id)).toMatchObject({ status: "live", reminderMessageId: null });
   });
 
@@ -97,7 +98,8 @@ describe("start reminder", () => {
     await begin(id);
     deleteError = new Error("socket hang up");
     await runner().tick();
-    expect(contents()).toHaveLength(3); // The attendance check and the "has begun" note still went out.
+    expect(contents()).toHaveLength(2); // The reminder is still there, and the "has begun" note still went out.
+    expect(await listTicks(db, id)).toHaveLength(1); // The attendance check was still taken.
     expect((await getEvent(db, id))!.reminderMessageId).not.toBeNull();
     deleteError = new DiscordAPIError({ code: 10008, message: "Unknown Message" }, 10008, 404, "DELETE", "", {});
     await runner().tick();
