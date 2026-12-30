@@ -4,9 +4,12 @@ import { events, eventSignups, members, type Db } from "@tn/db";
 import { ChannelType, DiscordAPIError } from "discord.js";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { actorFor, setupDb, teardownDb, testSettings } from "../../../packages/core/test/helpers";
+import { actorFor, setupDb, teardownDb, testSettings, TEST_DB_URL } from "../../../packages/core/test/helpers";
 import type { BotContext } from "../src/context";
 import { EventRunner } from "../src/events";
+
+// The site link is read on the platform connection, which is never used here (no platform domain) but needs a URL to exist.
+process.env.DATABASE_URL ??= TEST_DB_URL;
 
 const OFFICER = "300000000000000001";
 const TZ = "America/New_York";
@@ -37,7 +40,8 @@ function runner() {
     },
   };
   const ctx = {
-    guild: { slug: "test", settings, timezone: TZ },
+    guild: { id: 1, slug: "test", settings, timezone: TZ },
+    config: { platform: {}, web: { url: "https://tn.example/" } },
     serverId: "1",
     roleMap: new Map(),
     run: <T>(fn: (d: Db) => Promise<T>) => fn(db),
@@ -78,7 +82,13 @@ describe("start reminder", () => {
     await begin(id);
     // A fresh runner, as after a restart: what to delete comes from the database.
     await runner().tick();
-    expect(contents()).toEqual([expect.stringContaining("**On time** attendance taken")]);
+    expect(contents()).toEqual([
+      expect.stringContaining("**On time** attendance taken"),
+      `This event has begun! To add items or use other \`/event\` commands use the thread <#700000000000000003> or the event's page on the website <https://tn.example/schedule/${id}>`,
+    ]);
+    // Said once: a later pass adds nothing.
+    await runner().tick();
+    expect(contents()).toHaveLength(2);
     expect(await getEvent(db, id)).toMatchObject({ status: "live", reminderMessageId: null });
   });
 
@@ -87,7 +97,7 @@ describe("start reminder", () => {
     await begin(id);
     deleteError = new Error("socket hang up");
     await runner().tick();
-    expect(contents()).toHaveLength(2); // The attendance check still went out.
+    expect(contents()).toHaveLength(3); // The attendance check and the "has begun" note still went out.
     expect((await getEvent(db, id))!.reminderMessageId).not.toBeNull();
     deleteError = new DiscordAPIError({ code: 10008, message: "Unknown Message" }, 10008, 404, "DELETE", "", {});
     await runner().tick();

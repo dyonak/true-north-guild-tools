@@ -180,7 +180,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         command: "/event item add",
         what: "Record an item that dropped and the character who won it. Use it in the event's discussion thread (or channel) while the event is active; it doesn't work anywhere else. Anyone from applicant up can add items, here or on the event's page on the site.",
         example: "/event item add item:Robe of Shifting Sand character:Thorin",
-        note: "Paste a wiki link instead of a name to add a new item to the item list. Items lock when the event closes. The Add Item and Delete Item buttons on the event's panel do the same from a form, with no typing in the channel.",
+        note: "Paste a wiki link instead of a name to add a new item to the item list. Items lock when the event closes. The event channel itself is closed to messages, so type these in the event's thread. The Add Item and Delete Item buttons on the event's panel show how and link the thread.",
         dkpNote: "Add cost: with the winning bid to charge it to the winner (spent from their own points or their member's pool, as Settings says). Recording it is the winner's job, but anyone from applicant up can add an item and its cost for any winner, to keep the record right. Once DKP is open to everyone, every item needs a cost of at least 1.",
         events: true,
       },
