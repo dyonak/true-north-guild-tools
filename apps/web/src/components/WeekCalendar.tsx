@@ -47,7 +47,8 @@ export interface CalendarItem {
   tentative?: number;
   waitlist?: number;
   cap?: number | null;
-  minLevel?: number | null;
+  /** The event's level limit, ready to show: "50+" or "20 to 30". */
+  levels?: string | null;
   roles?: CalendarRole[];
   /** Our events: the viewer's own RSVP, for the popup. */
   rsvp?: RsvpView;
@@ -329,10 +330,10 @@ function EventDetail({ item: it, characters, onClose }: { item: CalendarItem; ch
               <dd>{it.mobName}</dd>
             </>
           ) : null}
-          {it.minLevel ? (
+          {it.levels ? (
             <>
               <dt>Level</dt>
-              <dd>{it.minLevel}+</dd>
+              <dd>{it.levels}</dd>
             </>
           ) : null}
           {it.location ? (

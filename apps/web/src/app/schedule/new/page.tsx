@@ -48,6 +48,7 @@ export default async function NewEventPage() {
           roleSlots: [],
           signupCap: null,
           minLevel: null,
+          maxLevel: null,
           reminderMinutes: null,
           customRoles: [],
           groupOverrides: {},

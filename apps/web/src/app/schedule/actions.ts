@@ -23,6 +23,7 @@ import {
   deleteEvent,
   deleteSeries,
   createEvent,
+  levelRangeText,
   officerUpdateSignup,
   parseZonedDateTime,
   viewerTimeZone,
@@ -36,7 +37,7 @@ import {
   type EventInput,
 } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
-import { readCap, readCustomRoles, readMinLevel, readReminder, readGroupOverrides, readMobId, readRoleSlots } from "@/lib/event-form";
+import { readCap, readCustomRoles, readMaxLevel, readMinLevel, readReminder, readGroupOverrides, readMobId, readRoleSlots } from "@/lib/event-form";
 import { scoped } from "@/lib/site";
 import { requireEvents } from "@/lib/viewer";
 
@@ -55,6 +56,7 @@ function readEvent(fd: FormData, guildTimezone: string): EventInput {
     roleSlots: readRoleSlots(fd),
     signupCap: readCap(fd),
     minLevel: readMinLevel(fd),
+    maxLevel: readMaxLevel(fd),
     reminderMinutes: readReminder(fd),
     customRoles: readCustomRoles(fd),
     groupOverrides: readGroupOverrides(fd),
@@ -154,7 +156,7 @@ export async function signupOfficerAction(_: ActionState, fd: FormData): Promise
 }
 
 export interface RsvpResult extends ActionState {
-  /** Set when the character looks under the event's minimum level; the signup still counts. */
+  /** Set when the character looks outside the event's levels; the signup still counts. */
   levelNote?: string;
 }
 
@@ -170,9 +172,10 @@ export async function rsvpAction(eventId: number, answer: string, characterId: n
     }
     if (answer !== "going" && answer !== "tentative" && answer !== "declined") throw new UserError("Pick Going, Tentative or Not Going.");
     const r = await scoped((db) => setSignup(db, v.actor, v.guild, eventId, answer, answer === "declined" ? null : Number.isInteger(characterId) ? characterId : null));
-    if (r.levelWarning && r.minLevel !== null) {
+    const levels = levelRangeText(r);
+    if (r.levelWarning && levels) {
       const who = r.characterName ?? "Your character";
-      levelNote = `This event is for level ${r.minLevel}+ and ${who} ${r.levelWarning === "low" ? `is level ${r.characterLevel} on the roster` : "has no level on the roster"}. You're still signed up.`;
+      levelNote = `This event is for ${levels} and ${who} ${r.levelWarning === "missing" ? "has no level on the roster" : `is level ${r.characterLevel} on the roster`}. You're still signed up.`;
     }
     return "Saved.";
   }, ["/schedule"]);

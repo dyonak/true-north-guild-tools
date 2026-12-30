@@ -14,6 +14,8 @@ import {
   setCheckBonus,
   loadTimerBoard,
   creatableEventTypes,
+  levelRangeLabel,
+  levelRangeText,
   listEventTypes,
   conflictingRaid,
   raidWindow,
@@ -944,6 +946,46 @@ describe("events that don't award DKP", () => {
     // Enforced on the server too, not only in the dropdown.
     await expect(createEvent(db, applicant, guild, group())).rejects.toThrow(/can't create Group Content events/);
     await expect(createEvent(db, a, guild, input({ typeId: raid.id }))).rejects.toThrow(/can't create Big Raid events/);
+  });
+
+  it("takes a level range of 1 to 60 and flags characters outside it; DKP raids keep one minimum level", async () => {
+    const ev = await createEvent(db, a, guild, group({ minLevel: 20, maxLevel: 30 }));
+    expect([ev.minLevel, ev.maxLevel]).toEqual([20, 30]);
+    expect(levelRangeLabel(ev)).toBe("20 to 30");
+    expect(levelRangeText(ev)).toBe("levels 20 to 30");
+    await db.update(characters).set({ level: 45 }).where(eq(characters.id, chars.annCleric!));
+    await db.update(characters).set({ level: 25 }).where(eq(characters.id, chars.boDruid!));
+    const high = await setSignup(db, a, guild, ev.id, "going", chars.annCleric!);
+    expect(high.status).toBe("going");
+    expect([high.levelWarning, high.minLevel, high.maxLevel]).toEqual(["high", 20, 30]);
+    expect((await setSignup(db, b, guild, ev.id, "going", chars.boDruid!)).levelWarning).toBeNull();
+    expect((await setSignup(db, c, guild, ev.id, "going", chars.cyWiz!)).levelWarning).toBe("missing");
+    await db.update(characters).set({ level: 19 }).where(eq(characters.id, chars.boDruid!));
+    expect((await setSignup(db, b, guild, ev.id, "going", chars.boDruid!)).levelWarning).toBe("low");
+
+    // One side blank is open on that side; a single level is fine; both blank clears it.
+    const edit = async (minLevel: number | null, maxLevel: number | null) => {
+      await updateEvent(db, a, guild, ev.id, group({ startAt: ev.startAt, minLevel, maxLevel }));
+      const now = (await getEvent(db, ev.id))!;
+      return [now.minLevel, now.maxLevel];
+    };
+    expect(await edit(10, null)).toEqual([10, 60]);
+    expect(await edit(null, 15)).toEqual([1, 15]);
+    expect(await edit(1, 60)).toEqual([1, 60]);
+    expect(await edit(35, 35)).toEqual([35, 35]);
+    expect(await edit(null, null)).toEqual([null, null]);
+    await expect(edit(0, 10)).rejects.toThrow(/from 1 to 60/);
+    await expect(edit(10, 61)).rejects.toThrow(/from 1 to 60/);
+    await expect(edit(2.5, 10)).rejects.toThrow(/from 1 to 60/);
+    await expect(edit(30, 20)).rejects.toThrow(/lower level to the higher/);
+
+    // DKP raids: still one minimum level from 40 to 60, and no ceiling.
+    await expect(createEvent(db, officer, guild, input({ minLevel: 20, maxLevel: 30 }))).rejects.toThrow(/between 40 and 60/);
+    const raid = await createEvent(db, officer, guild, input({ minLevel: 50, maxLevel: 55, startAt: at(200) }));
+    expect([raid.minLevel, raid.maxLevel]).toEqual([50, null]);
+    expect(levelRangeLabel(raid)).toBe("50+");
+    expect(levelRangeText(raid)).toBe("level 50+");
+    expect(levelRangeLabel({ minLevel: null, maxLevel: null })).toBeNull();
   });
 
   it("makes a signup-only event: nodkp channel name, no voice, no Discord event, gone a day after it starts", async () => {

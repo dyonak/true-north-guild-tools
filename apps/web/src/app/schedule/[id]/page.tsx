@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, dkpVisible, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, listCatalog, listClassGroups, listMobs, signupCharacters, signupsOpen, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, canAddLoot, dkpVisible, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, levelRangeLabel, listCatalog, listClassGroups, listMobs, signupCharacters, signupsOpen, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
@@ -298,6 +298,7 @@ async function EditEvent({ view, viewer }: { view: EventView; viewer: Viewer }) 
           roleSlots: view.slots,
           signupCap: ev.signupCap,
           minLevel: ev.minLevel,
+          maxLevel: ev.maxLevel,
           reminderMinutes: ev.reminderMinutes,
           customRoles: customRolesOf(ev, view.groups),
           groupOverrides: ev.groupOverrides as Record<string, number>,
@@ -378,7 +379,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const rsvp = { eventId: ev.id, open: signupsOpen(ev), mine: mySignup ? { status: mySignup.status, waitlisted: mySignup.waitlisted, characterName: mySignup.characterName } : null };
   const characters = rsvp.open ? (await scoped((db) => signupCharacters(db, viewer.discordId))).map((c) => ({ id: c.id, name: c.name, level: c.level, className: c.className })) : [];
   const open = ev.status === "scheduled" || ev.status === "live" || ev.status === "closed";
-  const facts = [view.typeName, dkp ? null : "No DKP", view.mobName ? `Mob: ${view.mobName}` : null, ev.minLevel ? `Minimum level: ${ev.minLevel}` : null].filter(Boolean);
+  const facts = [view.typeName, dkp ? null : "No DKP", view.mobName ? `Mob: ${view.mobName}` : null, ev.maxLevel !== null ? `Level range: ${levelRangeLabel(ev)}` : ev.minLevel ? `Minimum level: ${ev.minLevel}` : null].filter(Boolean);
 
   return (
     <>

@@ -762,6 +762,8 @@ export const events = pgTable("events", {
   signupCap: integer("signup_cap"),
   /** Optional minimum character level (40-60). Lower characters may still sign up; they're told to check their roster level. */
   minLevel: integer("min_level"),
+  /** No-DKP events only: the top of the level range (1-60), with minLevel as its floor. */
+  maxLevel: integer("max_level"),
   /** This event only: class id → class group id, overriding the Taxonomy groups. */
   groupOverrides: jsonb("group_overrides").notNull().default({}),
   /** Minutes before start to ping signups; null = the server's setting, 0 = no reminder. */

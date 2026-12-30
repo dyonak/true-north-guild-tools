@@ -344,6 +344,13 @@
       "when": 1798645251847,
       "tag": "0048_began_note",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798645833413,
+      "tag": "0049_event_level_range",
+      "breakpoints": true
     }
   ]
 }

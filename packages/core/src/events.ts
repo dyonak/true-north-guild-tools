@@ -10,6 +10,7 @@ import { formatDateTime } from "./format";
 import { addZonedDays, toZonedInputs, zonedParts, zonedTimeToUtc } from "./zoned-time";
 import { getMob } from "./mobs";
 import { closeRolesForRaid } from "./hourly-roles";
+import { MAX_LEVEL } from "./roster";
 import { currentValues } from "./dkp";
 import { reverseEventLedger } from "./ledger";
 
@@ -289,8 +290,10 @@ export interface EventConfig {
   voiceChannelId: string | null;
   roleSlots: RoleSlot[];
   signupCap: number | null;
-  /** Optional minimum character level, 40 to 60. */
+  /** Optional minimum character level: 40 to 60 on DKP events; the floor of the level range (1 to 60) on no-DKP events. */
   minLevel?: number | null;
+  /** No-DKP events only: the ceiling of the level range (1 to 60). */
+  maxLevel?: number | null;
   /** class id → class group id, for this event only. */
   groupOverrides: Record<string, number>;
   /** Cover image for the Discord event. Undefined when changing an event = keep the current one. */
@@ -325,14 +328,49 @@ function cleanMinLevel(v: number | null | undefined): number | null {
 }
 
 /**
- * Whether a signup's character looks under the event's minimum level: "low"
- * when its roster level is below it, "missing" when the roster has no level.
- * The signup still counts; the member is only told to check their roster.
+ * The level range of an event that awards no DKP: a floor and a ceiling, each
+ * 1 to MAX_LEVEL. Both blank = no range; one blank = open on that side (the
+ * floor becomes 1, the ceiling MAX_LEVEL).
  */
-export function minLevelWarning(ev: { minLevel: number | null }, level: number | null | undefined): "low" | "missing" | null {
-  if (ev.minLevel === null) return null;
+function cleanLevelRange(min: number | null | undefined, max: number | null | undefined): { minLevel: number | null; maxLevel: number | null } {
+  const lo = min ?? null;
+  const hi = max ?? null;
+  if (lo === null && hi === null) return { minLevel: null, maxLevel: null };
+  const ok = (v: number | null) => v === null || (Number.isInteger(v) && v >= 1 && v <= MAX_LEVEL);
+  if (!ok(lo) || !ok(hi)) throw new UserError(`The level range must be whole levels from 1 to ${MAX_LEVEL}.`);
+  const range = { minLevel: lo ?? 1, maxLevel: hi ?? MAX_LEVEL };
+  if (range.minLevel > range.maxLevel) throw new UserError("The level range must go from the lower level to the higher one.");
+  return range;
+}
+
+type LevelLimits = { minLevel: number | null; maxLevel?: number | null };
+
+/** An event's level limit in a few words ("50+", "20 to 30"), or null when it has none. */
+export function levelRangeLabel(ev: LevelLimits): string | null {
+  const max = ev.maxLevel ?? null;
+  if (max !== null) return `${ev.minLevel ?? 1} to ${max}`;
+  return ev.minLevel !== null ? `${ev.minLevel}+` : null;
+}
+
+/** The same inside a sentence: "level 50+", "levels 20 to 30". */
+export function levelRangeText(ev: LevelLimits): string | null {
+  const label = levelRangeLabel(ev);
+  if (!label) return null;
+  return (ev.maxLevel ?? null) !== null ? `levels ${label}` : `level ${label}`;
+}
+
+/**
+ * Whether a signup's character looks outside the event's levels: "low" when
+ * its roster level is under the minimum, "high" when it's over a no-DKP
+ * event's ceiling, "missing" when the roster has no level. The signup still
+ * counts; the member is only told to check their roster.
+ */
+export function levelWarning(ev: LevelLimits, level: number | null | undefined): "low" | "high" | "missing" | null {
+  const max = ev.maxLevel ?? null;
+  if (ev.minLevel === null && max === null) return null;
   if (level === null || level === undefined) return "missing";
-  return level < ev.minLevel ? "low" : null;
+  if (ev.minLevel !== null && level < ev.minLevel) return "low";
+  return max !== null && level > max ? "high" : null;
 }
 
 function cleanReminder(v: number | null | undefined): number | null {
@@ -400,7 +438,8 @@ async function cleanConfig(db: Tx, input: EventConfig): Promise<EventConfig & { 
     voiceChannelId: type && !type.awardsDkp ? null : input.voiceChannelId || null,
     roleSlots: await cleanRoleSlots(db, input.roleSlots),
     signupCap: cleanCap(input.signupCap),
-    minLevel: cleanMinLevel(input.minLevel),
+    // DKP raids keep a single minimum level; events that award no DKP take a range.
+    ...(type && !type.awardsDkp ? cleanLevelRange(input.minLevel, input.maxLevel) : { minLevel: cleanMinLevel(input.minLevel), maxLevel: null }),
     groupOverrides: overrides,
     imageId: input.imageId,
     reminderMinutes: cleanReminder(input.reminderMinutes),
@@ -418,6 +457,7 @@ function configColumns(c: EventConfig) {
     roleSlots: c.roleSlots,
     signupCap: c.signupCap,
     minLevel: c.minLevel ?? null,
+    maxLevel: c.maxLevel ?? null,
     reminderMinutes: c.reminderMinutes ?? null,
     groupOverrides: c.groupOverrides,
     ...(c.imageId !== undefined ? { imageId: c.imageId } : {}),
@@ -854,9 +894,10 @@ export interface SignupResult {
   characterName: string | null;
   groupName: string | null;
   promoted: string[];
-  /** The character looks under the event's minimum level (the signup still counts). */
-  levelWarning: "low" | "missing" | null;
+  /** The character looks outside the event's levels (the signup still counts). */
+  levelWarning: "low" | "high" | "missing" | null;
   minLevel: number | null;
+  maxLevel: number | null;
   characterLevel: number | null;
 }
 
@@ -931,8 +972,9 @@ export async function setSignup(db: Tx, actor: Actor, guild: GuildLike, eventId:
       characterName: character?.name ?? null,
       groupName,
       promoted: changes.promoted.filter((m) => m !== memberId),
-      levelWarning: character && status !== "declined" ? minLevelWarning(ev, character.level) : null,
+      levelWarning: character && status !== "declined" ? levelWarning(ev, character.level) : null,
       minLevel: ev.minLevel,
+      maxLevel: ev.maxLevel,
       characterLevel: character?.level ?? null,
     };
   });
@@ -1536,6 +1578,7 @@ export type ProjectedOccurrence = {
   mobId: number | null;
   description: string | null;
   minLevel: number | null;
+  maxLevel: number | null;
   signupCap: number | null;
   imageId: number | null;
   testMode: boolean;
@@ -1569,6 +1612,7 @@ export async function projectedOccurrences(db: Tx, from: Date, to: Date, timezon
           mobId: c.mobId ?? null,
           description: c.description ?? null,
           minLevel: c.minLevel ?? null,
+          maxLevel: c.maxLevel ?? null,
           signupCap: c.signupCap ?? null,
           imageId: c.imageId ?? null,
           testMode: latest.testMode,
@@ -1604,6 +1648,7 @@ async function createNextOccurrence(tx: Tx, ev: EventRow, timezone: string): Pro
       roleSlots: c.roleSlots ?? [],
       signupCap: c.signupCap ?? null,
       minLevel: c.minLevel ?? null,
+      maxLevel: c.maxLevel ?? null,
       reminderMinutes: c.reminderMinutes ?? null,
       groupOverrides: c.groupOverrides ?? {},
       imageId: c.imageId ?? null,
