@@ -47,7 +47,7 @@ import {
 const CATS = ["crafting", "gathering", "refining", "utility"] as const;
 
 type Entry = { id: number; name: string; active: boolean; category?: string };
-type KeyEntry = { id: number; name: string; wikiUrl: string; description: string; isRaid: boolean; active: boolean };
+type KeyEntry = { id: number; name: string; wikiUrl: string | null; description: string; isRaid: boolean; active: boolean };
 
 function RetireButton({ action, id, active, kind }: { action: typeof updateEntryAction; id: number; active: boolean; kind?: string }) {
   return (
@@ -132,7 +132,7 @@ function KeyRow({ k }: { k: KeyEntry }) {
           <input type="hidden" name="fields" value="1" />
           <div className="row">
             <input name="name" defaultValue={k.name} aria-label="Key name" required maxLength={60} />
-            <input name="wikiUrl" type="url" defaultValue={k.wikiUrl} aria-label="Wiki link" required className="wiki-url" />
+            <input name="wikiUrl" type="url" defaultValue={k.wikiUrl ?? ""} aria-label="Wiki link (optional)" placeholder="Wiki link (optional)" className="wiki-url" />
             <label className="check">
               <input type="checkbox" name="isRaid" defaultChecked={k.isRaid} /> Raid key
             </label>
@@ -151,7 +151,11 @@ function KeyRow({ k }: { k: KeyEntry }) {
       </td>
       <td className="nowrap">
         {k.isRaid ? <RaidIcon /> : null}{" "}
-        <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={k.description || undefined}>{k.name}</a>
+        {k.wikiUrl ? (
+          <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={k.description || undefined}>{k.name}</a>
+        ) : (
+          <span title={k.description || undefined}>{k.name}</span>
+        )}
       </td>
       <td>
         <RetireButton action={updateKeyEntryAction} id={k.id} active={k.active} />
@@ -170,8 +174,8 @@ function KeysSection({ entries }: { entries: KeyEntry[] }) {
             <input name="name" required maxLength={60} />
           </label>
           <label className="grow">
-            Wiki link
-            <input name="wikiUrl" type="url" required placeholder="https://monstersandmemories.wiki/..." />
+            Wiki link (optional)
+            <input name="wikiUrl" type="url" placeholder="https://monstersandmemories.wiki/..." />
           </label>
           <label className="check">
             <input type="checkbox" name="isRaid" /> Raid key

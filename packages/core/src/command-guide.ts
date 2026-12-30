@@ -153,7 +153,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/character key list",
-        what: "List the guild's keys with their wiki links. Raid keys are marked with crossed swords.",
+        what: "List the guild's keys, linked to their wiki pages where a link is set. Raid keys are marked with crossed swords.",
         example: "/character key list",
         note: "Officers add and edit the key list on the website under Admin > Taxonomy.",
       },

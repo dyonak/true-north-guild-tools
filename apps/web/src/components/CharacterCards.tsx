@@ -135,9 +135,13 @@ export function CharacterCards({
               {c.keys.map((k) => (
                 <li key={k.keyId} className={k.isRaid ? "raid" : undefined}>
                   {k.isRaid ? <RaidIcon /> : null}
-                  <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={k.description || `${k.keyName} on the wiki`}>
-                    {k.keyName}
-                  </a>
+                  {k.wikiUrl ? (
+                    <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={k.description || `${k.keyName} on the wiki`}>
+                      {k.keyName}
+                    </a>
+                  ) : (
+                    <span title={k.description || undefined}>{k.keyName}</span>
+                  )}
                   {canEdit ? (
                     <ActionForm action={removeKeyAction}>
                       <input type="hidden" name="id" value={c.id} />
