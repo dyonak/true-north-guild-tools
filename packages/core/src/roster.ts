@@ -42,10 +42,10 @@ export async function listCatalog(db: Tx, { includeInactive = false } = {}) {
 // Keys catalog
 // ---------------------------------------------------------------------------
 
-/** Trims and checks a wiki link. Only http(s) links are allowed. */
-export function cleanWikiUrl(raw: string | null | undefined): string {
+/** Trims and checks a key's optional wiki link. Blank means no link. Only http(s) links are allowed. */
+export function cleanWikiUrl(raw: string | null | undefined): string | null {
   const v = raw?.trim() ?? "";
-  if (!v) throw new UserError("A key needs a link to its wiki page.");
+  if (!v) return null;
   let url: URL;
   try {
     url = new URL(v);
@@ -76,7 +76,8 @@ function cleanKeyDescription(raw: string | null | undefined): string {
 
 export interface KeyInput {
   name: string;
-  wikiUrl: string;
+  /** Optional; blank or missing means the key has no wiki link. */
+  wikiUrl?: string | null;
   description: string;
   isRaid?: boolean;
 }
@@ -118,7 +119,7 @@ export async function addKeyEntry(db: Tx, actor: Actor, input: KeyInput) {
 export async function updateKeyEntry(db: Tx,
   actor: Actor,
   id: number,
-  patch: { name?: string; wikiUrl?: string; description?: string; isRaid?: boolean; active?: boolean },
+  patch: { name?: string; wikiUrl?: string | null; description?: string; isRaid?: boolean; active?: boolean },
 ) {
   if (!actor.access?.isOfficer) throw new PermissionError("Only officers can change the key list.");
   return db.transaction(async (tx) => {
@@ -747,7 +748,7 @@ export async function searchRoster(db: Tx, f: RosterFilters) {
 
 /** The keys and tradeskills of the listed characters, for the roster's Characters view. */
 export async function rosterCharacterDetails(db: Tx, characterIds: number[]) {
-  const out = new Map<number, { keys: { id: number; name: string; wikiUrl: string; description: string; isRaid: boolean }[]; skills: { id: number; name: string; value: number }[] }>();
+  const out = new Map<number, { keys: { id: number; name: string; wikiUrl: string | null; description: string; isRaid: boolean }[]; skills: { id: number; name: string; value: number }[] }>();
   if (!characterIds.length) return out;
   for (const id of characterIds) out.set(id, { keys: [], skills: [] });
   const [keyRows, skillRows] = await Promise.all([

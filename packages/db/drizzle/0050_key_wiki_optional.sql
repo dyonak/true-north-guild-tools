@@ -1,0 +1,1 @@
+ALTER TABLE "keys" ALTER COLUMN "wiki_url" DROP NOT NULL;

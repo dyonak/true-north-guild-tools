@@ -36,7 +36,7 @@ export interface RosterCharacter {
   memberName: string;
   memberUsername: string;
   memberDeparted: boolean;
-  keys: { id: number; name: string; wikiUrl: string; description: string; isRaid: boolean }[];
+  keys: { id: number; name: string; wikiUrl: string | null; description: string; isRaid: boolean }[];
   skills: { id: number; name: string; value: number }[];
   /** Only sent when the viewer can use gear sets. */
   gearSets?: { id: number | null; name: string; isDefault: boolean; itemCount: number }[];
@@ -314,7 +314,11 @@ export function RosterTable({
                     {c.keys.map((k) => (
                       <li key={k.id} className={k.isRaid ? "raid" : undefined}>
                         {k.isRaid ? <RaidIcon /> : null}
-                        <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={k.description || `${k.name} on the wiki`}>{k.name}</a>
+                        {k.wikiUrl ? (
+                          <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={k.description || `${k.name} on the wiki`}>{k.name}</a>
+                        ) : (
+                          <span title={k.description || undefined}>{k.name}</span>
+                        )}
                       </li>
                     ))}
                   </ul>

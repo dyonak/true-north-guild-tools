@@ -83,7 +83,8 @@ export async function updateKeyEntryAction(_: ActionState, fd: FormData): Promis
     const editing = fd.has("fields");
     await scoped((db) => updateKeyEntry(db, v.actor, id, {
       name: editing ? str(fd, "name") : undefined,
-      wikiUrl: editing ? str(fd, "wikiUrl") : undefined,
+      // Blank clears the link, so send "" rather than "no change".
+      wikiUrl: editing ? (str(fd, "wikiUrl") ?? "") : undefined,
       description: editing ? str(fd, "description") : undefined,
       isRaid: editing ? fd.get("isRaid") === "on" : undefined,
       active: active === undefined ? undefined : active === "1",

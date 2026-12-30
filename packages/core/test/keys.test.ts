@@ -44,14 +44,22 @@ const bob = actorFor(BOB, ["member"], "Bob");
 const officer = actorFor(OFFICER, ["officer"], "Olga");
 
 describe("keys catalog", () => {
-  it("requires a name and a web link, and only officers can change it", async () => {
+  it("requires a name, takes an optional web link, and only officers can change it", async () => {
     expect(cleanWikiUrl("  https://example.com/a b ")).toBe("https://example.com/a%20b");
-    expect(() => cleanWikiUrl("")).toThrow(/wiki page/);
+    expect(cleanWikiUrl("")).toBeNull();
+    expect(cleanWikiUrl("   ")).toBeNull();
+    expect(cleanWikiUrl(undefined)).toBeNull();
     expect(() => cleanWikiUrl("monstersandmemories.wiki/Key")).toThrow(/full web address/);
     expect(() => cleanWikiUrl("javascript:alert(1)")).toThrow(/https/);
 
     await expect(addKeyEntry(db, alice, { name: "Crypt Key", wikiUrl: WIKI, description: "Opens the crypt" })).rejects.toBeInstanceOf(PermissionError);
-    await expect(addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: "", description: "d" })).rejects.toBeInstanceOf(UserError);
+    await expect(addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: "not a link", description: "d" })).rejects.toBeInstanceOf(UserError);
+    // The wiki link is optional: blank or missing saves the key without one, and an edit can add or clear it.
+    const plain = await addKeyEntry(db, officer, { name: "Plain Key", wikiUrl: "", description: "No wiki page yet" });
+    expect(plain.wikiUrl).toBeNull();
+    expect((await addKeyEntry(db, officer, { name: "Other Plain Key", description: "No link given" })).wikiUrl).toBeNull();
+    expect((await updateKeyEntry(db, officer, plain.id, { wikiUrl: WIKI })).wikiUrl).toBe(WIKI);
+    expect((await updateKeyEntry(db, officer, plain.id, { wikiUrl: "" })).wikiUrl).toBeNull();
     await expect(addKeyEntry(db, officer, { name: "Crypt Key", wikiUrl: WIKI, description: "  " })).rejects.toThrow(/description/);
     await expect(addKeyEntry(db, officer, { name: "", wikiUrl: WIKI, description: "Opens the crypt" })).rejects.toThrow(/2 to 60/);
 
@@ -65,8 +73,8 @@ describe("keys catalog", () => {
     expect(edited.description).toBe("Opens the crypt door");
     await expect(updateKeyEntry(db, officer, crypt.id, { name: "Sky Shard" })).rejects.toThrow(/already exists/);
     await updateKeyEntry(db, officer, sky.id, { active: false });
-    expect((await listCatalog(db)).keys.map((k) => k.name)).toEqual(["Crypt Key"]);
-    expect((await listCatalog(db, { includeInactive: true })).keys).toHaveLength(2);
+    expect((await listCatalog(db)).keys.map((k) => k.name)).toEqual(["Crypt Key", "Other Plain Key", "Plain Key"]);
+    expect((await listCatalog(db, { includeInactive: true })).keys).toHaveLength(4);
 
     const actions = (await db.select().from(auditLog)).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["key.added", "key.edited", "key.retired"]));
@@ -88,6 +96,18 @@ describe("keys catalog", () => {
       ["Sky Shard", true, "https://example.com/sky", "Sky raid"],
       ["Crypt Key", false, WIKI, "Opens the crypt"],
     ]);
+
+    // Characters point at the key itself, so a later edit to its name, description or wiki link
+    // (adding one, changing it, or clearing it) shows on every character that already has it.
+    const plain = await addKeyEntry(db, officer, { name: "Vault Key", description: "Opens the vault" });
+    await addCharacterKey(db, alice, c.id, plain.id);
+    const held = async () => (await listMemberCharacters(db, ALICE))[0]!.keys.find((k) => k.keyId === plain.id)!;
+    expect(await held()).toMatchObject({ keyName: "Vault Key", wikiUrl: null, description: "Opens the vault" });
+    await updateKeyEntry(db, officer, plain.id, { name: "Deep Vault Key", wikiUrl: "https://example.com/vault", description: "Opens the deep vault" });
+    expect(await held()).toMatchObject({ keyName: "Deep Vault Key", wikiUrl: "https://example.com/vault", description: "Opens the deep vault" });
+    await updateKeyEntry(db, officer, plain.id, { wikiUrl: "" });
+    expect((await held()).wikiUrl).toBeNull();
+    await removeCharacterKey(db, alice, c.id, plain.id);
 
     await removeCharacterKey(db, officer, c.id, "Sky shard");
     await expect(removeCharacterKey(db, alice, c.id, sky.id)).rejects.toThrow(/doesn't have Sky Shard/);
