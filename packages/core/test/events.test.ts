@@ -30,10 +30,6 @@ import {
   pendingLootNotices,
   lootNoticeDone,
   lootLine,
-  eventMobLoot,
-  matchLootItem,
-  winnerCharacters,
-  lootDeleteOptions,
   requireItemButtons,
   itemWins,
   customRolesOf,
@@ -62,6 +58,7 @@ import {
   eventView,
   listClassGroups,
   nextEventStep,
+  beganMessage,
   controlRaid,
   listTicks,
   claimInterestNudge,
@@ -274,9 +271,10 @@ describe("events", () => {
     expect((await lastTimedChecks(db, [ev.id, other.id])).size).toBe(0);
     await recordTick(db, ev.id, 0, [A], 1);
     const t1 = (await recordTick(db, ev.id, 1, [A], 1))!;
-    const hourOne = new Date("2026-12-29T21:00:00Z");
+    // Later than the On time check just taken, whatever today's date is.
+    const hourOne = new Date(Math.floor(Date.now() / 1000) * 1000 + 3_600_000);
     await db.update(eventTicks).set({ takenAt: hourOne }).where(eq(eventTicks.id, t1.tick.id));
-    await db.insert(eventTicks).values({ guildId: t1.tick.guildId, eventId: ev.id, idx: 100, kind: "kill", takenAt: new Date("2026-12-29T23:30:00Z") });
+    await db.insert(eventTicks).values({ guildId: t1.tick.guildId, eventId: ev.id, idx: 100, kind: "kill", takenAt: new Date(hourOne.getTime() + 150 * 60_000) });
     const last = await lastTimedChecks(db, [ev.id, other.id]);
     expect(last.get(ev.id)).toEqual(hourOne);
     expect(last.has(other.id)).toBe(false);
@@ -436,47 +434,14 @@ describe("events", () => {
     expect((await getEvent(db, ev.id))!.title).toBe("Officer edit");
   });
 
-  it("fills in the Add Item and Delete Item forms", async () => {
-    const [mob] = await db.insert(mobs).values({ name: "Sandlord", loot: [{ name: "Robe of Shifting Sand", url: "https://monstersandmemories.wiki/wiki/Robe_of_Shifting_Sand" }, { name: "robe of shifting sand" }, { name: "Mirage" }] }).returning();
-    const ev = await createEvent(db, officer, guild, input({ mobId: mob!.id }));
-    // The form's item list is what the event's mob drops, without repeats.
-    expect((await eventMobLoot(db, ev))!.items.map((i) => i.name)).toEqual(["Robe of Shifting Sand", "Mirage"]);
-    expect(await eventMobLoot(db, { mobId: null })).toBeNull();
+  it("opens the Add Item and Delete Item buttons only while items can be recorded", async () => {
+    const ev = await createEvent(db, officer, guild, input());
     // Items can't be recorded before the raid starts.
     expect(() => requireItemButtons(guild, a, ev, "add")).toThrow(/once the event has started/);
     await startEvent(db, ev.id, TZ);
     const live = (await getEvent(db, ev.id))!;
     requireItemButtons(guild, a, live, "add");
     expect(() => requireItemButtons(guild, actorFor("300000000000000099", [], "Guest"), live, "add")).toThrow(/applicants and members/);
-
-    // A typed name: exact (any case) is used as is, a part of it brings the closest names, an unknown one is kept.
-    await db.insert(items).values([{ name: "Robe of Shifting Sand" }, { name: "Robe of the Oracle" }, { name: "Mirage" }]);
-    expect(await matchLootItem(db, " robe of shifting sand ")).toEqual({ exact: "Robe of Shifting Sand" });
-    expect(await matchLootItem(db, "robe")).toEqual({ typed: "robe", matches: ["Robe of Shifting Sand", "Robe of the Oracle"] });
-    expect(await matchLootItem(db, "Brand New Thing")).toEqual({ typed: "Brand New Thing", matches: [] });
-    expect(await matchLootItem(db, "https://monstersandmemories.wiki/wiki/Mirage")).toEqual({ exact: "https://monstersandmemories.wiki/wiki/Mirage" });
-
-    // The winner: the character they signed up with, their only character, or a list to pick from.
-    expect(await winnerCharacters(db, ev.id, B)).toEqual({ character: "Bodru" });
-    expect(await winnerCharacters(db, ev.id, A)).toEqual({ choices: [{ name: "Annclr", detail: "Cleric" }, { name: "Annwar", detail: "Fighter" }] });
-    await db.insert(eventSignups).values({ eventId: ev.id, memberId: A, characterId: chars.annWar!, status: "going" });
-    expect(await winnerCharacters(db, ev.id, A)).toEqual({ character: "Annwar" });
-    await expect(winnerCharacters(db, ev.id, OFFICER)).rejects.toThrow(/no characters/);
-
-    // Delete Item lists "Item → Name (DKP)": everything for officers, only their own adds for members.
-    const withPoints = { ...guild, settings: guildSettingsSchema.parse({ ...testSettings, features: { events: "everyone", dkp: "everyone" } }) };
-    const one = await addEventLoot(db, a, withPoints, ev.id, "Mirage", "Annwar", undefined, 25);
-    // Added before DKP opened to everyone, when a cost was optional.
-    const two = await addEventLoot(db, b, guild, ev.id, "Mirage", "Bodru");
-    const three = await addEventLoot(db, b, guild, ev.id, "Mirage", "Bodru");
-    const loot = await listEventLoot(db, ev.id);
-    expect(lootDeleteOptions(loot, officer.access, officer.discordId, live, true)).toEqual([
-      { label: "Mirage → Annwar (25 DKP)", value: String(one.loot.id) },
-      { label: "Mirage → Bodru (no DKP) (1 of 2)", value: String(two.loot.id) },
-      { label: "Mirage → Bodru (no DKP) (2 of 2)", value: String(three.loot.id) },
-    ]);
-    expect(lootDeleteOptions(loot, a.access, a.discordId, live, false)).toEqual([{ label: "Mirage → Annwar", value: String(one.loot.id) }]);
-    expect(lootDeleteOptions(loot, c.access, c.discordId, live, true)).toEqual([]);
   });
 
   it("queues items added on the site for the bot to announce, and only those", async () => {
@@ -792,6 +757,7 @@ describe("event timing", () => {
     panelMessageId: "2",
     threadId: "3",
     reminderSentAt: null,
+    beganNoteAt: new Date("2026-12-20T01:00:05Z"),
     panelDirtyAt: null,
     startAt: new Date("2026-12-20T01:00:00Z"),
     endedAt: null,
@@ -842,6 +808,22 @@ describe("event timing", () => {
     const pop = { ...base, status: "live", batphone: true, todNoteAt: null, closeWarnedAt: null } as typeof base;
     expect(nextEventStep(pop, settings, 1, at("2026-12-20T01:10:00Z"))).toEqual({ kind: "tod_note" });
     expect(nextEventStep({ ...pop, todNoteAt: new Date() }, settings, 1, at("2026-12-20T01:10:00Z"))).toBeNull();
+  });
+
+  it("says once that a raid has begun, right after its first attendance check, and never on no-DKP events", () => {
+    const live = { ...base, status: "live", beganNoteAt: null } as typeof base;
+    expect(nextEventStep({ ...base, beganNoteAt: null } as typeof base, settings, 0, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "start" });
+    expect(nextEventStep(live, settings, 0, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "tick", idx: 0, missed: false });
+    expect(nextEventStep(live, settings, 1, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "began_note" });
+    expect(nextEventStep({ ...live, beganNoteAt: new Date() }, settings, 1, at("2026-12-20T01:00:10Z"))).toBeNull();
+    // A batphone raid is live from the moment it's made.
+    expect(nextEventStep({ ...live, batphone: true, todNoteAt: new Date() }, settings, 1, at("2026-12-20T01:00:10Z"))).toEqual({ kind: "began_note" });
+    expect(nextEventStep({ ...live, awardsDkp: false }, settings, 1, at("2026-12-20T01:00:10Z"))).toBeNull();
+    // Closed before the bot got to it: too late to say it has begun.
+    expect(nextEventStep({ ...live, status: "closed", closeNoticeAt: new Date() }, settings, 1, at("2026-12-21T02:00:00Z"))?.kind).not.toBe("began_note");
+    expect(beganMessage({ threadId: "3", eventUrl: "https://tn.example/schedule/7" })).toBe(
+      "This event has begun! To add items or use other `/event` commands use the thread <#3> or the event's page on the website <https://tn.example/schedule/7>",
+    );
   });
 
   it("uses the event's own reminder time when it has one (0 = none)", () => {

@@ -59,6 +59,7 @@ import {
   releaseInterestNudge,
   myTickIds,
   nextEventStep,
+  beganMessage,
   recordTick,
   reminderMemberIds,
   setEventDiscord,
@@ -89,9 +90,10 @@ import {
   type SignupResult,
   type SignupStatus,
 } from "@tn/core";
+import { guildSiteUrl, platformDb } from "@tn/db";
 import type { BotContext } from "./context";
 import { log } from "./log";
-import { announceSiteItems, handleItemForms, ITEM_ACTIONS, ITEM_ID } from "./event-items";
+import { announceSiteItems, handleItemButtons, ITEM_ACTIONS, ITEM_ID } from "./event-items";
 import { sendAttendanceReviews } from "./attendance-review";
 
 /** The My attendance button's id: also under the attendance overview DM, where it works the same. */
@@ -166,7 +168,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
   if (!dkp) {
     if (ev.status === "live") lines.push(`**Active** · this channel is removed <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   } else if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
-  else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with **Add Item** below, or \`/event item add\` in the discussion thread.`);
+  else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/event item add\` in the discussion thread: **Add Item** below shows how.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
   const next = dkp ? nextCheck(ev, timedTickCount(view.ticks, ev), now) : null;
   if (next && ev.checksPausedAt) lines.push(`⏸️ Paused <t:${unix(ev.checksPausedAt)}:R>. ${next.label} attendance is taken ${untilCheck(next.at, now)} after the raid resumes.`);
@@ -236,7 +238,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
     new ButtonBuilder().setCustomId(ID.kill(ev.id)).setLabel("Add Kill").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(ID.noKill(ev.id)).setLabel("Add No-Kill").setStyle(ButtonStyle.Secondary),
   );
-  // Items can be recorded while the raid is live, on every raid type: a form each, so they work where people can't send messages.
+  // Items can be recorded while the raid is live, on every raid type. Each button explains its /event item command and links the thread to type it in.
   const itemRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(ITEM_ID.add(ev.id)).setLabel("Add Item").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(ITEM_ID.remove(ev.id)).setLabel("Delete Item").setStyle(ButtonStyle.Danger).setDisabled(!view.loot.length),
@@ -469,6 +471,7 @@ export class EventRunner {
       else if (step.kind === "close_notice") await this.closeNotice(ev);
       else if (step.kind === "no_show_ping") await this.pingNoShows(ev);
       else if (step.kind === "tod_note") await this.todNote(ev);
+      else if (step.kind === "began_note") await this.beganNote(ev);
       else if (step.kind === "raid_conflict") await this.raidConflict(ev);
       const next = await this.ctx.run((db) => getEvent(db, ev.id));
       if (!next) return;
@@ -688,6 +691,15 @@ export class EventRunner {
     // Only mobs with a respawn time take a time of death.
     if (view?.mobTimed) await post(channel, todInstructions(view.mobName ?? ev.title), [], messageNonce("d", ev.id));
     await this.ctx.run((db) => markEventNotice(db, ev.id, "todNote"));
+  }
+
+  /** The raid has started: say so once in its channel, with links to its thread and its page on the site. */
+  private async beganNote(ev: EventRow) {
+    const channel = await this.channelOf(ev);
+    // guild_domains is a platform table (no row-level security), so read it on the platform connection.
+    const site = (await guildSiteUrl(platformDb(), this.ctx.guild, this.ctx.config)).replace(/\/$/, "");
+    await post(channel, beganMessage({ threadId: ev.threadId, eventUrl: `${site}/schedule/${ev.id}` }), [], messageNonce("b", ev.id));
+    await this.ctx.run((db) => markEventNotice(db, ev.id, "beganNote"));
   }
 
   /** Once closed (by hand or on its own): items lock, attendance stays editable. A mob event with no time of death takes the close time. */
@@ -936,7 +948,7 @@ export async function handleEventInteraction(ctx: BotContext, runner: EventRunne
     if (fresh && runner) await runner.refreshPanel(fresh).catch((e) => log.error("panel refresh failed", e));
   };
 
-  if (ITEM_ACTIONS.has(action ?? "")) return handleItemForms(ctx, actor, ev, interaction, action!, extra, redraw);
+  if (ITEM_ACTIONS.has(action ?? "")) return handleItemButtons(ctx, actor, ev, interaction, action!);
   // Everything below is a button or a pick list.
   if (interaction.isModalSubmit()) return;
 
