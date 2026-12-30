@@ -1,272 +1,379 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { groupRoster } from "@/lib/roster-groups";
+import { useMemo, useState } from "react";
+import { RaidIcon } from "@/components/RaidIcon";
+import { searchCharacters, searchMembers, sortBy, type RosterView } from "@/lib/roster-views";
 
-export interface RosterRow {
+export interface RosterMember {
+  id: string;
+  name: string;
+  username: string;
+  departed: boolean;
+  /** Applicant, Member, Recruiter, Officer, Guild Leader, Guild Admin; null when they hold no guild role. */
+  role: string | null;
+  /** Higher = more senior, for sorting the Role column. */
+  roleRank: number;
+  /** Their characters' names, so a search for an alt finds its member. */
+  characterNames: string[];
+  /** Only sent when the viewer can see DKP. */
+  dkp?: number;
+  /** 30-day attendance percent (null when no events were held) and events attended. */
+  attendance?: number | null;
+  attended?: number;
+  lastPurchase?: { name: string; href: string | null; external: boolean; cost: number | null; date: string; at: number } | null;
+}
+
+export interface RosterCharacter {
   id: number;
   name: string;
+  /** Only set when someone other than the current player owned it first. */
+  originalOwner: string | null;
   level: number | null;
-  className: string | null;
   raceName: string | null;
-  skillValue: number | null;
+  className: string | null;
   memberId: string;
   memberName: string;
   memberUsername: string;
   memberDeparted: boolean;
-  /** Only set when someone other than the current player owned it first. */
-  originalOwner: string | null;
-  /** Points: this character's balance, and its member's total (null when points aren't shown). */
-  dkp?: number | null;
-  memberDkp?: number | null;
-  /** What the DKP column shows and sorts by: the member's total (pooled) or the character's own. */
-  dkpShown?: number | null;
-  /** The member's 30-day attendance: percent (null when no events were held) and events attended. Pooled only. */
-  attendance?: number | null;
-  attended?: number;
+  keys: { id: number; name: string; wikiUrl: string; description: string; isRaid: boolean }[];
+  skills: { id: number; name: string; value: number }[];
+  /** Only sent when the viewer can use gear sets. */
+  gearSets?: { id: number | null; name: string; isDefault: boolean; itemCount: number }[];
 }
 
-type Key = "memberName" | "name" | "level" | "className" | "raceName" | "skillValue" | "dkpShown" | "attendance";
+type MemberKey = "name" | "dkp" | "attendance" | "role" | "lastPurchase";
+type CharKey = "name" | "level" | "race" | "class" | "keys" | "skills" | "gear";
+type Sort<K> = { key: K; dir: 1 | -1 } | null;
 
-const NUMERIC = new Set<Key>(["level", "skillValue", "dkpShown", "attendance"]);
+const MEMBER_VALUE: Record<MemberKey, (m: RosterMember) => string | number | null | undefined> = {
+  name: (m) => m.name,
+  dkp: (m) => m.dkp ?? 0,
+  attendance: (m) => m.attendance,
+  role: (m) => (m.role ? m.roleRank : null),
+  lastPurchase: (m) => m.lastPurchase?.at,
+};
+/** Columns that start highest first on the first click. */
+const MEMBER_DESC = new Set<MemberKey>(["dkp", "attendance", "role", "lastPurchase"]);
+const CHAR_DESC = new Set<CharKey>(["level", "keys", "skills", "gear"]);
 
 /** Quotes a CSV cell when needed, and defuses values a spreadsheet would run as a formula. */
-function csvCell(v: string | number | null): string {
-  if (v === null) return "";
+function csvCell(v: string | number | null | undefined): string {
+  if (v == null) return "";
   let t = String(v);
   if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
   return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 }
 
-const EXPAND_ALL_KEY = "roster.expandAll";
+function download(name: string, header: string[], lines: (string | number | null | undefined)[][]) {
+  const text = [header, ...lines].map((l) => l.map(csvCell).join(",")).join("\r\n");
+  // BOM so Excel reads accented names correctly.
+  const blob = new Blob(["\uFEFF" + text + "\r\n"], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `true-north-${name}-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(a.href);
+}
 
 /**
- * Roster table: one row per member (their highest-level character), which
- * opens to list every character. The search box filters it as you type and
- * opens a member when it matches an alt; column headers sort it (click again
- * to reverse); Export CSV downloads every character in the shown groups.
- * With pooled points the collapsed row is the member (points and attendance)
- * and the character columns appear only while some member is open.
- * The search box belongs to the filter form (by id), so pressing Filter keeps it.
+ * The roster as two tables behind a Members | Characters button set: one row
+ * per member, or one row per character. The search box filters the table in
+ * view as you type (a member also matches by a character's name); column
+ * headers sort it (click again to reverse); Export CSV downloads the rows
+ * shown. The search box and the view belong to the filter form (by id), so
+ * pressing Filter keeps them.
  */
 export function RosterTable({
-  rows,
-  skillName,
+  members,
+  characters,
+  initialView,
+  showDkp = false,
+  attendanceEvents = 0,
+  skillId,
   initialQuery = "",
   formId,
   truncated = false,
-  dkpMode = null,
-  attendanceEvents = 0,
-  filtered = false,
 }: {
-  /** Show the DKP column: pooled = one line per member with their total; character = each character's own. */
-  dkpMode?: "pooled" | "character" | null;
+  members: RosterMember[];
+  characters: RosterCharacter[];
+  initialView: RosterView;
+  /** Show the DKP, 30 Day RA% and Last Purchase columns. */
+  showDkp?: boolean;
   /** How many events the attendance percentages are out of. */
   attendanceEvents?: number;
-  /** True when the page is filtered by something about the characters. */
-  filtered?: boolean;
-  rows: RosterRow[];
-  skillName?: string;
+  /** The tradeskill the page is filtered by: it leads each character's list, and Tradeskills sorts by it. */
+  skillId?: number;
   initialQuery?: string;
   formId?: string;
   truncated?: boolean;
 }) {
-  const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 } | null>(null);
+  const [view, setView] = useState<RosterView>(initialView);
+  // Picked by hand: then Filter keeps the view instead of choosing one.
+  const [picked, setPicked] = useState(false);
   const [query, setQuery] = useState(initialQuery);
-  const [expandAll, setExpandAll] = useState(false);
-  // Members opened or closed by hand, as exceptions to the Expand All switch.
-  const [flipped, setFlipped] = useState<Set<string>>(new Set());
+  const [memberSort, setMemberSort] = useState<Sort<MemberKey>>(null);
+  const [charSort, setCharSort] = useState<Sort<CharKey>>(null);
+  const showGear = characters.some((c) => c.gearSets);
 
-  const pooled = dkpMode === "pooled";
-  // A character filter opens every member line, so the matches are in view.
-  const openForFilter = pooled && filtered;
-
-  useEffect(() => {
-    setExpandAll(openForFilter || localStorage.getItem(EXPAND_ALL_KEY) === "1");
-    setFlipped(new Set());
-  }, [openForFilter]);
-
-  function onExpandAll(on: boolean) {
-    setExpandAll(on);
-    setFlipped(new Set());
-    localStorage.setItem(EXPAND_ALL_KEY, on ? "1" : "0");
+  function replaceParam(name: string, value: string) {
+    // Keep the address in step so a refresh or shared link shows the same list.
+    const url = new URL(window.location.href);
+    if (value) url.searchParams.set(name, value);
+    else url.searchParams.delete(name);
+    window.history.replaceState(null, "", url);
   }
 
-  function toggle(memberId: string) {
-    setFlipped((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(memberId)) next.add(memberId);
-      return next;
-    });
+  function onView(v: RosterView) {
+    setView(v);
+    setPicked(true);
+    replaceParam("view", v);
   }
 
   function onSearch(value: string) {
     setQuery(value);
-    // Keep the address in step so a refresh or shared link shows the same list.
-    const url = new URL(window.location.href);
-    if (value.trim()) url.searchParams.set("q", value);
-    else url.searchParams.delete("q");
-    window.history.replaceState(null, "", url);
+    replaceParam("q", value.trim() ? value : "");
   }
 
-  const sorted = useMemo(() => {
-    if (!sort) return rows;
-    const { key, dir } = sort;
-    return [...rows].sort((a, b) => {
-      const x = a[key];
-      const y = b[key];
-      // Blanks always go last, whichever way the column is sorted.
-      if (x == null && y == null) return 0;
-      if (x == null) return 1;
-      if (y == null) return -1;
-      const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { sensitivity: "base" });
-      return c * dir || a.name.localeCompare(b.name);
-    });
-  }, [rows, sort]);
+  const charValue = useMemo<Record<CharKey, (c: RosterCharacter) => string | number | null | undefined>>(
+    () => ({
+      name: (c) => c.name,
+      level: (c) => c.level,
+      race: (c) => c.raceName,
+      class: (c) => c.className,
+      keys: (c) => c.keys.length || null,
+      skills: (c) => (skillId ? c.skills.find((s) => s.id === skillId)?.value : c.skills.length || null),
+      gear: (c) => c.gearSets?.filter((g) => g.itemCount > 0).length || null,
+    }),
+    [skillId],
+  );
 
-  const groups = useMemo(
-    () => groupRoster(sorted, query, (id) => expandAll !== flipped.has(id), pooled),
-    [sorted, query, expandAll, flipped, pooled],
-  );
-  const anyOpen = groups.some((g) => g.open);
-  const q = query.trim().toLowerCase();
-  // What a search matched, for the count and the CSV: every character of a
-  // member matched by player name, else the matching characters.
-  const matched = useMemo(
-    () =>
-      groups.flatMap((g) =>
-        !q || [g.lead.memberName, g.lead.memberUsername].some((v) => v.toLowerCase().includes(q))
-          ? g.chars
-          : g.chars.filter((r) => r.name.toLowerCase().includes(q)),
-      ),
-    [groups, q],
-  );
+  const shownMembers = useMemo(() => {
+    const found = searchMembers(members, query);
+    return memberSort ? sortBy(found, MEMBER_VALUE[memberSort.key], memberSort.dir) : found;
+  }, [members, query, memberSort]);
+
+  const shownChars = useMemo(() => {
+    const found = searchCharacters(characters, query);
+    return charSort ? sortBy(found, charValue[charSort.key], charSort.dir) : found;
+  }, [characters, query, charSort, charValue]);
 
   function exportCsv() {
-    const header = ["Player", "Discord handle", "Character", "Original owner", "Level", "Class", "Race"];
-    if (skillName) header.push(skillName);
-    if (dkpMode) header.push("Character DKP", "Member DKP");
-    if (pooled) header.push("30 Day RA %");
-    header.push("Departed");
-    const lines = [header.map(csvCell).join(",")];
-    for (const r of matched) {
-      const cells: (string | number | null)[] = [r.memberName, r.memberUsername, r.name, r.originalOwner, r.level, r.className, r.raceName];
-      if (skillName) cells.push(r.skillValue);
-      if (dkpMode) cells.push(r.dkp ?? 0, r.memberDkp ?? 0);
-      if (pooled) cells.push(r.attendance ?? null);
-      cells.push(r.memberDeparted ? "yes" : "");
-      lines.push(cells.map(csvCell).join(","));
+    if (view === "members") {
+      const header = ["Discord name", "Discord handle"];
+      if (showDkp) header.push("DKP", "30 Day RA %");
+      header.push("Role");
+      if (showDkp) header.push("Last purchase", "Last purchase DKP", "Last purchase date");
+      header.push("Characters", "Departed");
+      download(
+        "members",
+        header,
+        shownMembers.map((m) => [
+          m.name,
+          m.username,
+          ...(showDkp ? [m.dkp ?? 0, m.attendance] : []),
+          m.role,
+          ...(showDkp ? [m.lastPurchase?.name, m.lastPurchase?.cost, m.lastPurchase?.date] : []),
+          m.characterNames.join(", "),
+          m.departed ? "yes" : "",
+        ]),
+      );
+      return;
     }
-    // BOM so Excel reads accented names correctly.
-    const blob = new Blob(["\uFEFF" + lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `true-north-roster-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(a.href);
-  }
-
-  function Th({ k, className, title, children }: { k: Key; className?: string; title?: string; children: React.ReactNode }) {
-    const active = sort?.key === k;
-    return (
-      <th className={className} title={title} aria-sort={active ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}>
-        <button
-          type="button"
-          className="sort"
-          onClick={() => setSort(active ? { key: k, dir: sort!.dir === 1 ? -1 : 1 } : { key: k, dir: NUMERIC.has(k) ? -1 : 1 })}
-        >
-          {children}
-          <span className="arrow">{active ? (sort!.dir === 1 ? "▲" : "▼") : "↕"}</span>
-        </button>
-      </th>
+    const header = ["Name", "Original owner", "Level", "Race", "Class", "Keys", "Tradeskills"];
+    if (showGear) header.push("Gear sets");
+    header.push("Player", "Discord handle", "Departed");
+    download(
+      "characters",
+      header,
+      shownChars.map((c) => [
+        c.name,
+        c.originalOwner,
+        c.level,
+        c.raceName,
+        c.className,
+        c.keys.map((k) => k.name).join(", "),
+        c.skills.map((s) => `${s.name} ${s.value}`).join(", "),
+        ...(showGear ? [(c.gearSets ?? []).filter((g) => g.itemCount > 0).map((g) => g.name).join(", ")] : []),
+        c.memberName,
+        c.memberUsername,
+        c.memberDeparted ? "yes" : "",
+      ]),
     );
   }
 
-  const characterHeads = (
-    <>
-      <Th k="name">Character</Th>
-      <Th k="level">Level</Th>
-      <Th k="className">Class</Th>
-      <Th k="raceName">Race</Th>
-      {skillName ? <Th k="skillValue">{skillName}</Th> : null}
-    </>
-  );
-  const characterCells = (r: RosterRow) => (
-    <>
-      <td>
-        {r.name}
-        {r.originalOwner ? <span className="muted small"> · orig. {r.originalOwner}</span> : null}
-      </td>
-      <td>{r.level ?? "—"}</td>
-      <td>{r.className ?? "—"}</td>
-      <td>{r.raceName ?? "—"}</td>
-      {skillName ? <td>{r.skillValue ?? "—"}</td> : null}
-    </>
-  );
+  function head<K extends string>(sort: Sort<K>, set: (s: Sort<K>) => void, desc: Set<K>) {
+    return function Th({ k, className, title, children }: { k: K; className?: string; title?: string; children: React.ReactNode }) {
+      const active = sort?.key === k;
+      return (
+        <th className={className} title={title} aria-sort={active ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}>
+          <button type="button" className="sort" onClick={() => set(active ? { key: k, dir: sort!.dir === 1 ? -1 : 1 } : { key: k, dir: desc.has(k) ? -1 : 1 })}>
+            {children}
+            <span className="arrow">{active ? (sort!.dir === 1 ? "▲" : "▼") : "↕"}</span>
+          </button>
+        </th>
+      );
+    };
+  }
+  const MTh = head(memberSort, setMemberSort, MEMBER_DESC);
+  const CTh = head(charSort, setCharSort, CHAR_DESC);
 
-  /** One line per member, with their characters on lines of their own below it. */
   const memberTable = (
-    <table className="member-lines">
+    <table className="roster-members">
       <thead>
         <tr>
-          <Th k="memberName" className="ml-player">Player</Th>
-          <Th k="dkpShown" className="ml-num">DKP</Th>
-          <Th k="attendance" className="ml-num" title={`Share of the guild's ${attendanceEvents} event${attendanceEvents === 1 ? "" : "s"} in the last 30 days that they attended`}>
-            30 Day RA %
-          </Th>
-          {anyOpen ? characterHeads : <td />}
+          <MTh k="name">Discord Name</MTh>
+          {showDkp ? (
+            <>
+              <MTh k="dkp" className="num">DKP</MTh>
+              <MTh k="attendance" className="num" title={`Share of the guild's ${attendanceEvents} event${attendanceEvents === 1 ? "" : "s"} in the last 30 days that they attended`}>
+                30 Day RA%
+              </MTh>
+            </>
+          ) : null}
+          <MTh k="role">Role</MTh>
+          {showDkp ? <MTh k="lastPurchase">Last Purchase</MTh> : null}
         </tr>
       </thead>
       <tbody>
-        {groups.map((g) => {
-          const m = g.lead;
-          const full = g.shown.length === g.chars.length;
-          return (
-            <Fragment key={g.memberId}>
-              <tr className={`group-head expandable${g.open ? " open" : ""}`} onClick={() => toggle(g.memberId)}>
-                <td>
-                  <button
-                    type="button"
-                    className="expander"
-                    aria-expanded={full}
-                    aria-label={`${full ? "Hide" : "Show all"} ${m.memberName}'s characters`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggle(g.memberId);
-                    }}
-                  >
-                    {full ? "▾" : "▸"}
-                  </button>
-                  <Link href={`/members/${m.memberId}`} onClick={(e) => e.stopPropagation()}>
-                    {m.memberName}
-                  </Link>
-                  {m.memberDeparted ? <span className="badge departed">departed</span> : null}
-                </td>
-                <td className={`dkp-amount${(m.memberDkp ?? 0) < 0 ? " dkp-neg" : ""}`}>{m.memberDkp ?? 0}</td>
+        {shownMembers.map((m) => (
+          <tr key={m.id}>
+            <td>
+              <Link href={`/members/${m.id}`}>{m.name}</Link>
+              {m.departed ? <span className="badge departed">departed</span> : null}
+            </td>
+            {showDkp ? (
+              <>
+                <td className={`dkp-amount${(m.dkp ?? 0) < 0 ? " dkp-neg" : ""}`}>{m.dkp ?? 0}</td>
                 <td className="dkp-amount" title={m.attendance == null ? "No events in the last 30 days" : `${m.attended ?? 0} of ${attendanceEvents} events`}>
                   {m.attendance == null ? "—" : `${m.attendance}%`}
                 </td>
-                <td colSpan={anyOpen ? (skillName ? 5 : 4) : 1} />
-              </tr>
-              {g.shown.map((r) => (
-                <tr key={r.id} className="group-alt">
-                  <td colSpan={3} />
-                  {characterCells(r)}
-                </tr>
-              ))}
-            </Fragment>
+              </>
+            ) : null}
+            <td>{m.role ?? <span className="muted">—</span>}</td>
+            {showDkp ? (
+              <td>
+                {m.lastPurchase ? (
+                  <>
+                    {m.lastPurchase.href ? (
+                      m.lastPurchase.external ? (
+                        <a href={m.lastPurchase.href} target="_blank" rel="noopener noreferrer">{m.lastPurchase.name}</a>
+                      ) : (
+                        <Link href={m.lastPurchase.href}>{m.lastPurchase.name}</Link>
+                      )
+                    ) : (
+                      m.lastPurchase.name
+                    )}
+                    <span className="muted small">
+                      {" "}· {m.lastPurchase.cost !== null ? `${m.lastPurchase.cost} DKP · ` : ""}
+                      {m.lastPurchase.date}
+                    </span>
+                  </>
+                ) : (
+                  <span className="muted">—</span>
+                )}
+              </td>
+            ) : null}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  const characterTable = (
+    <table className="roster-characters">
+      <thead>
+        <tr>
+          <CTh k="name">Name</CTh>
+          <CTh k="level">Level</CTh>
+          <CTh k="race">Race</CTh>
+          <CTh k="class">Class</CTh>
+          <CTh k="keys">Keys</CTh>
+          <CTh k="skills">Tradeskills</CTh>
+          {showGear ? <CTh k="gear">Gear Sets</CTh> : null}
+        </tr>
+      </thead>
+      <tbody>
+        {shownChars.map((c) => {
+          const skills = skillId ? [...c.skills.filter((s) => s.id === skillId), ...c.skills.filter((s) => s.id !== skillId)] : c.skills;
+          return (
+            <tr key={c.id}>
+              <td>
+                <Link href={`/members/${c.memberId}`} title={`Played by ${c.memberName}`}>{c.name}</Link>
+                {c.memberDeparted ? <span className="badge departed">departed</span> : null}
+                {c.originalOwner ? <span className="muted small"> · orig. {c.originalOwner}</span> : null}
+              </td>
+              <td>{c.level ?? "—"}</td>
+              <td>{c.raceName ?? "—"}</td>
+              <td>{c.className ?? "—"}</td>
+              <td>
+                {c.keys.length ? (
+                  <ul className="skills">
+                    {c.keys.map((k) => (
+                      <li key={k.id} className={k.isRaid ? "raid" : undefined}>
+                        {k.isRaid ? <RaidIcon /> : null}
+                        <a href={k.wikiUrl} target="_blank" rel="noopener noreferrer" title={k.description || `${k.name} on the wiki`}>{k.name}</a>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="muted">—</span>
+                )}
+              </td>
+              <td>
+                {skills.length ? (
+                  <ul className="skills">
+                    {skills.map((s) => (
+                      <li key={s.id} className={s.id === skillId ? "current" : undefined}>
+                        {s.name} <strong>{s.value}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="muted">—</span>
+                )}
+              </td>
+              {showGear ? (
+                <td>
+                  <ul className="skills gear-tags">
+                    {(c.gearSets ?? []).map((g) => {
+                      const empty = g.itemCount === 0;
+                      return (
+                        <li key={g.id ?? "default"} className={empty ? "empty" : undefined}>
+                          <Link
+                            href={g.isDefault || g.id === null ? `/gear/${c.id}` : `/gear/${c.id}?set=${g.id}`}
+                            title={empty ? `${g.name}: nothing in it yet` : `${g.name}: ${g.itemCount} item${g.itemCount === 1 ? "" : "s"}`}
+                          >
+                            {g.name}
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </td>
+              ) : null}
+            </tr>
           );
         })}
       </tbody>
     </table>
   );
 
+  const isMembers = view === "members";
+  const shown = isMembers ? shownMembers.length : shownChars.length;
+  const total = isMembers ? members.length : characters.length;
+  const noun = isMembers ? "member" : "character";
+
   return (
     <>
       <div className="table-tools">
+        <div className="button-set" role="group" aria-label="Roster view">
+          <button type="button" aria-pressed={isMembers} onClick={() => onView("members")}>Members</button>
+          <button type="button" aria-pressed={!isMembers} onClick={() => onView("characters")}>Characters</button>
+        </div>
+        {picked ? <input type="hidden" name="view" form={formId} value={view} /> : null}
         <label>
           Search
           <input
@@ -275,95 +382,23 @@ export function RosterTable({
             form={formId}
             value={query}
             onChange={(e) => onSearch(e.target.value)}
-            placeholder="Character or player"
+            placeholder={isMembers ? "Member or character" : "Character or player"}
             autoComplete="off"
           />
         </label>
         <span className="muted small" aria-live="polite">
-          {groups.length} player{groups.length === 1 ? "" : "s"} ·{" "}
-          {matched.length === rows.length ? rows.length : `${matched.length} of ${rows.length}`} character
-          {rows.length === 1 ? "" : "s"}
-          {truncated ? " (first 1000 loaded)" : ""}
+          {shown === total ? total : `${shown} of ${total}`} {noun}
+          {total === 1 ? "" : "s"}
+          {truncated && !isMembers ? " (first 1000 loaded)" : ""}
         </span>
         <span className="spacer" />
-        <label className="switch">
-          <input type="checkbox" role="switch" checked={expandAll} onChange={(e) => onExpandAll(e.target.checked)} />
-          <span className="track" aria-hidden="true" />
-          Expand All Characters
-        </label>
-        <button type="button" className="secondary small" onClick={exportCsv} disabled={!matched.length}>
+        <button type="button" className="secondary small" onClick={exportCsv} disabled={!shown}>
           Export CSV
         </button>
       </div>
       <div className="panel" style={{ padding: 0, overflowX: "auto" }}>
-    {pooled ? memberTable : <table>
-      <thead>
-        <tr>
-          <Th k="memberName">Player</Th>
-          {characterHeads}
-          {dkpMode ? <Th k="dkpShown">DKP</Th> : null}
-        </tr>
-      </thead>
-      <tbody>
-        {groups.map((g) => {
-          const more = g.chars.length - 1;
-          const hidden = g.chars.length - g.shown.length;
-          const full = hidden === 0;
-          return (
-            <Fragment key={g.memberId}>
-              {g.shown.map((r, i) => {
-                const head = i === 0;
-                const canToggle = head && more > 0;
-                return (
-                  <tr
-                    key={r.id}
-                    className={`${head ? "group-head" : "group-alt"}${canToggle ? " expandable" : ""}${g.open ? " open" : ""}`}
-                    onClick={canToggle ? () => toggle(g.memberId) : undefined}
-                  >
-                    <td>
-                      {head ? (
-                        <>
-                          {canToggle ? (
-                            <button
-                              type="button"
-                              className="expander"
-                              aria-expanded={full}
-                              aria-label={`${full ? "Hide" : "Show all"} ${r.memberName}'s characters`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggle(g.memberId);
-                              }}
-                            >
-                              {full ? "▾" : "▸"}
-                            </button>
-                          ) : (
-                            <span className="expander-gap" />
-                          )}
-                          <Link href={`/members/${r.memberId}`} onClick={(e) => e.stopPropagation()}>
-                            {r.memberName}
-                          </Link>
-                          {r.memberDeparted ? <span className="badge departed">departed</span> : null}
-                          {hidden > 0 ? (
-                            <span className="badge" title={`${hidden} more character${hidden === 1 ? "" : "s"}`}>+{hidden}</span>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </td>
-                    {characterCells(r)}
-                    {dkpMode ? (
-                      <td className={`dkp-amount${(r.dkpShown ?? 0) < 0 ? " dkp-neg" : ""}`}>
-                        {r.dkpShown ?? 0}
-                      </td>
-                    ) : null}
-                  </tr>
-                );
-              })}
-            </Fragment>
-          );
-        })}
-      </tbody>
-    </table>}
-        {!groups.length ? <p className="muted center" style={{ padding: "2rem 1rem" }}>No characters match.</p> : null}
+        {isMembers ? memberTable : characterTable}
+        {!shown ? <p className="muted center" style={{ padding: "2rem 1rem" }}>No {noun}s match.</p> : null}
       </div>
     </>
   );
