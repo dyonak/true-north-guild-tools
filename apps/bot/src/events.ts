@@ -40,7 +40,7 @@ import {
   eventView,
   featureEnabled,
   getEvent,
-  channelName,
+  liveChannelName,
   channelOrderMoves,
   listTicks,
   timedTickCount,
@@ -291,8 +291,13 @@ async function post(channel: GuildTextBasedChannel | null, content: string, user
 /** Marker in an event channel's topic, so a channel made just before a restart is found again instead of made twice. */
 export const channelMarker = (eventId: number) => `tn-event:${eventId}`;
 
-/** Wait this long before renaming the same channel again, or repeating the same re-sort. */
-const RENAME_GAP_MS = 10 * 60_000;
+/**
+ * Discord allows two renames of one channel per ten minutes. The bot keeps to that itself (with a little slack), because
+ * a third rename would otherwise wait in line for minutes and hold up the whole pass.
+ */
+const RENAME_WINDOW_MS = 10 * 60_000 + 30_000;
+const RENAMES_PER_WINDOW = 2;
+/** Wait this long before repeating the same re-sort. */
 const RESORT_GAP_MS = 10 * 60_000;
 
 export class EventRunner {
@@ -342,7 +347,7 @@ export class EventRunner {
   }
 
   /** What was last asked of Discord for each channel or category, so a request that didn't take isn't repeated every pass. */
-  private renamed = new Map<string, { name: string; at: number }>();
+  private renamed = new Map<string, { name: string; at: number[] }>();
   private sorted = new Map<string, { plan: string; at: number }>();
 
   /**
@@ -363,12 +368,13 @@ export class EventRunner {
         list.push({ id: channel.id, position: channel.rawPosition, startAt: ev.startAt, eventId: ev.id });
         byCategory.set(channel.parentId, list);
       }
-      // The date or title changed: rename. Discord allows two renames per channel per ten minutes, so ask at most once per
-      // name, and not again within that time.
-      const name = channelName(ev, this.ctx.guild.timezone);
+      // The date, title or running state (🟢 active, 🟡 paused) changed: rename. Ask at most once per name, and no more
+      // often than Discord allows; a change that has to wait is picked up by a later pass, with the state as it is then.
+      const name = liveChannelName(ev, this.ctx.guild.timezone);
       const last = this.renamed.get(channel.id);
-      if (channel.name !== name && last?.name !== name && (!last || now - last.at > RENAME_GAP_MS)) {
-        this.renamed.set(channel.id, { name, at: now });
+      const recent = (last?.at ?? []).filter((t) => now - t < RENAME_WINDOW_MS);
+      if (channel.name !== name && last?.name !== name && recent.length < RENAMES_PER_WINDOW) {
+        this.renamed.set(channel.id, { name, at: [...recent, now] });
         await channel.setName(name, `Event ${ev.id} changed`).catch((err) => log.warn(`[${this.ctx.guild.slug}] event ${ev.id}: couldn't rename its channel: ${(err as Error).message}`));
       }
     }
@@ -547,7 +553,7 @@ export class EventRunner {
       return existing;
     }
     const channel = await guild.channels.create({
-      name: channelName(ev, this.ctx.guild.timezone),
+      name: liveChannelName(ev, this.ctx.guild.timezone),
       type: ChannelType.GuildText,
       parent,
       topic: `${signupsOpen(ev) ? "Sign up with the buttons in the pinned message before the event starts." : "Event details are in the pinned message."} (${marker})`,

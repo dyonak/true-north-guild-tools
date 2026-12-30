@@ -1,9 +1,9 @@
-import { channelName, createEvent, setEventDiscord, type Actor } from "@tn/core";
+import { channelName, channelStatusMark, createEvent, liveChannelName, setEventDiscord, type Actor } from "@tn/core";
 import { guildSettingsSchema } from "@tn/config";
 import { events, members, type Db } from "@tn/db";
 import { ChannelType } from "discord.js";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actorFor, setupDb, teardownDb, testSettings } from "../../../packages/core/test/helpers";
 import type { BotContext } from "../src/context";
 import { EventRunner } from "../src/events";
@@ -74,6 +74,7 @@ beforeEach(async () => {
   sorts = [];
   cache = new Map();
 });
+afterEach(() => vi.restoreAllMocks());
 afterAll(teardownDb);
 
 describe("event channels in date order", () => {
@@ -104,5 +105,56 @@ describe("event channels in date order", () => {
     await r.tick();
     expect(renames).toHaveLength(1);
     expect(sorts).toHaveLength(2);
+  });
+
+  it("marks a running raid's channel 🟢, a paused one 🟡, and clears the mark when it's stopped, within Discord's two renames per ten minutes", async () => {
+    const ev = await eventWithChannel("Sunday Raid", new Date(Date.now() + 3 * DAY), "700000000000000010", 4);
+    const plain = channelName(ev, TZ);
+    const id = "700000000000000010";
+    const r = runner() as unknown as { tidyChannels(): Promise<void> };
+    const t0 = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    const at = (min: number) => clock.mockReturnValue(t0 + min * 60_000);
+    const set = (v: Partial<typeof events.$inferInsert>) => db.update(events).set(v).where(eq(events.id, ev.id));
+
+    // Not started: no mark.
+    await r.tidyChannels();
+    expect(renames).toEqual([]);
+
+    // Started, then paused a minute later: both renames go through.
+    await set({ status: "live" });
+    await r.tidyChannels();
+    at(1);
+    await set({ checksPausedAt: new Date() });
+    await r.tidyChannels();
+    expect(renames).toEqual([
+      [id, `🟢${plain}`],
+      [id, `🟡${plain}`],
+    ]);
+
+    // Resumed two minutes in: Discord wouldn't take a third rename yet, so the bot doesn't ask.
+    at(2);
+    await set({ checksPausedAt: null });
+    await r.tidyChannels();
+    at(9);
+    await r.tidyChannels();
+    expect(renames).toHaveLength(2);
+
+    // Stopped while waiting: once the ten minutes are up the channel goes straight to no mark.
+    await set({ endedAt: new Date() });
+    at(11);
+    await r.tidyChannels();
+    await r.tidyChannels();
+    expect(renames.slice(2)).toEqual([[id, plain]]);
+  });
+
+  it("gives no mark to events that aren't running raids", () => {
+    const live = { status: "live" as const, endedAt: null, checksPausedAt: null };
+    expect(channelStatusMark(live)).toBe("🟢");
+    expect(channelStatusMark({ ...live, checksPausedAt: new Date() })).toBe("🟡");
+    expect(channelStatusMark({ ...live, endedAt: new Date(), checksPausedAt: new Date() })).toBe("");
+    expect(channelStatusMark({ ...live, awardsDkp: false })).toBe("");
+    for (const status of ["scheduled", "closed", "archived", "cancelled"] as const) expect(channelStatusMark({ ...live, status })).toBe("");
+    expect(liveChannelName({ ...live, title: "Sunday Raid", startAt: new Date("2026-12-20T20:00:00Z") }, "UTC")).toBe("🟢dec-20-sunday-raid");
   });
 });
