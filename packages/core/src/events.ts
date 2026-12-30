@@ -87,6 +87,21 @@ export function channelName(ev: Pick<EventRow, "title" | "startAt"> & { awardsDk
   return `${CHANNEL_MONTHS[p.month - 1]}-${p.day}-${ev.awardsDkp === false ? "nodkp-" : ""}${slug || "event"}`;
 }
 
+/**
+ * The mark in front of a raid's channel name while it runs: 🟢 active, 🟡 paused.
+ * Nothing before it starts or once it's stopped, closed or archived, and nothing
+ * on an event that awards no DKP (those aren't raids and have no pause or stop).
+ */
+export function channelStatusMark(ev: Pick<EventRow, "status" | "endedAt" | "checksPausedAt"> & { awardsDkp?: boolean }) {
+  if (ev.awardsDkp === false || ev.status !== "live" || ev.endedAt) return "";
+  return ev.checksPausedAt ? "🟡" : "🟢";
+}
+
+/** The channel name as Discord should show it now: the status mark, then channelName. */
+export function liveChannelName(ev: Parameters<typeof channelName>[0] & Parameters<typeof channelStatusMark>[0], timezone: string) {
+  return `${channelStatusMark(ev)}${channelName(ev, timezone)}`;
+}
+
 export const STATUS_LABEL: Record<EventRow["status"], string> = {
   scheduled: "Scheduled",
   live: "Active",
