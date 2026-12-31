@@ -2,6 +2,7 @@ import { ChannelType, EmbedBuilder, type Message, type TextChannel } from "disco
 import {
   claimRoleNotice,
   closeOverdueRoles,
+  expireEarthquakeSpawns,
   featureEnabled,
   pendingRoleNotices,
   roleNoticeText,
@@ -78,6 +79,8 @@ export class TimerBoardRunner {
     await ctx.run((db) => closeOverdueRoles(db, ctx.guild));
     await this.sendTrackingNotices();
     if ((settings.features.timers ?? "off") === "off") return;
+    // Earthquake spawns nobody called up or killed lapse after a day.
+    await ctx.run((db) => expireEarthquakeSpawns(db));
     const channelId = settings.channels.timers;
     if (!channelId) return;
     const board = await ctx.run((db) => loadTimerBoard(db));

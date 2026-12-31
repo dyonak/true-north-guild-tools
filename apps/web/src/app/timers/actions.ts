@@ -1,6 +1,6 @@
 "use server";
 
-import { formatSpan, setMobTod, startRole, stopRole, UserError } from "@tn/core";
+import { endEarthquake, formatSpan, setMobTod, switchEarthquakeKill, startRole, stopRole, UserError } from "@tn/core";
 import { runAction, str, type ActionState } from "@/lib/action";
 import { requireEvents, requireTimers } from "@/lib/viewer";
 import { scoped } from "@/lib/site";
@@ -32,5 +32,24 @@ export async function stopRoleAction(_: ActionState, _fd: FormData): Promise<Act
     const v = await requireEvents();
     const r = await scoped((db) => stopRole(db, v.actor, v.guild, null));
     return `Stopped ${r.roleName}${r.mobName ? ` on ${r.mobName}` : ""} after ${formatSpan(r.ms)}.`;
+  }, ["/schedule"]);
+}
+
+/** Officers: switch a mob's last kill between an earthquake kill and a normal one. */
+export async function quakeFixAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireTimers();
+    const to = str(fd, "to") === "normal" ? "normal" : "earthquake";
+    const r = await scoped((db) => switchEarthquakeKill(db, v.actor, v.guild, Number(str(fd, "mobId")), to));
+    return to === "normal" ? `${r.mob.name}'s earthquake kill now counts as its time of death.` : `${r.mob.name}'s last kill is now an earthquake kill; its timer went back.`;
+  }, ["/schedule"]);
+}
+
+/** Officers: end the earthquake early (drops the spawns nobody has called up). */
+export async function endEarthquakeAction(_: ActionState, _fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireTimers();
+    const r = await scoped((db) => endEarthquake(db, v.actor, v.guild));
+    return `Earthquake ended: ${r.count} earthquake ${r.count === 1 ? "spawn" : "spawns"} dropped.`;
   }, ["/schedule"]);
 }

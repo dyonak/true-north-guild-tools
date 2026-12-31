@@ -519,6 +519,19 @@ export const mobs = pgTable(
     isUp: boolean("is_up").notNull().default(false),
     /** When /pop last marked it up (cleared by a time of death). */
     upAt: ts("up_at"),
+    /**
+     * An earthquake respawned it: an extra spawn that is up now. Its kill uses
+     * the spawn up and leaves the real time of death (the timer) alone.
+     */
+    quakeUp: boolean("quake_up").notNull().default(false),
+    /** When the last earthquake hit this mob (kept after its spawn is used up). */
+    quakeAt: ts("quake_at"),
+    /** When its earthquake spawn was killed; cleared by the next real time of death or earthquake. */
+    quakeKilledAt: ts("quake_killed_at"),
+    /** The time of death before the last one, so officers can turn a kill into an earthquake kill. */
+    prevDeathAt: ts("prev_death_at"),
+    /** When /pop last sent a batphone for it: repeats within 30 seconds are ignored. */
+    batphoneAt: ts("batphone_at"),
     alertSentFor: ts("alert_sent_for"),
     active: boolean("active").notNull().default(true),
     /**
@@ -817,6 +830,8 @@ export const events = pgTable("events", {
   noShowPingedAt: ts("no_show_pinged_at"),
   /** Made by /pop with the batphone sent: a mob that just spawned. */
   batphone: boolean("batphone").notNull().default(false),
+  /** A raid on a mob's earthquake spawn: its time of death never moves the mob's timer. */
+  earthquake: boolean("earthquake").notNull().default(false),
   /** The "record the time of death" note was posted in the channel. */
   todNoteAt: ts("tod_note_at"),
   /** "This event has begun" was posted in the channel (DKP raids only). */

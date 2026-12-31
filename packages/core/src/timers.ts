@@ -32,6 +32,23 @@ export interface TimerMob {
   lastDeathAt: Date | null;
   isUp: boolean;
   upAt: Date | null;
+  /** An earthquake respawned it and that extra spawn is still up. */
+  quakeUp?: boolean;
+  quakeAt?: Date | null;
+  quakeKilledAt?: Date | null;
+}
+
+/** An earthquake spawn nobody called up or killed stops counting after this long, so it can't swallow a real kill weeks later. */
+export const EARTHQUAKE_HOURS = 24;
+
+/**
+ * Whether the mob's earthquake spawn is up at `now`: flagged by /earthquake and
+ * not killed yet. Once someone calls it up with /pop it stays until its time of
+ * death; otherwise it lapses after EARTHQUAKE_HOURS.
+ */
+export function quakeActive(mob: Pick<TimerMob, "isUp" | "quakeUp" | "quakeAt">, now = new Date()): boolean {
+  if (!mob.quakeUp || !mob.quakeAt) return false;
+  return mob.isUp || now.getTime() - mob.quakeAt.getTime() < EARTHQUAKE_HOURS * 3_600_000;
 }
 
 export interface MobTimer {
@@ -43,6 +60,11 @@ export interface MobTimer {
   at: Date | null;
   /** Window closes (variance only). */
   closesAt: Date | null;
+  /**
+   * Its earthquake spawn is up. The status and times are then the real timer,
+   * which keeps running underneath (also while the spawn is popped).
+   */
+  quake: boolean;
 }
 
 const STATUS_ORDER: Record<TimerStatus, number> = { popped: 0, in_window: 1, window_passed: 2, due: 3, upcoming: 4, unknown: 5 };
@@ -50,8 +72,9 @@ const STATUS_ORDER: Record<TimerStatus, number> = { popped: 0, in_window: 1, win
 /** One mob's timer at `now`. */
 export function mobTimer(mob: TimerMob, now = new Date()): MobTimer {
   const windowed = mob.varianceMinutes > 0;
-  const base = { mob, windowed };
-  if (mob.isUp) return { ...base, status: "popped", at: null, closesAt: null };
+  const quake = quakeActive(mob, now);
+  const base = { mob, windowed, quake };
+  if (mob.isUp && !quake) return { ...base, status: "popped", at: null, closesAt: null };
   if (mob.respawnMinutes === null || !mob.lastDeathAt) return { ...base, status: "unknown", at: null, closesAt: null };
   const mid = mob.lastDeathAt.getTime() + mob.respawnMinutes * 60_000;
   if (!windowed) {
@@ -66,18 +89,21 @@ export function mobTimer(mob: TimerMob, now = new Date()): MobTimer {
 }
 
 /**
- * Board order: popped on top, then open windows (least time left first),
+ * Board order: popped and earthquake spawns on top, then open windows (least time left first),
  * windows that passed, respawns that are due, upcoming (soonest first), and
  * mobs with no time of death last.
  */
 export function sortTimers(list: MobTimer[]): MobTimer[] {
   const key = (t: MobTimer) => {
+    if (t.quake) return -(t.mob.upAt ?? t.mob.quakeAt)!.getTime();
     if (t.status === "in_window") return t.closesAt!.getTime();
     if (t.status === "popped") return -(t.mob.upAt?.getTime() ?? 0);
     if (t.status === "window_passed") return -t.closesAt!.getTime();
     return t.at?.getTime() ?? 0;
   };
-  return [...list].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || key(a) - key(b) || a.mob.name.localeCompare(b.mob.name));
+  // A popped earthquake spawn sits with the popped mobs; one nobody has called up yet comes right after them.
+  const order = (t: MobTimer) => (t.quake ? (t.mob.isUp ? 0 : 0.5) : STATUS_ORDER[t.status]);
+  return [...list].sort((a, b) => order(a) - order(b) || key(a) - key(b) || a.mob.name.localeCompare(b.mob.name));
 }
 
 /** "5h 20m", "45m", "2d 3h"; under a minute is "<1m". */
@@ -139,6 +165,9 @@ export async function loadTimerBoard(db: Tx, { now = new Date(), includeTests = 
       lastDeathAt: mobs.lastDeathAt,
       isUp: mobs.isUp,
       upAt: mobs.upAt,
+      quakeUp: mobs.quakeUp,
+      quakeAt: mobs.quakeAt,
+      quakeKilledAt: mobs.quakeKilledAt,
     })
     .from(mobs)
     .where(and(eq(mobs.active, true), eq(mobs.kind, "raid"), isNotNull(mobs.respawnMinutes)));
@@ -223,6 +252,8 @@ export function timerLines(board: Pick<TimerBoard, "timers" | "holders" | "now">
       default:
         line = `▫️ ${name} · Unknown (no time of death)`;
     }
+    // An earthquake spawn: say so, and show the real timer still running behind it.
+    if (t.quake) line = `🌋 ${name} · **Earthquake spawn ${t.mob.isUp ? "popped" : "up"}**${t.mob.isUp && t.mob.upAt ? ` <t:${unix(t.mob.upAt)}:R>` : ""} · timer unchanged: ${line.slice(line.indexOf(" · ") + 3)}`;
     lines.push(line);
     for (const [role, icon, people] of byRole(onMob.filter((h) => h.mobId === t.mob.id))) {
       lines.push(`-# ${icon} ${role}: ${people.map((x) => `<@${x.memberId}>`).join(", ")}`);
