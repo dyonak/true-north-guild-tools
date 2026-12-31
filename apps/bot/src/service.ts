@@ -8,7 +8,7 @@ import { commandPayload, dmCommandPayload } from "./commands/index";
 import { autocompleteItem, handleItem, handleItemButton, ITEM_LINK_PREFIX } from "./commands/item";
 import { autocompleteEventType, BONUS_BUTTON_PREFIX, handleBonusButton, handleEvent } from "./commands/event";
 import { autocompleteDkp, handleDkp } from "./commands/dkp";
-import { autocompleteMob, handleBatphone, handlePop, handleTod, PHONE_COMMANDS } from "./commands/pop";
+import { autocompleteMob, handleBatphone, handleEarthquake, handlePop, handleTod, PHONE_COMMANDS } from "./commands/pop";
 import { handleHelp } from "./commands/help";
 import { autocompleteWho, handleWho, handleWhoSelect, WHO_SELECT_ID } from "./commands/who";
 import { BotContext } from "./context";
@@ -468,6 +468,7 @@ async function handleInteraction(ctx: BotContext, interaction: Interaction, even
       else if (interaction.commandName === "polarishelp") await handleHelp(ctx, interaction);
       else if (interaction.commandName === "pop") await handlePop(ctx, interaction, events).finally(() => board?.soon());
       else if (interaction.commandName === "tod") await handleTod(ctx, interaction, events).finally(() => board?.soon());
+      else if (interaction.commandName === "earthquake") await handleEarthquake(ctx, interaction).finally(() => board?.soon());
       else if (interaction.commandName === "role") await handleRole(ctx, interaction, () => board?.soon());
       else if (PHONE_COMMANDS[interaction.commandName]) await handleBatphone(ctx, interaction, PHONE_COMMANDS[interaction.commandName]);
       else if (interaction.commandName === "item") await handleItem(ctx, interaction);

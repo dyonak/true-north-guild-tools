@@ -90,6 +90,14 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         events: true,
       },
       {
+        command: "/earthquake",
+        what: "Members and above: an earthquake just respawned the world mobs without resetting their timers. Run it right away. Gives every world mob an earthquake spawn and sends an EARTHQUAKE! batphone signed with your name. Raid them with /pop and /tod as usual: the first /tod on each mob uses its earthquake spawn up and leaves the real timer alone, and more reports of the same kill change nothing.",
+        example: "/earthquake",
+        timers: true,
+        note: "A mob that was already called up keeps its normal spawn. Spawns nobody calls up lapse after 24 hours. On the Schedule tab officers can end the earthquake early and switch a kill between earthquake and normal, for example a kill reported before /earthquake was run. A second /earthquake, or a second /pop batphone for the same mob, within 30 seconds is ignored.",
+        events: true,
+      },
+      {
         command: "/role start",
         what: "Sign in to an hourly role: Tracking a mob's spawn window, or another role officers have switched on. The mob box is only needed for some roles. For Tracking it lists the mobs you can track right now (window open, or no time of death known). You hold one role at a time.",
         example: "/role start role:Tracking mob:Lord Ga'Duuz",

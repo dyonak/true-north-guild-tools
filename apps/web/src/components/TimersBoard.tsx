@@ -13,6 +13,14 @@ export interface TimerView {
   closesAt: string | null;
   upAt: string | null;
   lastDeathAt: string | null;
+  /** Its earthquake spawn is up (status and times are the real timer, still running underneath). */
+  quake: boolean;
+  /** Called up with /pop (an earthquake spawn can be up without that). */
+  popped: boolean;
+  /** When its earthquake spawn was killed, while that still shows. */
+  quakeKilledAt: string | null;
+  /** Officers only: which way the last kill can be switched. */
+  fix: "earthquake" | "normal" | null;
   /** Who holds an hourly role on this mob, by role. */
   holders: RoleGroupView[];
   /** The hourly roles that can be started on this mob right now. */
@@ -55,7 +63,7 @@ function toLocalInput(d: Date) {
  * Edit timer: a modal with a date and time picker (the viewer's local time)
  * that sets the mob's last time of death.
  */
-function EditTimer({ mobId, mob, lastDeathAt, action }: { mobId: number; mob: string; lastDeathAt: string | null; action: Action }) {
+function EditTimer({ mobId, mob, lastDeathAt, quake, action }: { mobId: number; mob: string; lastDeathAt: string | null; quake: boolean; action: Action }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState("");
   const [state, formAction, pending] = useActionState(action, {});
@@ -82,7 +90,11 @@ function EditTimer({ mobId, mob, lastDeathAt, action }: { mobId: number; mob: st
             Last time of death (your local time)
             <input type="datetime-local" value={value} max={value ? toLocalInput(new Date()) : undefined} onChange={(e) => setValue(e.target.value)} required />
           </label>
-          <p className="muted small">Same as /tod: the timer restarts from this time, and anyone in a spawn window role on it is signed out.</p>
+          <p className="muted small">
+            {quake
+              ? "Sets the real timer only. The earthquake spawn stays up, and its kill still won't change this time."
+              : "Same as /tod: the timer restarts from this time, and anyone in a spawn window role on it is signed out."}
+          </p>
           {state.error ? <p className="msg error">{state.error}</p> : null}
           <div className="modal-actions">
             <button type="button" className="secondary small" onClick={() => setValue(toLocalInput(new Date()))}>
@@ -97,6 +109,22 @@ function EditTimer({ mobId, mob, lastDeathAt, action }: { mobId: number; mob: st
         </form>
       </dialog>
     </>
+  );
+}
+
+/** A one-click officer button for earthquake fixes (switch a kill, end the earthquake). */
+function QuakeButton({ label, title, fields, action }: { label: string; title: string; fields: Record<string, string | number>; action: Action }) {
+  const [state, formAction, pending] = useActionState(action, {});
+  return (
+    <form action={formAction} className="track-form">
+      {Object.entries(fields).map(([k, v]) => (
+        <input key={k} type="hidden" name={k} value={v} />
+      ))}
+      <button className="secondary small" title={title} disabled={pending}>
+        {pending ? "Saving…" : label}
+      </button>
+      {state.error ? <span className="msg error small">{state.error}</span> : null}
+    </form>
   );
 }
 
@@ -216,7 +244,15 @@ export function TimersBoard({
   mine,
   startRole,
   stopRole,
+  quakeFix,
+  endQuake,
+  canEndQuake,
 }: {
+  /** Officers: switch a mob's last kill between earthquake and normal. */
+  quakeFix: Action;
+  /** Officers: end the earthquake early. */
+  endQuake: Action;
+  canEndQuake: boolean;
   timers: TimerView[];
   events: BoardEventView[];
   /** The viewer's characters, for the RSVP dropdown. */
@@ -252,6 +288,16 @@ export function TimersBoard({
   }, [crossed, router]);
 
   function detail(t: TimerView) {
+    if (!t.quake) return realDetail(t);
+    return (
+      <>
+        <strong>Earthquake spawn {t.popped ? "popped" : "up"}</strong>
+        {t.popped && t.upAt ? ` ${span(now - Date.parse(t.upAt))} ago` : ""}. Its kill won&apos;t change the timer. Timer: {realDetail(t)}
+      </>
+    );
+  }
+
+  function realDetail(t: TimerView) {
     switch (t.status) {
       case "popped":
         return t.upAt ? `Called up ${span(now - Date.parse(t.upAt))} ago. Stays popped until a time of death is recorded.` : "Stays popped until a time of death is recorded.";
@@ -280,14 +326,22 @@ export function TimersBoard({
     <>
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>World mob timers</h2>
+        {timers.some((t) => t.quake) ? (
+          <div className="quake-banner">
+            <span>
+              🌋 <strong>Earthquake:</strong> the mobs marked Earthquake have an extra spawn up. Use /pop and /tod as usual; the first time of death on each uses that spawn up and leaves its timer alone.
+            </span>
+            {canEndQuake ? <QuakeButton label="End earthquake" title="Drops the earthquake spawns nobody has called up, so the next kill of those mobs counts as normal" fields={{}} action={endQuake} /> : null}
+          </div>
+        ) : null}
         {timers.length === 0 ? (
           <p className="muted">No mobs have a respawn time yet. Officers set them in Admin &gt; Taxonomy &gt; Mobs.</p>
         ) : (
           <ul className="timer-list">
             {timers.map((t) => (
-              <li key={t.id} className={`timer timer-${t.status}`}>
+              <li key={t.id} className={`timer timer-${t.quake ? "quake" : t.status}`}>
                 <div className="timer-main">
-                  <span className={`timer-status s-${t.status}`}>{LABEL[t.status]}</span>
+                  <span className={`timer-status s-${t.quake ? "quake" : t.status}`}>{t.quake ? "Earthquake" : LABEL[t.status]}</span>
                   <span className="timer-name">{t.name}</span>
                   <span className="timer-detail" suppressHydrationWarning>{detail(t)}</span>
                   <span className="timer-actions">
@@ -298,9 +352,20 @@ export function TimersBoard({
                       <RoleButton role={{ roleId: mine.roleId, name: mine.roleName, icon: "", instructions: null, pay: null, ends: "" }} mob={t.name} holding start={startRole} stop={stopRole} />
                     ) : null}
                     {mine ? null : t.roles.map((r) => <RoleButton key={r.roleId} role={r} mob={t.name} holding={false} start={startRole} stop={stopRole} />)}
-                    <EditTimer mobId={t.id} mob={t.name} lastDeathAt={t.lastDeathAt} action={setTod} />
+                    {t.fix === "earthquake" ? (
+                      <QuakeButton label="Was an earthquake kill" title="The last time of death was the earthquake spawn: put the timer back to the death before it and clear the earthquake spawn" fields={{ mobId: t.id, to: "earthquake" }} action={quakeFix} />
+                    ) : null}
+                    {t.fix === "normal" ? (
+                      <QuakeButton label="Count as a normal kill" title="The earthquake kill was the mob's real spawn: make it the time of death" fields={{ mobId: t.id, to: "normal" }} action={quakeFix} />
+                    ) : null}
+                    <EditTimer mobId={t.id} mob={t.name} lastDeathAt={t.lastDeathAt} quake={t.quake} action={setTod} />
                   </span>
                 </div>
+                {t.quakeKilledAt && !t.quake ? (
+                  <div className="timer-sub small" suppressHydrationWarning>
+                    🌋 Earthquake kill recorded {span(now - Date.parse(t.quakeKilledAt))} ago. The timer was left as it was.
+                  </div>
+                ) : null}
                 {t.holders.map((g) => (
                   <div key={g.role} className="timer-sub small" suppressHydrationWarning>
                     {g.icon} {g.role}: {g.people.map((x) => `${x.name} (${span(now - Date.parse(x.since))})`).join(", ")}

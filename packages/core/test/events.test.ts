@@ -394,6 +394,8 @@ describe("events", () => {
   it("takes no final check on a batphone's single-target raid, unless it was retyped", async () => {
     await db.insert(mobs).values({ name: "Lord Ga'Duuz" });
     for (const retype of [false, true]) {
+      // A second batphone for the same mob within 30 seconds is ignored, so let that time pass.
+      await db.update(mobs).set({ batphoneAt: null });
       const ev = (await popMob(db, officer, guild, "Lord Ga'Duuz", true)).event!;
       await startEvent(db, ev.id, TZ);
       await recordTick(db, ev.id, 0, [A], 1);

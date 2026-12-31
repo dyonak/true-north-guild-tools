@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { auditLog, dkpLedger, events, hourlyRoles, members, mobs, trackingSessions, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
@@ -33,6 +33,11 @@ import {
   sortTimers,
   timerLines,
   type TimerMob,
+  endEarthquake,
+  inferTod,
+  isQuakeRepeat,
+  startEarthquake,
+  switchEarthquakeKill,
 } from "../src/index";
 import { actorFor, setupDb, teardownDb, testSettings } from "./helpers";
 
@@ -378,5 +383,104 @@ describe("tracking", () => {
     const board = await loadTimerBoard(db);
     expect(board.events.map((e) => e.title).sort()).toEqual(["Paused raid", "Running raid"]);
     await db.delete(events).where(inArray(events.id, rows.map((r) => r.id)));
+  });
+
+  describe("earthquake", () => {
+    const get = async (id: number) => (await db.select().from(mobs).where(eq(mobs.id, id)))[0]!;
+
+    it("members and above; flags world mobs, leaves real timers and already popped mobs alone; a repeat within 30s is ignored", async () => {
+      await expect(startEarthquake(db, actorFor("300000000000000009", ["applicant"], "Al"), on)).rejects.toThrow(/Only members/);
+      await popMob(db, a, on, "Vox", false);
+      const before = await get(ids.zladen!);
+      // Members and above call it.
+      const r = await startEarthquake(db, a, on);
+      expect(r).toMatchObject({ debounced: false, count: 2 });
+      expect(await get(ids.zladen!)).toMatchObject({ quakeUp: true, lastDeathAt: before.lastDeathAt, isUp: false });
+      // Vox was already up: its kill is a normal one.
+      expect(await get(ids.vox!)).toMatchObject({ quakeUp: false, isUp: true });
+      expect(await startEarthquake(db, officer, on)).toMatchObject({ debounced: true });
+      const board = await loadTimerBoard(db);
+      const z = board.timers.find((t) => t.mob.id === ids.zladen)!;
+      expect(z).toMatchObject({ quake: true, status: "in_window" });
+      expect(timerLines(board).find((l) => l.includes("Zladen"))).toMatch(/Earthquake spawn up.*timer unchanged: \*\*In window/);
+      // Popped first, then earthquake spawns.
+      expect(board.timers.map((t) => t.mob.name)).toEqual(["Vox", "Ixi", "Zladen"]);
+    });
+
+    it("the first /tod uses the spawn up without moving the timer; more reports of the same kill change nothing", async () => {
+      await startTracking(db, a, on, "Zladen");
+      await startEarthquake(db, officer, on);
+      const before = await get(ids.zladen!);
+      const pop = await popMob(db, b, on, "Zladen", true);
+      expect(pop).toMatchObject({ earthquake: true, trackingClosed: [] });
+      expect(pop.event).toMatchObject({ title: "Zladen (Earthquake)", earthquake: true });
+      // Five people report the same death at once: one earthquake kill, four repeats.
+      const reports = await Promise.all([a, b, officer, a, b].map((who) => recordTod(db, who, on, "Zladen")));
+      expect(reports.filter((x) => x.earthquake && !x.repeat)).toHaveLength(1);
+      expect(reports.filter((x) => x.repeat)).toHaveLength(4);
+      const after = await get(ids.zladen!);
+      expect(after).toMatchObject({ quakeUp: false, isUp: false, lastDeathAt: before.lastDeathAt });
+      expect(after.quakeKilledAt).not.toBeNull();
+      // The real window is open: a report 30 minutes on is the same kill, one 2 hours on is a real death.
+      expect(isQuakeRepeat(after, new Date(after.quakeKilledAt!.getTime() + 0.5 * H))).toBe(true);
+      expect(isQuakeRepeat(after, new Date(after.quakeKilledAt!.getTime() + 2 * H))).toBe(false);
+      // Called up again: the next death is real.
+      await popMob(db, a, on, "Zladen", false);
+      const real = await recordTod(db, a, on, "Zladen");
+      expect(real).toMatchObject({ earthquake: false, repeat: false });
+      expect((await get(ids.zladen!)).lastDeathAt!.getTime()).toBeGreaterThan(before.lastDeathAt!.getTime());
+    });
+
+    it("before the real window opens every later report is the same kill; a death from before the earthquake is real", async () => {
+      await startEarthquake(db, officer, on);
+      const before = await get(ids.ixi!);
+      expect((await recordTod(db, a, on, "Ixi")).earthquake).toBe(true);
+      const after = await get(ids.ixi!);
+      expect(isQuakeRepeat(after, new Date(Date.now() + 5 * H))).toBe(true);
+      expect(after.lastDeathAt).toEqual(before.lastDeathAt);
+      // Zladen died for real 20 minutes ago, before the earthquake: the timer moves and the spawn stays.
+      const r = await recordTod(db, a, on, "Zladen", 20);
+      expect(r.earthquake).toBe(false);
+      expect(await get(ids.zladen!)).toMatchObject({ quakeUp: true });
+      expect(Date.now() - (await get(ids.zladen!)).lastDeathAt!.getTime()).toBeLessThan(21 * 60_000);
+    });
+
+    it("Edit timer sets the real timer and keeps the spawn; a raid's first item uses the spawn up", async () => {
+      await startEarthquake(db, officer, on);
+      const at = new Date(Date.now() - 3 * H);
+      await setMobTod(db, a, on, ids.zladen!, at);
+      expect(await get(ids.zladen!)).toMatchObject({ quakeUp: true, lastDeathAt: at });
+      const { event } = await popMob(db, a, on, "Zladen", true);
+      expect(await inferTod(db, event!, "item")).not.toBeNull();
+      expect(await get(ids.zladen!)).toMatchObject({ quakeUp: false, isUp: false, lastDeathAt: at });
+    });
+
+    it("officers switch a kill either way and end the earthquake; a second batphone for a mob within 30s is ignored", async () => {
+      await startEarthquake(db, officer, on);
+      const before = await get(ids.zladen!);
+      await recordTod(db, a, on, "Zladen");
+      await expect(switchEarthquakeKill(db, a, on, ids.zladen!, "normal")).rejects.toThrow(/Only officers/);
+      await switchEarthquakeKill(db, officer, on, ids.zladen!, "normal");
+      const normal = await get(ids.zladen!);
+      expect(normal.quakeKilledAt).toBeNull();
+      expect(normal.lastDeathAt!.getTime()).toBeGreaterThan(before.lastDeathAt!.getTime());
+      await switchEarthquakeKill(db, officer, on, ids.zladen!, "earthquake");
+      expect(await get(ids.zladen!)).toMatchObject({ lastDeathAt: before.lastDeathAt, quakeKilledAt: normal.lastDeathAt });
+      expect((await endEarthquake(db, officer, on)).count).toBe(2);
+      expect((await recordTod(db, a, on, "Vox")).earthquake).toBe(false);
+      // A kill reported before the officer ran /earthquake: the timer moved, and the mob is flagged as up.
+      await db.update(mobs).set({ batphoneAt: null, quakeAt: null, quakeKilledAt: null, quakeUp: false });
+      await db.execute(sql`update settings set updated_at = now() - interval '1 minute' where key = 'earthquake'`);
+      const old = await get(ids.ixi!);
+      await recordTod(db, a, on, "Ixi", 5);
+      await startEarthquake(db, officer, on);
+      expect(await get(ids.ixi!)).toMatchObject({ quakeUp: true });
+      await switchEarthquakeKill(db, officer, on, ids.ixi!, "earthquake");
+      expect(await get(ids.ixi!)).toMatchObject({ quakeUp: false, lastDeathAt: old.lastDeathAt });
+      // Two /pop batphones for one mob at the same moment: one raid, one batphone.
+      const [p1, p2] = await Promise.all([popMob(db, a, on, "Ixi", true), popMob(db, b, on, "Ixi", true)]);
+      expect([p1.existing, p2.existing].filter(Boolean)).toHaveLength(1);
+      expect(await db.select().from(events).where(eq(events.mobId, ids.ixi!))).toHaveLength(1);
+    });
   });
 });

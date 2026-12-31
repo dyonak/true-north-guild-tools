@@ -13,7 +13,7 @@ describe("bot connections", () => {
 
   it("registers one command set for every bot", () => {
     // Every connection calls commandPayload(); there is no per-bot list to drift.
-    expect(commandPayload().map((c) => c.name).sort()).toEqual(["batphone", "bp", "character", "dkp", "event", "item", "jokerphone", "jp", "polarishelp", "pop", "role", "tod", "who"]);
+    expect(commandPayload().map((c) => c.name).sort()).toEqual(["batphone", "bp", "character", "dkp", "earthquake", "event", "item", "jokerphone", "jp", "polarishelp", "pop", "role", "tod", "who"]);
     expect(commandPayload()).toEqual(COMMANDS.map((c) => c.toJSON()));
   });
 });
