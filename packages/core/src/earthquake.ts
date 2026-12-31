@@ -1,7 +1,7 @@
 import { and, eq, isNotNull, lt, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
 import { mobs, settings as settingsTable, type Tx } from "@tn/db";
-import type { Access } from "./access";
+import { levelAtLeast, type Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
 import { featureEnabled, featureInTesting } from "./guild-settings";
@@ -18,8 +18,13 @@ type GuildLike = { settings: Pick<GuildSettings, "features"> };
 
 /** A second /earthquake inside this many seconds is ignored. */
 export const EARTHQUAKE_DEBOUNCE_SECONDS = 30;
-/** How far back /earthquake's minutes_ago goes. */
-export const MAX_EARTHQUAKE_MINUTES_AGO = 12 * 60;
+/**
+ * /earthquake has no "when" option, so a kill reported after the earthquake hit
+ * but before an officer ran the command has already moved the real timer. A
+ * death this many hours before the command can still be switched to an
+ * earthquake kill by officers.
+ */
+export const EARTHQUAKE_LEAD_HOURS = 2;
 /** How long after an earthquake officers can still switch a kill between earthquake and normal. */
 export const EARTHQUAKE_FIX_DAYS = 7;
 /** Where the last earthquake is kept (guild settings table). */
@@ -48,15 +53,16 @@ export async function getEarthquake(db: Tx): Promise<EarthquakeState | null> {
 
 /**
  * /earthquake: every world mob (active raid mobs with a respawn time) gets an
- * earthquake spawn, from `minutesAgo` back. A mob that was already called up
- * keeps its normal spawn, so that kill still counts for its timer. Officers only.
+ * earthquake spawn. A mob that was already called up
+ * keeps its normal spawn, so that kill still counts for its timer. Members and
+ * above (not applicants), so whoever sees it can call it right away (Dustin, 2026-12-30).
  * A repeat within 30 seconds changes nothing and comes back `debounced`, so the
  * caller sends no second batphone.
  */
-export async function startEarthquake(db: Tx, actor: Actor, guild: GuildLike, minutesAgo = 0) {
-  requireOfficer(guild, actor);
-  if (!Number.isInteger(minutesAgo) || minutesAgo < 0 || minutesAgo > MAX_EARTHQUAKE_MINUTES_AGO) throw new UserError(`The earthquake can be at most ${MAX_EARTHQUAKE_MINUTES_AGO / 60} hours ago.`);
-  const at = new Date(Date.now() - minutesAgo * 60_000);
+export async function startEarthquake(db: Tx, actor: Actor, guild: GuildLike) {
+  if (!featureEnabled(guild.settings, "timers", actor.access)) throw new PermissionError("Mob timers aren't turned on for you yet.");
+  if (!levelAtLeast(actor.access, "member") && !isOfficer(actor.access)) throw new PermissionError("Only members and above can call an earthquake.");
+  const at = new Date();
   const state: EarthquakeState = { at: at.toISOString(), by: actor.discordId, byName: actor.name };
   const testMode = featureInTesting(guild.settings, "events");
   // One statement claims the earthquake, so two officers at the same moment can't both send it.
@@ -72,15 +78,14 @@ export async function startEarthquake(db: Tx, actor: Actor, guild: GuildLike, mi
   if (!claimed) return { debounced: true as const, at, count: 0, testMode, by: (await getEarthquake(db))?.byName ?? null };
   const marked = await db
     .update(mobs)
-    .set({ // A mob with a death recorded since the earthquake has likely lost its earthquake spawn already: officers switch that kill instead.
-      quakeUp: sql`((not ${mobs.isUp}) or ${mobs.quakeUp}) and (${mobs.lastDeathAt} is null or ${mobs.lastDeathAt} < ${at.toISOString()}::timestamptz)`, quakeAt: at, quakeKilledAt: null, updatedAt: new Date() })
+    .set({ quakeUp: sql`(not ${mobs.isUp}) or ${mobs.quakeUp}`, quakeAt: at, quakeKilledAt: null, updatedAt: new Date() })
     .where(worldMobs)
     .returning({ id: mobs.id, quakeUp: mobs.quakeUp });
   const count = marked.filter((m) => m.quakeUp).length;
   await recordAudit(db, actor, {
     type: "timers",
     action: "earthquake.start",
-    summary: `${actor.name} called an earthquake${minutesAgo ? ` (${minutesAgo} minutes ago)` : ""}: ${count} world ${count === 1 ? "mob has" : "mobs have"} an earthquake spawn up; their timers are unchanged`,
+    summary: `${actor.name} called an earthquake: ${count} world ${count === 1 ? "mob has" : "mobs have"} an earthquake spawn up; their timers are unchanged`,
     entityType: "earthquake",
     after: { at: at.toISOString(), mobs: count },
   });
@@ -132,14 +137,16 @@ type QuakeFix = { quakeUp: boolean; isUp: boolean; quakeAt: Date | null; quakeKi
 export function earthquakeFix(mob: QuakeFix, now = new Date()): "earthquake" | "normal" | null {
   if (!mob.quakeAt || now.getTime() - mob.quakeAt.getTime() > EARTHQUAKE_FIX_DAYS * 86_400_000) return null;
   if (mob.quakeKilledAt) return "normal";
-  if (!mob.quakeUp && mob.lastDeathAt && mob.lastDeathAt >= mob.quakeAt) return "earthquake";
+  // A death since the earthquake, or shortly before the command (it may have been the earthquake spawn, reported before an officer ran /earthquake).
+  if (mob.lastDeathAt && (mob.quakeUp ? mob.lastDeathAt < mob.quakeAt : true) && mob.lastDeathAt.getTime() >= mob.quakeAt.getTime() - EARTHQUAKE_LEAD_HOURS * 3_600_000) return "earthquake";
   return null;
 }
 
 /**
  * Fixes a kill recorded the wrong way. To "earthquake": the last time of death
  * was really the earthquake spawn, so the timer goes back to the death before
- * it. To "normal": the earthquake kill was the mob's real spawn, so it becomes
+ * it, and any earthquake spawn still flagged on the mob is cleared (that kill
+ * was it). To "normal": the earthquake kill was the mob's real spawn, so it becomes
  * the time of death. Officers only.
  */
 export async function switchEarthquakeKill(db: Tx, actor: Actor, guild: GuildLike, mobId: number, to: "earthquake" | "normal") {

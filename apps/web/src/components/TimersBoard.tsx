@@ -353,7 +353,7 @@ export function TimersBoard({
                     ) : null}
                     {mine ? null : t.roles.map((r) => <RoleButton key={r.roleId} role={r} mob={t.name} holding={false} start={startRole} stop={stopRole} />)}
                     {t.fix === "earthquake" ? (
-                      <QuakeButton label="Was an earthquake kill" title="The last time of death was the earthquake spawn: put the timer back to the death before it" fields={{ mobId: t.id, to: "earthquake" }} action={quakeFix} />
+                      <QuakeButton label="Was an earthquake kill" title="The last time of death was the earthquake spawn: put the timer back to the death before it and clear the earthquake spawn" fields={{ mobId: t.id, to: "earthquake" }} action={quakeFix} />
                     ) : null}
                     {t.fix === "normal" ? (
                       <QuakeButton label="Count as a normal kill" title="The earthquake kill was the mob's real spawn: make it the time of death" fields={{ mobId: t.id, to: "normal" }} action={quakeFix} />

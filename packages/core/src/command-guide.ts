@@ -91,10 +91,10 @@ export const COMMAND_GUIDE: GuideCategory[] = [
       },
       {
         command: "/earthquake",
-        what: "Officers: an earthquake just respawned the world mobs without resetting their timers. Gives every world mob an earthquake spawn and sends an EARTHQUAKE! batphone signed with your name. Raid them with /pop and /tod as usual: the first /tod on each mob uses its earthquake spawn up and leaves the real timer alone, and more reports of the same kill change nothing.",
+        what: "Members and above: an earthquake just respawned the world mobs without resetting their timers. Run it right away. Gives every world mob an earthquake spawn and sends an EARTHQUAKE! batphone signed with your name. Raid them with /pop and /tod as usual: the first /tod on each mob uses its earthquake spawn up and leaves the real timer alone, and more reports of the same kill change nothing.",
         example: "/earthquake",
         timers: true,
-        note: "minutes_ago sets when it hit. A mob that was already called up keeps its normal spawn. end:True drops the spawns nobody has called up; they also lapse after 24 hours. Officers can switch a kill between earthquake and normal on the Schedule tab. A second /earthquake, or a second /pop batphone for the same mob, within 30 seconds is ignored.",
+        note: "A mob that was already called up keeps its normal spawn. Spawns nobody calls up lapse after 24 hours. On the Schedule tab officers can end the earthquake early and switch a kill between earthquake and normal, for example a kill reported before /earthquake was run. A second /earthquake, or a second /pop batphone for the same mob, within 30 seconds is ignored.",
         events: true,
       },
       {

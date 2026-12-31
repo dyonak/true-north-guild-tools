@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { auditLog, dkpLedger, events, hourlyRoles, members, mobs, trackingSessions, type Db } from "@tn/db";
 import { guildSettingsSchema } from "@tn/config";
 import {
@@ -388,11 +388,12 @@ describe("tracking", () => {
   describe("earthquake", () => {
     const get = async (id: number) => (await db.select().from(mobs).where(eq(mobs.id, id)))[0]!;
 
-    it("officers only; flags world mobs, leaves real timers and already popped mobs alone; a repeat within 30s is ignored", async () => {
-      await expect(startEarthquake(db, a, on)).rejects.toThrow(/Only officers/);
+    it("members and above; flags world mobs, leaves real timers and already popped mobs alone; a repeat within 30s is ignored", async () => {
+      await expect(startEarthquake(db, actorFor("300000000000000009", ["applicant"], "Al"), on)).rejects.toThrow(/Only members/);
       await popMob(db, a, on, "Vox", false);
       const before = await get(ids.zladen!);
-      const r = await startEarthquake(db, officer, on);
+      // Members and above call it.
+      const r = await startEarthquake(db, a, on);
       expect(r).toMatchObject({ debounced: false, count: 2 });
       expect(await get(ids.zladen!)).toMatchObject({ quakeUp: true, lastDeathAt: before.lastDeathAt, isUp: false });
       // Vox was already up: its kill is a normal one.
@@ -467,6 +468,15 @@ describe("tracking", () => {
       expect(await get(ids.zladen!)).toMatchObject({ lastDeathAt: before.lastDeathAt, quakeKilledAt: normal.lastDeathAt });
       expect((await endEarthquake(db, officer, on)).count).toBe(2);
       expect((await recordTod(db, a, on, "Vox")).earthquake).toBe(false);
+      // A kill reported before the officer ran /earthquake: the timer moved, and the mob is flagged as up.
+      await db.update(mobs).set({ batphoneAt: null, quakeAt: null, quakeKilledAt: null, quakeUp: false });
+      await db.execute(sql`update settings set updated_at = now() - interval '1 minute' where key = 'earthquake'`);
+      const old = await get(ids.ixi!);
+      await recordTod(db, a, on, "Ixi", 5);
+      await startEarthquake(db, officer, on);
+      expect(await get(ids.ixi!)).toMatchObject({ quakeUp: true });
+      await switchEarthquakeKill(db, officer, on, ids.ixi!, "earthquake");
+      expect(await get(ids.ixi!)).toMatchObject({ quakeUp: false, lastDeathAt: old.lastDeathAt });
       // Two /pop batphones for one mob at the same moment: one raid, one batphone.
       const [p1, p2] = await Promise.all([popMob(db, a, on, "Ixi", true), popMob(db, b, on, "Ixi", true)]);
       expect([p1.existing, p2.existing].filter(Boolean)).toHaveLength(1);

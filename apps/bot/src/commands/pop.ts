@@ -1,5 +1,5 @@
 import { ChannelType, MessageFlags, SlashCommandBuilder, type AutocompleteInteraction, type ChatInputCommandInteraction, type GuildMember, type TextChannel } from "discord.js";
-import { endEarthquake, featureInTesting, getEvent, MAX_EARTHQUAKE_MINUTES_AGO, MAX_TOD_MINUTES_AGO, popMob, startEarthquake, recordBatphone, recordTod, suggestMobs, UserError, type PhoneKind } from "@tn/core";
+import { featureInTesting, getEvent, MAX_TOD_MINUTES_AGO, popMob, startEarthquake, recordBatphone, recordTod, suggestMobs, UserError, type PhoneKind } from "@tn/core";
 import type { BotContext } from "../context";
 import type { EventRunner } from "../events";
 
@@ -18,9 +18,7 @@ export const todCommand = new SlashCommandBuilder()
 
 export const earthquakeCommand = new SlashCommandBuilder()
   .setName("earthquake")
-  .setDescription("Officers: an earthquake respawned the world mobs. Flags them and sends an EARTHQUAKE! batphone")
-  .addIntegerOption((o) => o.setName("minutes_ago").setDescription("How many minutes ago the earthquake hit (default: now)").setMinValue(0).setMaxValue(MAX_EARTHQUAKE_MINUTES_AGO))
-  .addBooleanOption((o) => o.setName("end").setDescription("True ends the earthquake early: spawns nobody has called up are dropped. No batphone"));
+  .setDescription("An earthquake respawned the world mobs: flag them and send an EARTHQUAKE! batphone");
 
 /** Discord has no command aliases, so each short name is its own command with the same option and handler. */
 const phoneCommand = (name: string, description: string) =>
@@ -135,26 +133,21 @@ export async function handleBatphone(ctx: BotContext, interaction: ChatInputComm
 /**
  * /earthquake: flags every world mob with an earthquake spawn and sends one EARTHQUAKE! batphone
  * (signed, @everyone unless events are in testing). A repeat within 30 seconds does nothing.
- * end:True drops the spawns nobody has called up.
+ * It takes no options (Dustin, 2026-12-30); ending one early is on the Schedule tab.
  */
 export async function handleEarthquake(ctx: BotContext, interaction: ChatInputCommandInteraction) {
   const actor = ctx.actorFor(interaction.member as GuildMember);
-  if (interaction.options.getBoolean("end")) {
-    const r = await ctx.run((db) => endEarthquake(db, actor, ctx.guild));
-    await interaction.reply({ content: `Earthquake ended: ${r.count} earthquake ${r.count === 1 ? "spawn was" : "spawns were"} dropped. Spawns already called up with /pop stay until their time of death.`, flags: MessageFlags.Ephemeral });
-    return;
-  }
   // Find the channel first, so an earthquake that can't be announced isn't half done.
   await phoneChannel(ctx, "batphone");
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const r = await ctx.run((db) => startEarthquake(db, actor, ctx.guild, interaction.options.getInteger("minutes_ago") ?? 0));
+  const r = await ctx.run((db) => startEarthquake(db, actor, ctx.guild));
   if (r.debounced) {
     await interaction.editReply(`An earthquake was already called${r.by ? ` by ${r.by}` : ""} in the last 30 seconds, so nothing was sent again.`);
     return;
   }
   const channel = await sendBatphone(ctx, "**EARTHQUAKE!** The world mobs have respawned. Their timers are unchanged.", interaction.user.id, r.testMode);
   await interaction.editReply(
-    `Earthquake batphone sent in <#${channel.id}>${r.testMode ? " (events are still in testing, so it went out without @everyone)" : ""}. ${r.count} world ${r.count === 1 ? "mob has" : "mobs have"} an earthquake spawn up: the first /tod on each uses it up and leaves the timer alone. Use /pop as usual to raid them.`,
+    `Earthquake batphone sent in <#${channel.id}>${r.testMode ? " (events are still in testing, so it went out without @everyone)" : ""}. ${r.count} world ${r.count === 1 ? "mob has" : "mobs have"} an earthquake spawn up: the first /tod on each uses it up and leaves the timer alone. Use /pop as usual to raid them. If a mob's kill was already reported before you ran this, an officer can mark it "Was an earthquake kill" on the Schedule tab.`,
   );
 }
 
