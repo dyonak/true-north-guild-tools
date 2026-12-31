@@ -455,6 +455,42 @@ describe("tracking", () => {
       expect(await get(ids.zladen!)).toMatchObject({ quakeUp: false, isUp: false, lastDeathAt: at });
     });
 
+    it("a raid on an earthquake spawn infers no time of death when it closes, however it was opened; a normal raid still does", async () => {
+      const TZ = "America/Chicago";
+      const later = new Date(Date.now() + 30 * H);
+      const evRow = async (id: number) => (await db.select().from(events).where(eq(events.id, id)))[0]!;
+      const scheduled = async (mobId: number) => (await db.insert(events).values({ title: "Raid", mobId, startAt: new Date(), createdBy: OFFICER }).returning())[0]!;
+      // Running before the earthquake on a mob that wasn't up yet.
+      const early = await scheduled(ids.ixi!);
+      await startEvent(db, early.id, TZ);
+      await startEarthquake(db, officer, on);
+      const before = { z: await get(ids.zladen!), i: await get(ids.ixi!) };
+      expect((await evRow(early.id)).earthquake).toBe(true);
+      // Opened by /pop after the earthquake, and never given a time of death.
+      const popped = (await popMob(db, a, on, "Zladen", true)).event!;
+      // The close runs a day later, after an unclaimed spawn would have lapsed.
+      expect(await inferTod(db, popped, "close", later)).toBeNull();
+      expect(await inferTod(db, early, "close", later)).toBeNull();
+      expect(await evRow(popped.id)).toMatchObject({ todAt: null, earthquake: true });
+      expect(await get(ids.zladen!)).toMatchObject({ lastDeathAt: before.z.lastDeathAt, quakeUp: false, isUp: false });
+      expect(await get(ids.ixi!)).toMatchObject({ lastDeathAt: before.i.lastDeathAt, quakeUp: false });
+      // A raid made on the website that starts while the spawn is up.
+      await db.update(mobs).set({ quakeUp: true, quakeKilledAt: null }).where(eq(mobs.id, ids.ixi!));
+      const web = await scheduled(ids.ixi!);
+      await startEvent(db, web.id, TZ);
+      expect((await evRow(web.id)).earthquake).toBe(true);
+      expect(await inferTod(db, web, "close", later)).toBeNull();
+      expect((await get(ids.ixi!)).lastDeathAt).toEqual(before.i.lastDeathAt);
+      // No earthquake: the close still sets a rough time of death and moves the timer.
+      await db.update(mobs).set({ quakeUp: false, quakeAt: null, quakeKilledAt: null, isUp: false });
+      const normal = await scheduled(ids.zladen!);
+      await startEvent(db, normal.id, TZ);
+      expect((await evRow(normal.id)).earthquake).toBe(false);
+      const at = new Date();
+      expect(await inferTod(db, normal, "close", at)).toEqual(at);
+      expect((await get(ids.zladen!)).lastDeathAt).toEqual(at);
+    });
+
     it("officers switch a kill either way and end the earthquake; a second batphone for a mob within 30s is ignored", async () => {
       await startEarthquake(db, officer, on);
       const before = await get(ids.zladen!);

@@ -188,12 +188,35 @@ async function applyTod(db: Tx, actor: Actor, guild: GuildLike, mob: MobRow, at:
  * Sets the time of death of the event's mob when nobody entered one: from the
  * first item recorded, or from the close. A time already set is never changed.
  * Returns the time when it set one.
+ *
+ * A raid on an earthquake spawn never moves the mob's timer (Dustin, 2026-12-31):
+ * its close infers no time of death at all, and its first item only sets the
+ * raid's own time. Either one uses the earthquake spawn up.
  */
 export async function inferTod(db: Tx, ev: EventRow, source: Exclude<TodSource, "tod">, at = new Date()): Promise<Date | null> {
   if (!ev.mobId || ev.todAt) return null;
   // Only mobs with a spawn variance record a time of death automatically (Dustin, 2026-12-21).
   const [mob] = await db.select().from(mobs).where(eq(mobs.id, ev.mobId));
   if (mob?.respawnMinutes == null || mob.varianceMinutes <= 0) return null;
+  // Read again: the raid may have been marked as an earthquake raid since the caller loaded it.
+  const [fresh] = await db.select({ earthquake: events.earthquake }).from(events).where(eq(events.id, ev.id));
+  const quake = !!fresh?.earthquake || (quakeActive(mob) && at >= mob.quakeAt!);
+  if (quake && source === "close") {
+    const [used] = await db
+      .update(mobs)
+      .set({ quakeUp: false, quakeKilledAt: at, isUp: false, upAt: null, updatedAt: new Date() })
+      .where(and(eq(mobs.id, ev.mobId), eq(mobs.quakeUp, true)))
+      .returning({ id: mobs.id });
+    if (!fresh?.earthquake) await db.update(events).set({ earthquake: true }).where(eq(events.id, ev.id));
+    await recordAudit(db, SYSTEM_ACTOR, {
+      type: "timers",
+      action: "mob.tod_not_inferred",
+      summary: `${ev.title}: closed with no time of death. It was an earthquake raid, so none was set and the mob's timer is unchanged${used ? "; its earthquake spawn is used up" : ""}`,
+      entityType: "event",
+      entityId: ev.id,
+    });
+    return null;
+  }
   const [updated] = await db
     .update(events)
     .set({ todAt: at, todSource: source, panelDirtyAt: new Date() })
@@ -201,13 +224,12 @@ export async function inferTod(db: Tx, ev: EventRow, source: Exclude<TodSource, 
     .returning({ id: events.id });
   if (!updated) return null;
   // An earthquake raid never moves the mob's timer: at most it uses the earthquake spawn up.
-  const quake = ev.earthquake || (quakeActive(mob) && at >= mob.quakeAt!);
   if (quake) {
     await db
       .update(mobs)
       .set({ quakeUp: false, quakeKilledAt: at, isUp: false, upAt: null, updatedAt: new Date() })
       .where(and(eq(mobs.id, ev.mobId), eq(mobs.quakeUp, true)));
-    if (!ev.earthquake) await db.update(events).set({ earthquake: true }).where(eq(events.id, ev.id));
+    if (!fresh?.earthquake) await db.update(events).set({ earthquake: true }).where(eq(events.id, ev.id));
   } else if (!isQuakeRepeat(mob, at)) {
     // The mob's timer moves too, unless someone entered a later death since the event began.
     await db
@@ -264,6 +286,8 @@ export async function popMob(db: Tx, actor: Actor, guild: GuildLike, mobName: st
       .where(and(eq(events.mobId, mob.id), eq(events.batphone, true), inArray(events.status, ["scheduled", "live"]), isNull(events.endedAt)))
       .orderBy(desc(events.startAt))
       .limit(1);
+    // A raid already open for the mob is an earthquake raid from here on: its close must not infer a time of death.
+    if (running && quake && !running.earthquake) await db.update(events).set({ earthquake: true }).where(eq(events.id, running.id));
     // Claimed in one statement, so two /pop at the same moment can't both send.
     const cutoff = new Date(Date.now() - BATPHONE_DEBOUNCE_SECONDS * 1000);
     const [claimed] = running
