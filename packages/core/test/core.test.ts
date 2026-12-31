@@ -178,6 +178,13 @@ describe("characters", () => {
     await expect(updateCharacter(db, bob, c.id, { level: 13 })).rejects.toBeInstanceOf(PermissionError);
     await expect(createCharacter(db, bob, { name: "Sneaky", memberId: ALICE })).rejects.toBeInstanceOf(PermissionError);
     await expect(createCharacter(db, alice, { name: "Bad1" })).rejects.toBeInstanceOf(UserError);
+    // One word of plain letters: no spaces, punctuation, digits or accents, on add or rename.
+    for (const bad of ["Two Words", "D'arko", "Vel-Kor", "Zoë", "Ab", "Bad_Name", "Emoji😀"]) {
+      await expect(createCharacter(db, alice, { name: bad })).rejects.toThrow(/single word/);
+      await expect(updateCharacter(db, alice, c.id, { name: bad })).rejects.toThrow(/single word/);
+    }
+    // Outer spaces are trimmed and the first letter is capitalized.
+    expect((await createCharacter(db, alice, { name: "  mcTavish " })).name).toBe("McTavish");
     await expect(createCharacter(db, alice, { name: "Lvl", level: 0 })).rejects.toThrow(/Level/);
     await expect(createCharacter(db, alice, { name: "Lvl", level: 61 })).rejects.toThrow(/Level must be 1 to 60/);
     await expect(createCharacter(db, alice, { name: "Classy", className: "Pirate" })).rejects.toThrow(/Unknown class/);

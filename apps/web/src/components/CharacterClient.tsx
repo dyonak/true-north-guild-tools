@@ -11,7 +11,10 @@ export function CharacterNameInput() {
     <input
       name="name"
       required
+      minLength={3}
       maxLength={32}
+      pattern="[A-Za-z]+"
+      title="One word, letters only: no spaces, numbers, or special characters"
       autoComplete="off"
       onChange={(e) => {
         const el = e.currentTarget;
