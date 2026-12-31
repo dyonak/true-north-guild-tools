@@ -17,7 +17,8 @@ import { PermissionError, UserError, isUniqueViolation } from "./errors";
 
 export const MAX_LEVEL = 60;
 export const MAX_SKILL = 300;
-const NAME_RE = /^[\p{L}][\p{L}'\- ]{1,30}[\p{L}]$/u;
+/** One word of plain letters, capital first: no spaces, digits, accents or punctuation. */
+const NAME_RE = /^[A-Z][A-Za-z]{2,31}$/;
 
 // ---------------------------------------------------------------------------
 // Catalog
@@ -260,11 +261,11 @@ export async function updateCatalogEntry(db: Tx,
 // ---------------------------------------------------------------------------
 
 export function normalizeCharacterName(raw: string): string {
-  const trimmed = raw.trim().replace(/\s+/g, " ");
+  const trimmed = raw.trim();
   // The game requires names to start with a capital letter.
   const name = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
   if (!NAME_RE.test(name)) {
-    throw new UserError("Character names must be 3 to 32 letters (apostrophes, hyphens, and spaces allowed inside).");
+    throw new UserError("Character names must be a single word of 3 to 32 letters, with no spaces, numbers, or special characters.");
   }
   return name;
 }
