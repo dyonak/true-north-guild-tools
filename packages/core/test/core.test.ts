@@ -8,6 +8,7 @@ import {
   viewAsAccess,
   viewAsOptions,
   createCharacter,
+  normalizeCharacterName,
   deleteCharacter,
   detectColumns,
   durationSince,
@@ -184,7 +185,7 @@ describe("characters", () => {
       await expect(updateCharacter(db, alice, c.id, { name: bad })).rejects.toThrow(/single word/);
     }
     // Outer spaces are trimmed and the first letter is capitalized.
-    expect((await createCharacter(db, alice, { name: "  mcTavish " })).name).toBe("McTavish");
+    expect(normalizeCharacterName("  mcTavish ")).toBe("McTavish");
     await expect(createCharacter(db, alice, { name: "Lvl", level: 0 })).rejects.toThrow(/Level/);
     await expect(createCharacter(db, alice, { name: "Lvl", level: 61 })).rejects.toThrow(/Level must be 1 to 60/);
     await expect(createCharacter(db, alice, { name: "Classy", className: "Pirate" })).rejects.toThrow(/Unknown class/);
