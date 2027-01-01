@@ -1,6 +1,6 @@
-import { and, eq, isNotNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import type { GuildSettings } from "@tn/config";
-import { mobs, settings as settingsTable, type Tx } from "@tn/db";
+import { events, mobs, settings as settingsTable, type Tx } from "@tn/db";
 import { levelAtLeast, type Access } from "./access";
 import { recordAudit, SYSTEM_ACTOR, type Actor } from "./audit";
 import { PermissionError, UserError } from "./errors";
@@ -82,6 +82,16 @@ export async function startEarthquake(db: Tx, actor: Actor, guild: GuildLike) {
     .where(worldMobs)
     .returning({ id: mobs.id, quakeUp: mobs.quakeUp });
   const count = marked.filter((m) => m.quakeUp).length;
+  // A raid already running on a mob that wasn't up yet is now a raid on its earthquake spawn:
+  // if nobody records a time of death, its close must not infer one. (A mob that was already
+  // called up keeps its normal spawn, so its raid stays a normal one.)
+  const flagged = marked.filter((m) => m.quakeUp).map((m) => m.id);
+  if (flagged.length) {
+    await db
+      .update(events)
+      .set({ earthquake: true })
+      .where(and(inArray(events.mobId, flagged), eq(events.status, "live"), isNull(events.todAt)));
+  }
   await recordAudit(db, actor, {
     type: "timers",
     action: "earthquake.start",

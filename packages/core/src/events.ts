@@ -13,6 +13,7 @@ import { closeRolesForRaid } from "./hourly-roles";
 import { MAX_LEVEL } from "./roster";
 import { currentValues } from "./dkp";
 import { reverseEventLedger } from "./ledger";
+import { quakeActive } from "./timers";
 
 /** Hourly attendance checkpoints stop after this many hours. */
 export const MAX_TICKS = 12;
@@ -1547,7 +1548,11 @@ export async function startEvent(db: Tx, eventId: number, timezone: string, guil
     if (!ev || ev.status !== "scheduled") return null;
     // What it pays is fixed now, from its type's and mobs' values at this moment: later edits to DKP Values only reach events that start afterwards. Each week of a weekly event is its own event, so each takes the values at its own start.
     const payoutRule = ev.awardsDkp ? await currentValues(tx, ev.templateId) : undefined;
-    await tx.update(events).set({ status: "live", panelDirtyAt: new Date(), payoutDirtyAt: new Date(), updatedAt: new Date(), ...(payoutRule ? { payoutRule } : {}) }).where(eq(events.id, eventId));
+    // A raid that starts while its mob's earthquake spawn is up is an earthquake raid, however it was made:
+    // its time of death never moves the mob's timer, and its close infers none.
+    const [mob] = ev.mobId !== null && !ev.earthquake ? await tx.select().from(mobs).where(eq(mobs.id, ev.mobId)) : [];
+    const earthquake = !!mob && quakeActive(mob);
+    await tx.update(events).set({ status: "live", panelDirtyAt: new Date(), payoutDirtyAt: new Date(), updatedAt: new Date(), ...(payoutRule ? { payoutRule } : {}), ...(earthquake ? { earthquake: true } : {}) }).where(eq(events.id, eventId));
     await recordAudit(tx, SYSTEM_ACTOR, { type: "event", action: "event.started", summary: `${ev.title} started`, entityType: "event", entityId: eventId });
     // A raid for a mob ends the hourly roles held on that mob (its trackers and the like); other roles carry on.
     if (guild && ev.mobId !== null && ev.awardsDkp && !ev.testMode) await closeRolesForRaid(tx, guild, ev.mobId);
