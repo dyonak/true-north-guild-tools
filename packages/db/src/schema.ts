@@ -317,8 +317,8 @@ export const characters = pgTable(
     index("characters_member_idx").on(t.guildId, t.memberId),
     memberFk("characters_member_fk", t, t.memberId),
     check("characters_level_range", sql`${t.level} is null or (${t.level} between 1 and 60)`),
-    // One word of plain letters, capital first. Core normalizeCharacterName also checks the length.
-    check("characters_name_format", sql`${t.name} ~ '^[A-Z][A-Za-z]*$'`),
+    // A first name and an optional last name after one space: plain letters, capital first. Core normalizeCharacterName also checks the lengths.
+    check("characters_name_format", sql`${t.name} ~ '^[A-Z][A-Za-z]*( [A-Z][A-Za-z]*)?$'`),
   ],
 );
 

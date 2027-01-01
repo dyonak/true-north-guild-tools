@@ -9,6 +9,7 @@ import { chargeItem, MAX_AMOUNT, refundItem } from "./dkp";
 import { featureEnabled } from "./guild-settings";
 import { saveItemInfo, type Item } from "./items";
 import { inferTod } from "./pop";
+import { resolveCharacterByName } from "./roster";
 import { itemLinksIn, queueItemLinks } from "./scrape";
 import { fetchWikiItem, wikiKind, type ItemInfo, type ItemStat } from "./wiki-loot";
 
@@ -147,7 +148,7 @@ function requireLootOpen(guild: GuildLike, actor: Actor, ev: EventRow) {
 
 /** Roster characters for autocomplete, any member's: names starting with the text first. */
 export async function suggestRosterCharacters(db: Tx, text: string, limit = 25) {
-  const q = text.trim().replace(/[%_\\]/g, "");
+  const q = text.trim().replace(/[%_\\]/g, "").replace(/\s+/g, " ");
   return db
     .select({ id: characters.id, name: characters.name, memberName: members.displayName })
     .from(characters)
@@ -176,7 +177,7 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
     if (!Number.isInteger(cost) || cost < min || cost > MAX_AMOUNT) throw new UserError(`The cost must be a whole number from ${min} to ${MAX_AMOUNT}.`);
   }
   const who = characterName.trim();
-  const [character] = who ? await db.select().from(characters).where(sql`lower(${characters.name}) = ${who.toLowerCase()}`).limit(1) : [];
+  const character = await resolveCharacterByName(db, who);
   if (!character) throw new UserError(who ? `There's no character called ${who} on the roster.` : "Pick the character who won the item.");
   const item = await resolveLootItem(db, raw, wiki);
   const [row] = await db

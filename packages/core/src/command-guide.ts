@@ -126,7 +126,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
     commands: [
       {
         command: "/character add",
-        what: "Add a character. Class, race, and level are optional.",
+        what: "Add a character by its first name, or its first and last name if it has a surname. Class, race, and level are optional.",
         example: "/character add name:Thorin class:Fighter race:Dwarf level:12",
         note: "Officers can add player:@someone to add a character for another member.",
       },
@@ -134,7 +134,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         command: "/character edit",
         what: "Change a character's name, class, race, or level. Only the fields you fill in change.",
         example: "/character edit character:Thorin level:15",
-        note: "Officers can add player:@someone to move the character to another member.",
+        note: "To add a surname, rename the character: /character edit character:Thorin name:Thorin Oakenshield. Officers can add player:@someone to move the character to another member.",
       },
       {
         command: "/character remove",

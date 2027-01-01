@@ -5,27 +5,48 @@ import { setSkillAction, updateCharacterAction } from "@/lib/character-actions";
 
 type Option = { id: number; name: string };
 
-/** Name input that capitalizes the first letter as you type (the game requires it). */
+function capitalizeAsTyped(el: HTMLInputElement) {
+  const v = el.value;
+  if (v && v[0] !== v[0]!.toUpperCase()) {
+    const pos = el.selectionStart;
+    el.value = v[0]!.toUpperCase() + v.slice(1);
+    if (pos !== null) el.setSelectionRange(pos, pos);
+  }
+}
+
+/**
+ * First name and optional last name inputs. Each capitalizes its first letter
+ * as you type (the game requires it). The two together are the character's name.
+ */
 export function CharacterNameInput() {
   return (
-    <input
-      name="name"
-      required
-      minLength={3}
-      maxLength={32}
-      pattern="[A-Za-z]+"
-      title="One word, letters only: no spaces, numbers, or special characters"
-      autoComplete="off"
-      onChange={(e) => {
-        const el = e.currentTarget;
-        const v = el.value;
-        if (v && v[0] !== v[0]!.toUpperCase()) {
-          const pos = el.selectionStart;
-          el.value = v[0]!.toUpperCase() + v.slice(1);
-          if (pos !== null) el.setSelectionRange(pos, pos);
-        }
-      }}
-    />
+    <>
+      <label>
+        First name
+        <input
+          name="name"
+          required
+          minLength={3}
+          maxLength={32}
+          pattern="[A-Za-z]+"
+          title="Letters only: no spaces, numbers, or special characters"
+          autoComplete="off"
+          onChange={(e) => capitalizeAsTyped(e.currentTarget)}
+        />
+      </label>
+      <label>
+        Last name <span className="muted">(optional)</span>
+        <input
+          name="lastName"
+          minLength={2}
+          maxLength={32}
+          pattern="[A-Za-z]+"
+          title="The character's surname, if it has one. Letters only."
+          autoComplete="off"
+          onChange={(e) => capitalizeAsTyped(e.currentTarget)}
+        />
+      </label>
+    </>
   );
 }
 
