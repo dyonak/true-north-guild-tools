@@ -1234,7 +1234,7 @@ export interface EventView {
   mobName: string | null;
   /** The mob has a respawn time, so it keeps a time of death (/tod). */
   mobTimed: boolean;
-  loot: { id: number; name: string; url: string | null; itemId: number | null; characterName: string | null; memberId: string | null; addedBy: string | null; createdAt: Date }[];
+  loot: { id: number; name: string; url: string | null; itemId: number | null; characterName: string | null; memberId: string | null; addedBy: string | null; createdAt: Date; cost: number | null }[];
 }
 
 export async function eventView(db: Tx, eventId: number): Promise<EventView | null> {
@@ -1291,7 +1291,7 @@ export async function eventView(db: Tx, eventId: number): Promise<EventView | nu
     typeName: type?.name ?? null,
     mobName: mob?.name ?? null,
     mobTimed: mob?.respawnMinutes != null,
-    loot: loot.map((l) => ({ id: l.id, name: l.name, url: l.url, itemId: l.itemId, characterName: l.characterName, memberId: l.memberId, addedBy: l.addedBy, createdAt: l.createdAt })),
+    loot: loot.map((l) => ({ id: l.id, name: l.name, url: l.url, itemId: l.itemId, characterName: l.characterName, memberId: l.memberId, addedBy: l.addedBy, createdAt: l.createdAt, cost: l.cost })),
   };
 }
 

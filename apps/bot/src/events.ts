@@ -20,6 +20,7 @@ import {
 } from "discord.js";
 import {
   archiveTime,
+  listEventLoot,
   queueAttendanceReviews,
   sendsAttendanceReviews,
   inferTod,
@@ -130,6 +131,17 @@ const unix = (d: Date) => Math.floor(d.getTime() / 1000);
 const clip = (s: string, n = 1024) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** How to record a time of death, for batphone events. */
+/** Who the loot lock warning pings: the event's creator and each marked item winner, once each (at most 50, to stay in one message). */
+export function closeWarningUsers(createdBy: string | null, winners: string[]) {
+  return [...new Set([...(createdBy ? [createdBy] : []), ...winners])].slice(0, 50);
+}
+
+/** The heads-up posted three hours before an event closes and its items lock. */
+export function closeWarningText(title: string, closeAtUnix: number, users: string[], reviews: boolean) {
+  const who = users.map((u) => `<@${u}>`).join(" ");
+  return `⏳ ${who ? `${who} ` : ""}**${title}** closes <t:${closeAtUnix}:R>. Creator and item winners: check that every item is recorded with the right winner and cost. Add what's missing with \`/event item add\` in the discussion thread before then. Once it's closed, items are locked and only an officer can fix them, until the event is archived.${reviews ? " Everyone on its attendance is being sent a DM with their attendance, DKP and items to check." : ""}`;
+}
+
 export function todInstructions(mob: string) {
   return `☠️ When **${mob}** dies, record the time of death: \`/tod mob:${mob}\` (add \`minutes_ago:5\` if it died a few minutes ago). If an item is recorded with \`/event item add\` first, that time is used.`;
 }
@@ -170,7 +182,7 @@ export function renderPanel(view: EventView, ctx: BotContext, now = new Date()) 
   if (levels) lines.push(`⭐ Level ${levels}`);
   if (!dkp) {
     if (ev.status === "live") lines.push(`**Active** · this channel is removed <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
-  } else if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked. Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
+  } else if (ev.status === "closed") lines.push(`**Closed** · 🔒 Items are locked (officers can still fix them). Fix your attendance with **My attendance** until it's archived <t:${unix(archiveTime(ev, ctx.guild.settings))}:R>.`);
   else if (ev.status === "live") lines.push(`**${ev.endedAt ? "Raid ended" : ev.checksPausedAt ? "Paused" : "Active"}** · closes on its own <t:${unix(new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000))}:R>. Record drops with \`/event item add\` in the discussion thread: **Add Item** below shows how.`);
   else if (ev.status !== "scheduled") lines.push(`**${STATUS_LABEL[ev.status]}**`);
   const next = dkp ? nextCheck(ev, timedTickCount(view.ticks, ev), now) : null;
@@ -649,20 +661,23 @@ export class EventRunner {
     await this.ctx.run((db) => clearReminderMessage(db, ev.id));
   }
 
-  /** Three hours before the automatic close: officers and the creator get a heads-up in the channel. */
+  /**
+   * Three hours before the automatic close: the event's creator and everyone
+   * marked as an item's winner get a heads-up in the channel (Dustin,
+   * 2027-01-01; it used to ping the officer role).
+   */
   private async warnClose(ev: EventRow) {
     const channel = await this.channelOf(ev);
     const closeAt = new Date(ev.startAt.getTime() + AUTO_CLOSE_HOURS * 3_600_000);
     // Test events live in a hidden category: ping only the creator there.
-    const officerRole = ev.testMode ? undefined : [...this.ctx.roleMap].find(([, r]) => r === "officer")?.[0];
-    const users = ev.createdBy ? [ev.createdBy] : [];
-    const who = [officerRole ? `<@&${officerRole}>` : null, ...users.map((u) => `<@${u}>`)].filter(Boolean).join(" ");
+    const winners = ev.testMode ? [] : (await this.ctx.run((db) => listEventLoot(db, ev.id))).map((l) => l.memberId).filter((id): id is string => !!id);
+    const users = closeWarningUsers(ev.createdBy, winners);
     // With DKP on for everyone, each attendee is sent their own overview to check (queued here, sent a few per pass).
     const reviews = sendsAttendanceReviews(this.ctx.guild, ev);
     if (channel) {
       await channel.send({
-        content: `⏳ ${who} **${ev.title}** closes <t:${unix(closeAt)}:R>. Record any items with \`/event item add\` in the discussion thread before then; once it's closed, items are locked.${reviews ? " Everyone on its attendance is being sent a DM with their attendance, DKP and items to check." : ""}`,
-        allowedMentions: { users, roles: officerRole ? [officerRole] : [] },
+        content: closeWarningText(ev.title, unix(closeAt), users, reviews),
+        allowedMentions: { users, roles: [] },
         nonce: messageNonce("w", ev.id),
         enforceNonce: true,
       });
@@ -718,7 +733,7 @@ export class EventRunner {
     const rough = await this.ctx.run((db) => inferTod(db, ev, "close", ev.closedAt ?? new Date()));
     const mob = rough ? ((await this.ctx.run((db) => eventView(db, ev.id)))?.mobName ?? ev.title) : null;
     const todLine = rough && mob ? `\n⚠️ Nobody recorded a time of death, so a rough one was set from the close: <t:${unix(rough)}:f>. If you know the real time, use \`/tod mob:${mob} minutes_ago:<minutes>\`.` : "";
-    await post(channel, `🔒 **${ev.title}** is closed. Items are now locked. You can still fix your attendance with **My attendance** in the panel until the event is archived <t:${unix(archiveAt)}:R>.${todLine}`, [], messageNonce("c", ev.id));
+    await post(channel, `🔒 **${ev.title}** is closed. Items are now locked; if one is wrong or missing, an officer can still fix it until the event is archived. You can still fix your attendance with **My attendance** in the panel until the event is archived <t:${unix(archiveAt)}:R>.${todLine}`, [], messageNonce("c", ev.id));
     await this.ctx.run((db) => markEventNotice(db, ev.id, "closeNotice"));
   }
 
