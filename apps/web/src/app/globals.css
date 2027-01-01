@@ -88,6 +88,9 @@ button.link { background: none; border: 0; color: var(--accent); padding: 0.2rem
 button.link.danger { color: var(--danger); }
 .char-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
 .char-head form { display: inline; }
+.char-head form.rename-char { display: block; flex: 1; margin-bottom: 0.5rem; }
+.rename-char .row + .row { margin-top: 0.5rem; }
+.char-head h3 .link { font-weight: normal; }
 .char h4 { margin: 1rem 0 0.25rem; font-size: 0.95rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; border-top: 1px solid var(--border); padding-top: 0.75rem; }
 .autosave { margin-top: 0.75rem; }
 .save-status.saving { color: var(--muted); }

@@ -57,7 +57,7 @@ export async function updateCharacterAction(_: ActionState, fd: FormData): Promi
   return runAction(async () => {
     const v = await requireMember();
     // Only the fields sent are changed, so the card can save one field at a time.
-    // Names can't be changed from the web.
+    // The name has its own form (renameCharacterAction).
     const c = await scoped((db) => updateCharacter(db, v.actor, id(fd), {
       level: requiredInt(fd, "level", "Level"),
       classId: requiredInt(fd, "classId", "Class"),
@@ -66,6 +66,16 @@ export async function updateCharacterAction(_: ActionState, fd: FormData): Promi
       originalOwner: fd.has("originalOwner") ? str(fd, "originalOwner") || null : undefined,
     }));
     return `Saved ${c.name}.`;
+  }, PATHS);
+}
+
+/** Changes a character's first and last name (the owner, or an officer). */
+export async function renameCharacterAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const v = await requireMember();
+    const name = [str(fd, "name"), str(fd, "lastName")].filter(Boolean).join(" ");
+    const c = await scoped((db) => updateCharacter(db, v.actor, id(fd), { name }));
+    return `Renamed to ${c.name}.`;
   }, PATHS);
 }
 

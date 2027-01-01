@@ -245,6 +245,10 @@ describe("characters", () => {
     // A last name can be added later by renaming.
     const renamed = await updateCharacter(db, alice, solo.id, { name: "Korgan Ironfist" });
     expect(renamed.name).toBe("Korgan Ironfist");
+    // Someone else's character can't be renamed, except by an officer.
+    await expect(updateCharacter(db, bob, solo.id, { name: "Korgan Stolen" })).rejects.toBeInstanceOf(PermissionError);
+    const byOfficer = await updateCharacter(db, actorFor(OFFICER, ["member", "officer"], "Olga"), jones.id, { name: "Thrandor Jonas" });
+    expect(byOfficer.name).toBe("Thrandor Jonas");
     expect((await resolveCharacterByName(db, "korgan"))?.id).toBe(solo.id);
     // Autocomplete finds a character by the start of either name.
     const names = (await suggestCharacters(db, alice, "iron")).map((r) => r.name);
