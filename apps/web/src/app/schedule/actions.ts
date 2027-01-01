@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import {
   addEventLoot,
+  earlierSameLoot,
   adjustForEvent,
   deleteCheckpoint,
   checkpointLabel,
@@ -282,7 +283,9 @@ export async function addItemAction(_: ActionState, fd: FormData): Promise<Actio
     const r = await scoped((db) => addEventLoot(db, v.actor, v.guild, Number(str(fd, "eventId")), raw, str(fd, "character") ?? "", wiki, cost, { announce: true }));
     const note = r.added ? " It's new to the item list." : r.known ? "" : " It isn't in the item list, so it was kept as typed.";
     const spent = r.loot.cost ? ` Cost: ${r.loot.cost}.` : r.costMissing ? " No cost was entered, so nothing was charged. If you bid on it, remove it and add it again with your winning bid." : "";
-    return `${r.loot.name} added for ${r.loot.characterName}.${spent}${note}`;
+    const earlier = await scoped((db) => earlierSameLoot(db, r.loot));
+    const again = earlier ? ` Heads up: ${r.loot.name} is now recorded ${earlier === 1 ? "twice" : `${earlier + 1} times`} for ${r.loot.characterName} at this raid. If one is a mistake, use Remove on the extra one.` : "";
+    return `${r.loot.name} added for ${r.loot.characterName}.${spent}${note}${again}`;
   }, ["/schedule"]);
 }
 

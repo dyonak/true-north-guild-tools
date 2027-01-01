@@ -261,6 +261,34 @@ export function lootLine(loot: Pick<LootRow, "name" | "url" | "characterName" | 
   return `💰 ${name} went to ${who} at ${eventTitle}.${loot.cost ? ` Cost: **${loot.cost}**.` : ""}`;
 }
 
+/**
+ * How many times this item was already recorded for the same person at the
+ * same event before this entry (0 = this is the only one so far). The same
+ * item means the same item-list entry, or the same name for one kept as typed.
+ */
+export async function earlierSameLoot(db: Tx, loot: Pick<LootRow, "id" | "eventId" | "memberId" | "itemId" | "name">) {
+  if (!loot.memberId) return 0;
+  const same = loot.itemId !== null ? or(eq(eventLoot.itemId, loot.itemId), sql`lower(${eventLoot.name}) = ${loot.name.toLowerCase()}`) : sql`lower(${eventLoot.name}) = ${loot.name.toLowerCase()}`;
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(eventLoot)
+    .where(and(eq(eventLoot.eventId, loot.eventId), eq(eventLoot.memberId, loot.memberId), sql`${eventLoot.id} < ${loot.id}`, same));
+  return row?.n ?? 0;
+}
+
+/**
+ * The alert under an item recorded for the same person more than once at one
+ * event (Dustin, 2027-01-01): pings the winner and whoever entered it, says it
+ * is there more than once, and how to remove the extra. `ping` lists who to mention.
+ */
+export function duplicateLootAlert(loot: Pick<LootRow, "name" | "characterName" | "memberId" | "addedBy" | "cost">, earlier: number): { text: string; ping: string[] } | null {
+  if (earlier < 1 || !loot.memberId) return null;
+  const ping = [...new Set([loot.memberId, loot.addedBy].filter((id): id is string => !!id))];
+  const times = earlier === 1 ? "twice" : `${earlier + 1} times`;
+  const text = `\n⚠️ ${ping.map((id) => `<@${id}>`).join(" ")} **${loot.name}** is now recorded ${times} for ${loot.characterName ?? "this person"} at this raid${loot.cost ? ", and each entry charges its cost" : ""}. If one is a mistake, whoever entered it (or an officer) can remove it with \`/event item delete\` in the event's thread, or with Remove in the Items list on the event's page, while the raid is still open.`;
+  return { text, ping };
+}
+
 /** An item added on the site this long ago is no longer announced (the bot was down, or the event has no channel). */
 export const LOOT_NOTICE_MAX_AGE_MS = 60 * 60_000;
 

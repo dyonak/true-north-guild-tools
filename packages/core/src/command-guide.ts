@@ -216,14 +216,14 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         command: "/event kill",
         what: "Record a kill at the event; the bot notes who is in voice at that moment. An event can have several kills, of its own mob or any raid mob. Officers and the event's creator, in the event's thread or channel while it's active.",
         example: "/event kill mob:Thrallmaster Zladen",
-        note: "Same as the Add Kill button in the event's channel. /tod and items never record a kill. It works only where a kill pays DKP: the event's type and mob need a Kill value. Missed the voice check? Use My attendance. On a single award raid (what a batphone opens) it marks the whole raid Kill, like its Kill button: everyone on its attendance gets the one Kill award.",
+        note: "Same as the Add Kill button in the event's channel. /tod and items never record a kill. It works only where a kill pays DKP: the event's type and mob need a Kill value. Missed the voice check? Use My attendance. On a single award raid (what a batphone opens) it marks the whole raid Kill, like its Kill button: everyone on its attendance gets the one Kill award. Any applicant or member can mark a single award raid.",
         events: true,
       },
       {
         command: "/event nokill",
         what: "Record a failed attempt at the event; the bot notes who is in voice at that moment, and they get the No Kill value. An event can have several. Officers only, in the event's thread or channel while it's active.",
         example: "/event nokill",
-        note: "Same as the Add No-Kill button in the event's channel. To take one back, an officer deletes its checkpoint on the event page. On a single award raid it marks the whole raid No Kill, like its No Kill button; press Kill to switch it.",
+        note: "Same as the Add No-Kill button in the event's channel. To take one back, an officer deletes its checkpoint on the event page. On a single award raid it marks the whole raid No Kill, like its No Kill button; press Kill to switch it. Any applicant or member can mark a single award raid.",
         events: true,
       },
       {

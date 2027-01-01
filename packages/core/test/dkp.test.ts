@@ -18,6 +18,8 @@ import {
   formatDate,
   memberActivity,
   addEventLoot,
+  duplicateLootAlert,
+  earlierSameLoot,
   allAttendance,
   allBalances,
   adjustForEvent,
@@ -511,6 +513,27 @@ describe("event awards", () => {
     }
     const balance = async (eventId: number, who: string) => (await asArchived(eventId, () => allBalances(db))).byMember.get(who)?.balance ?? 0;
 
+    it("counts an item recorded again for the same person, and words the alert", async () => {
+      const ev = await batphoneRaid();
+      const first = await addEventLoot(db, a, on, ev.id, "Robe", "Annmain", undefined, 10);
+      expect(await earlierSameLoot(db, first.loot)).toBe(0);
+      expect(duplicateLootAlert(first.loot, 0)).toBeNull();
+      // Someone else's item of the same name is not a repeat.
+      const other = await addEventLoot(db, a, on, ev.id, "Robe", "Bodru", undefined, 10);
+      expect(await earlierSameLoot(db, other.loot)).toBe(0);
+      const second = await addEventLoot(db, b, on, ev.id, "robe", "Annmain", undefined, 10);
+      expect(await earlierSameLoot(db, second.loot)).toBe(1);
+      const alert = duplicateLootAlert(second.loot, 1)!;
+      expect(alert.ping).toEqual([A, B]);
+      expect(alert.text).toContain(`<@${A}> <@${B}> **${second.loot.name}** is now recorded twice for Annmain`);
+      expect(alert.text).toContain("/event item delete");
+      // The winner entering their own repeat is pinged once.
+      const third = await addEventLoot(db, a, on, ev.id, "Robe", "Annmain", undefined, 10);
+      expect(await earlierSameLoot(db, third.loot)).toBe(2);
+      expect(duplicateLootAlert(third.loot, 2)).toMatchObject({ ping: [A] });
+      expect(duplicateLootAlert(third.loot, 2)!.text).toContain("3 times");
+    });
+
     it("pays Kill or No Kill once to everyone on the rolling attendance, as it's marked, and can be switched", async () => {
       const ev = await batphoneRaid();
       await recordTick(db, ev.id, 0, [A], 1);
@@ -520,11 +543,11 @@ describe("event awards", () => {
       expect(loot.todRecorded).toBe(false);
       expect(await gridTotals(ev.id)).toEqual({});
       expect((await getEvent(db, ev.id))!.endedAt).toBeNull();
-      // Only officers and whoever sent the batphone can mark it.
-      await expect(setSingleOutcome(db, a, on, ev, "kill")).rejects.toThrow(/officers or the event's creator/);
+      // Any applicant or member can mark it; someone outside the guild can't.
+      await expect(setSingleOutcome(db, actorFor("999999999999999999", [], "Stranger"), on, ev, "kill")).rejects.toThrow(/applicants and members/);
       await expect(recordKill(db, officer, on, ev)).rejects.toThrow(/Kill or No Kill/);
       // Kill: voice is read once more (Bo joined late) and the raid ends.
-      expect(await setSingleOutcome(db, officer, on, ev, "kill")).toMatchObject({ changed: true, read: true, word: "Kill", from: null });
+      expect(await setSingleOutcome(db, actorFor(A, ["applicant"], "Ann"), on, ev, "kill")).toMatchObject({ changed: true, read: true, word: "Kill", from: null });
       const [read] = await pendingKills(db, ev.id);
       await recordKillVoice(db, read!.id, [B], false);
       let now = (await getEvent(db, ev.id))!;

@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, DiscordAPIError, MessageFlags, type ButtonInteraction, type ModalSubmitInteraction, type StringSelectMenuInteraction } from "discord.js";
-import { LOOT_NOTICE_MAX_AGE_MS, lootLine, lootNoticeDone, pendingLootNotices, featureEnabled, itemCostRequired, MIN_ITEM_COST, requireItemButtons, type Actor, type EventRow } from "@tn/core";
+import { LOOT_NOTICE_MAX_AGE_MS, lootLine, duplicateLootAlert, earlierSameLoot, lootNoticeDone, pendingLootNotices, featureEnabled, itemCostRequired, MIN_ITEM_COST, requireItemButtons, type Actor, type EventRow } from "@tn/core";
 import type { BotContext } from "./context";
 import { log } from "./log";
 
@@ -81,7 +81,8 @@ export async function announceSiteItems(ctx: BotContext, nonce: (lootId: number)
       continue;
     }
     const by = row.addedByName ? ` Added on the site by ${row.addedByName}.` : " Added on the site.";
-    const content = `${lootLine(row.loot, row.title)}${by}`.slice(0, 2000);
+    const again = duplicateLootAlert(row.loot, await ctx.run((db) => earlierSameLoot(db, row.loot)));
+    const content = `${lootLine(row.loot, row.title)}${by}${again?.text ?? ""}`.slice(0, 2000);
     let posted = false;
     let retry = false;
     for (const id of [row.threadId, row.channelId]) {
@@ -89,7 +90,7 @@ export async function announceSiteItems(ctx: BotContext, nonce: (lootId: number)
       try {
         const target = await guild.channels.fetch(id);
         if (!target?.isTextBased() || (target.isThread() && target.locked)) continue;
-        await target.send({ content, allowedMentions: { parse: [] }, nonce: nonce(row.loot.id), enforceNonce: true });
+        await target.send({ content, allowedMentions: { parse: [], users: again?.ping ?? [] }, nonce: nonce(row.loot.id), enforceNonce: true });
         posted = true;
       } catch (err) {
         // Gone or closed to the bot: try the next place. Anything else (Discord unreachable): try again next pass.

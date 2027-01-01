@@ -577,14 +577,19 @@ export function noKillWorth(snap: PayoutSnapshot, mobId: number | null) {
  * Marks a single award raid Kill or No Kill (the panel's buttons, the event
  * page, /event kill, /event nokill). Marking it again switches it, until the
  * event is archived. The first mark of a running raid ends it and reads voice
- * once more for its rolling attendance. Officers and the event's creator
- * (whoever sent the batphone).
+ * once more for its rolling attendance. Any applicant or above (Dustin,
+ * 2027-01-01: "anyone can set kill/no-kill"); test events stay with the people
+ * who can edit them. Hourly raids' kills and no kills keep their own rules.
  */
+export function canSetOutcome(access: Access | null | undefined, actorId: string | null | undefined, ev: Pick<EventRow, "createdBy" | "testMode">) {
+  return canEditEvent(access, actorId, ev) || (!!access?.isGuildMember && !ev.testMode);
+}
+
 export async function setSingleOutcome(db: Tx, actor: Actor, guild: GuildLike, ev: EventRow, outcome: "kill" | "no_kill") {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
   requireDkpEvent(ev, "kills");
   if (!ev.singleAward) throw new UserError("Only single award raids are marked Kill or No Kill as a whole.");
-  if (!canEditEvent(actor.access, actor.discordId, ev)) throw new PermissionError("Only officers or the event's creator can mark this raid Kill or No Kill.");
+  if (!canSetOutcome(actor.access, actor.discordId, ev)) throw new PermissionError("Only guild applicants and members can mark this raid Kill or No Kill.");
   if (ev.status === "scheduled") throw new UserError("This raid hasn't started yet.");
   if (ev.status !== "live" && ev.status !== "closed") throw new UserError("This event is archived, so its award is final.");
   const word = outcome === "kill" ? "Kill" : "No Kill";

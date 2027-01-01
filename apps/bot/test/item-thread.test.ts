@@ -6,7 +6,7 @@ const CHANNEL = "223456789012345678";
 
 vi.mock("@tn/core", async (orig) => {
   const real = await orig<typeof import("@tn/core")>();
-  return { ...real, pendingLootNotices: vi.fn(), lootNoticeDone: vi.fn() };
+  return { ...real, pendingLootNotices: vi.fn(), lootNoticeDone: vi.fn(), earlierSameLoot: vi.fn(async (_db: unknown, l: { id: number }) => (l.id === 9 ? 1 : 0)) };
 });
 
 describe("items added on the site", () => {
@@ -35,6 +35,12 @@ describe("items added on the site", () => {
     const r = await run([row(1)], { [THREAD]: "ok", [CHANNEL]: "ok" });
     expect(r.sent).toEqual([{ to: THREAD, content: "💰 **Mirage** went to **Kaela** <@333333333333333333> at Sandlord. Cost: **25**. Added on the site by Olive.", nonce: "li.1" }]);
     expect(r.done).toEqual([1]);
+  });
+
+  it("say so, pinging the winner and whoever entered it, when the same item is there twice for one person", async () => {
+    const r = await run([row(9, { loot: { ...loot(9), addedBy: "444444444444444444" } })], { [THREAD]: "ok" });
+    expect(r.sent[0]!.content).toContain("Added on the site by Olive.\n⚠️ <@333333333333333333> <@444444444444444444> **Mirage** is now recorded twice for Kaela at this raid");
+    expect(r.sent[0]!.content).toContain("/event item delete");
   });
 
   it("go to the event channel when the thread is locked, gone or missing", async () => {
