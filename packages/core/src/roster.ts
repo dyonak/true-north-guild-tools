@@ -5,11 +5,13 @@ import {
   characters,
   classes,
   eventLoot,
+  eventTicks,
   events,
   keys,
   members,
   races,
   skills,
+  tickAttendance,
   type Tx,
 } from "@tn/db";
 import { recordAudit, type Actor } from "./audit";
@@ -777,7 +779,7 @@ export async function rosterCharacterDetails(db: Tx, characterIds: number[]) {
  * (test events don't count).
  */
 export async function rosterMembers(db: Tx, opts: { includeDeparted?: boolean } = {}) {
-  const [rows, loot] = await Promise.all([
+  const [rows, loot, seen, counts] = await Promise.all([
     db
       .select({
         discordId: members.discordId,
@@ -786,6 +788,8 @@ export async function rosterMembers(db: Tx, opts: { includeDeparted?: boolean } 
         roles: members.roles,
         status: members.status,
         inServer: members.inServer,
+        lastMessageAt: members.lastMessageAt,
+        trackedSince: members.createdAt,
       })
       .from(members)
       .where(opts.includeDeparted ? undefined : eq(members.status, "active"))
@@ -803,9 +807,60 @@ export async function rosterMembers(db: Tx, opts: { includeDeparted?: boolean } 
       .innerJoin(events, eq(events.id, eventLoot.eventId))
       .where(and(sql`${eventLoot.memberId} is not null`, eq(events.testMode, false)))
       .orderBy(eventLoot.memberId, desc(eventLoot.createdAt), desc(eventLoot.id)),
+    // Latest attendance check each member is on. Test events don't count.
+    db
+      .select({ memberId: tickAttendance.memberId, at: sql<string>`max(${eventTicks.takenAt})` })
+      .from(tickAttendance)
+      .innerJoin(eventTicks, eq(eventTicks.id, tickAttendance.tickId))
+      .innerJoin(events, eq(events.id, eventTicks.eventId))
+      .where(eq(events.testMode, false))
+      .groupBy(tickAttendance.memberId),
+    db.select({ memberId: characters.memberId, n: sql<number>`count(*)::int` }).from(characters).groupBy(characters.memberId),
   ]);
   const last = new Map(loot.map(({ memberId, ...l }) => [memberId!, l]));
-  return rows.map((m) => ({ ...m, lastPurchase: last.get(m.discordId) ?? null }));
+  const attended = new Map(seen.map((r) => [r.memberId, new Date(r.at)]));
+  const chars = new Map(counts.map((r) => [r.memberId, r.n]));
+  return rows.map((m) => ({
+    ...m,
+    lastPurchase: last.get(m.discordId) ?? null,
+    lastAttendanceAt: attended.get(m.discordId) ?? null,
+    characterCount: chars.get(m.discordId) ?? 0,
+  }));
+}
+
+/** Missing Members Report: how long without a Discord message or an attendance check. */
+export const MISSING_MONTHS = 6;
+
+/** The moment MISSING_MONTHS calendar months before `now`. */
+export function missingCutoff(now = new Date()): Date {
+  const d = new Date(now);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - MISSING_MONTHS);
+  // Aug 31 less 6 months is the end of February, not early March.
+  d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+  return d;
+}
+
+/** The later of a member's last Discord message and last attendance check; null when the bot has seen neither. */
+export function lastSeenAt(m: { lastMessageAt: Date | null; lastAttendanceAt: Date | null }): Date | null {
+  if (m.lastMessageAt && m.lastAttendanceAt) return m.lastMessageAt > m.lastAttendanceAt ? m.lastMessageAt : m.lastAttendanceAt;
+  return m.lastMessageAt ?? m.lastAttendanceAt;
+}
+
+/**
+ * Not seen in MISSING_MONTHS months. A member the bot has never seen counts
+ * from the day it started tracking them, so nobody is listed only because
+ * nothing was being recorded yet.
+ */
+export function isMissing(m: { lastMessageAt: Date | null; lastAttendanceAt: Date | null; trackedSince: Date }, now = new Date()): boolean {
+  return (lastSeenAt(m) ?? m.trackedSince) < missingCutoff(now);
+}
+
+/** When the bot started recording this guild's members: the report can't reach back past it. */
+export async function rosterTrackingStart(db: Tx): Promise<Date | null> {
+  const [row] = await db.select({ at: sql<string | null>`min(${members.createdAt})` }).from(members);
+  return row?.at ? new Date(row.at) : null;
 }
 
 /** Autocomplete helper: characters the actor can manage whose name starts with the text. */

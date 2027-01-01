@@ -22,7 +22,16 @@ export interface RosterMember {
   attendance?: number | null;
   attended?: number;
   lastPurchase?: { name: string; href: string | null; external: boolean; cost: number | null; date: string; at: number } | null;
+  /** Only sent to officers: the later of their last Discord message and last attendance check ("Never" when neither). */
+  lastSeen?: { label: string; at: number | null };
+  /** Outside the page's character filters: listed only by an officer report, which covers the whole roster. */
+  reportOnly?: boolean;
 }
+
+export type RosterReportKey = "zero" | "missing";
+/** Officer Roster Reports: the members each report lists, and the line that says what it looked for. */
+export type RosterReports = Record<RosterReportKey, { ids: string[]; description: string }>;
+const REPORT_TITLE: Record<RosterReportKey, string> = { zero: "Zero Character Report", missing: "Missing Members Report" };
 
 export interface RosterCharacter {
   id: number;
@@ -42,7 +51,7 @@ export interface RosterCharacter {
   gearSets?: { id: number | null; name: string; isDefault: boolean; itemCount: number }[];
 }
 
-type MemberKey = "name" | "dkp" | "attendance" | "role" | "lastPurchase";
+type MemberKey = "name" | "dkp" | "attendance" | "role" | "lastPurchase" | "lastSeen";
 type CharKey = "name" | "level" | "race" | "class" | "keys" | "skills" | "gear";
 type Sort<K> = { key: K; dir: 1 | -1 } | null;
 
@@ -52,9 +61,10 @@ const MEMBER_VALUE: Record<MemberKey, (m: RosterMember) => string | number | nul
   attendance: (m) => m.attendance,
   role: (m) => (m.role ? m.roleRank : null),
   lastPurchase: (m) => m.lastPurchase?.at,
+  lastSeen: (m) => m.lastSeen?.at,
 };
 /** Columns that start highest first on the first click. */
-const MEMBER_DESC = new Set<MemberKey>(["dkp", "attendance", "role", "lastPurchase"]);
+const MEMBER_DESC = new Set<MemberKey>(["dkp", "attendance", "role", "lastPurchase", "lastSeen"]);
 const CHAR_DESC = new Set<CharKey>(["level", "keys", "skills", "gear"]);
 
 /** Quotes a CSV cell when needed, and defuses values a spreadsheet would run as a formula. */
@@ -96,6 +106,8 @@ export function RosterTable({
   initialQuery = "",
   formId,
   truncated = false,
+  reports,
+  initialReport = null,
 }: {
   members: RosterMember[];
   characters: RosterCharacter[];
@@ -109,8 +121,12 @@ export function RosterTable({
   initialQuery?: string;
   formId?: string;
   truncated?: boolean;
+  /** Only sent to officers: shows the Officer Roster Reports panel. */
+  reports?: RosterReports;
+  initialReport?: RosterReportKey | null;
 }) {
-  const [view, setView] = useState<RosterView>(initialView);
+  const [view, setView] = useState<RosterView>(reports && initialReport ? "members" : initialView);
+  const [report, setReport] = useState<RosterReportKey | null>(reports ? initialReport : null);
   // Picked by hand: then Filter keeps the view instead of choosing one.
   const [picked, setPicked] = useState(false);
   const [query, setQuery] = useState(initialQuery);
@@ -126,7 +142,23 @@ export function RosterTable({
     window.history.replaceState(null, "", url);
   }
 
+  /** Runs a report (it shows in the Members table), or closes it when pressed again. */
+  function onReport(r: RosterReportKey | null) {
+    const next = r === report ? null : r;
+    setReport(next);
+    replaceParam("report", next ?? "");
+    if (next) {
+      setView("members");
+      setPicked(true);
+      replaceParam("view", "members");
+    }
+  }
+
   function onView(v: RosterView) {
+    if (v === "characters" && report) {
+      setReport(null);
+      replaceParam("report", "");
+    }
     setView(v);
     setPicked(true);
     replaceParam("view", v);
@@ -150,10 +182,18 @@ export function RosterTable({
     [skillId],
   );
 
+  const active = report && reports ? reports[report] : null;
+  const listedMembers = useMemo(() => {
+    if (!active) return members.filter((m) => !m.reportOnly);
+    const ids = new Set(active.ids);
+    return members.filter((m) => ids.has(m.id));
+  }, [members, active]);
+  const showLastSeen = report === "missing";
+
   const shownMembers = useMemo(() => {
-    const found = searchMembers(members, query);
+    const found = searchMembers(listedMembers, query);
     return memberSort ? sortBy(found, MEMBER_VALUE[memberSort.key], memberSort.dir) : found;
-  }, [members, query, memberSort]);
+  }, [listedMembers, query, memberSort]);
 
   const shownChars = useMemo(() => {
     const found = searchCharacters(characters, query);
@@ -166,9 +206,10 @@ export function RosterTable({
       if (showDkp) header.push("DKP", "30 Day RA %");
       header.push("Role");
       if (showDkp) header.push("Last purchase", "Last purchase DKP", "Last purchase date");
+      if (showLastSeen) header.push("Last seen");
       header.push("Characters", "Departed");
       download(
-        "members",
+        report === "zero" ? "zero-character-report" : report === "missing" ? "missing-members-report" : "members",
         header,
         shownMembers.map((m) => [
           m.name,
@@ -176,6 +217,7 @@ export function RosterTable({
           ...(showDkp ? [m.dkp ?? 0, m.attendance] : []),
           m.role,
           ...(showDkp ? [m.lastPurchase?.name, m.lastPurchase?.cost, m.lastPurchase?.date] : []),
+          ...(showLastSeen ? [m.lastSeen?.label] : []),
           m.characterNames.join(", "),
           m.departed ? "yes" : "",
         ]),
@@ -235,6 +277,7 @@ export function RosterTable({
           ) : null}
           <MTh k="role">Role</MTh>
           {showDkp ? <MTh k="lastPurchase">Last Purchase</MTh> : null}
+          {showLastSeen ? <MTh k="lastSeen" title="The later of their last Discord message and last attendance check">Last Seen</MTh> : null}
         </tr>
       </thead>
       <tbody>
@@ -276,6 +319,7 @@ export function RosterTable({
                 )}
               </td>
             ) : null}
+            {showLastSeen ? <td>{m.lastSeen?.at != null ? m.lastSeen.label : <span className="muted">Never</span>}</td> : null}
           </tr>
         ))}
       </tbody>
@@ -367,11 +411,42 @@ export function RosterTable({
 
   const isMembers = view === "members";
   const shown = isMembers ? shownMembers.length : shownChars.length;
-  const total = isMembers ? members.length : characters.length;
+  const total = isMembers ? listedMembers.length : characters.length;
   const noun = isMembers ? "member" : "character";
 
   return (
     <>
+      {reports ? (
+        <div className="panel officer-reports">
+          <h2>
+            <svg className="lock officer" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 1a5 5 0 0 0-5 5v4H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-1V6a5 5 0 0 0-5-5zm-3 9V6a3 3 0 0 1 6 0v4H9z" />
+            </svg>
+            Officer Roster Reports
+          </h2>
+          <div className="row">
+            {(Object.keys(REPORT_TITLE) as RosterReportKey[]).map((r) => (
+              <button key={r} type="button" className={report === r ? undefined : "secondary"} aria-pressed={report === r} onClick={() => onReport(r)}>
+                {REPORT_TITLE[r]}
+              </button>
+            ))}
+            {report ? (
+              <button type="button" className="secondary small" onClick={() => onReport(null)}>
+                Close report
+              </button>
+            ) : null}
+          </div>
+          {active && report ? (
+            <p className="report-note" aria-live="polite">
+              <strong>{REPORT_TITLE[report]}:</strong> {active.description}{" "}
+              <span className="muted">
+                {active.ids.length} member{active.ids.length === 1 ? "" : "s"} found.
+              </span>
+            </p>
+          ) : null}
+          {report ? <input type="hidden" name="report" form={formId} value={report} /> : null}
+        </div>
+      ) : null}
       <div className="table-tools">
         <div className="button-set" role="group" aria-label="Roster view">
           <button type="button" aria-pressed={isMembers} onClick={() => onView("members")}>Members</button>
@@ -402,7 +477,11 @@ export function RosterTable({
       </div>
       <div className="panel" style={{ padding: 0, overflowX: "auto" }}>
         {isMembers ? memberTable : characterTable}
-        {!shown ? <p className="muted center" style={{ padding: "2rem 1rem" }}>No {noun}s match.</p> : null}
+        {!shown ? (
+          <p className="muted center" style={{ padding: "2rem 1rem" }}>
+            {active && !active.ids.length ? "Nobody fits this report." : `No ${noun}s match.`}
+          </p>
+        ) : null}
       </div>
     </>
   );

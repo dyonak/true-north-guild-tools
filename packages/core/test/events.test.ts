@@ -30,6 +30,10 @@ import {
   recordBatphone,
   addEventLoot,
   rosterMembers,
+  rosterTrackingStart,
+  missingCutoff,
+  isMissing,
+  lastSeenAt,
   pendingLootNotices,
   lootNoticeDone,
   lootLine,
@@ -417,6 +421,31 @@ describe("events", () => {
     expect(list.map((m) => m.displayName)).toEqual([...list.map((m) => m.displayName)].sort((x, y) => x.toLowerCase().localeCompare(y.toLowerCase())));
     await db.update(events).set({ testMode: true }).where(eq(events.id, ev.id));
     expect((await rosterMembers(db)).find((m) => m.discordId === A)!.lastPurchase).toBeNull();
+  });
+
+  it("reports each member's last attendance check and character count, and who has gone missing", async () => {
+    const ev = await createEvent(db, recruiter, guild, rInput());
+    await startEvent(db, ev.id, TZ);
+    await recordTick(db, ev.id, 0, [A], 1);
+    const ann = (await rosterMembers(db)).find((m) => m.discordId === A)!;
+    expect(ann.lastAttendanceAt).toBeInstanceOf(Date);
+    expect(ann.characterCount).toBeGreaterThan(0);
+    await db.update(events).set({ testMode: true }).where(eq(events.id, ev.id));
+    expect((await rosterMembers(db)).find((m) => m.discordId === A)!.lastAttendanceAt).toBeNull();
+    expect(await rosterTrackingStart(db)).toBeInstanceOf(Date);
+
+    const now = new Date("2027-08-31T12:00:00Z");
+    expect(missingCutoff(now).toISOString()).toBe("2027-02-28T12:00:00.000Z");
+    const old = new Date("2027-01-15T00:00:00Z");
+    const fresh = new Date("2027-06-01T00:00:00Z");
+    // Either a message or an attendance check counts as seen.
+    expect(isMissing({ lastMessageAt: old, lastAttendanceAt: null, trackedSince: old }, now)).toBe(true);
+    expect(isMissing({ lastMessageAt: old, lastAttendanceAt: fresh, trackedSince: old }, now)).toBe(false);
+    expect(isMissing({ lastMessageAt: fresh, lastAttendanceAt: old, trackedSince: old }, now)).toBe(false);
+    // Never seen: only once the bot has tracked them for the whole period.
+    expect(isMissing({ lastMessageAt: null, lastAttendanceAt: null, trackedSince: fresh }, now)).toBe(false);
+    expect(isMissing({ lastMessageAt: null, lastAttendanceAt: null, trackedSince: old }, now)).toBe(true);
+    expect(lastSeenAt({ lastMessageAt: old, lastAttendanceAt: fresh })).toBe(fresh);
   });
 
   it("deletes an event before or after it starts, but not once archived", async () => {
