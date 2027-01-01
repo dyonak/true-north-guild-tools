@@ -2,6 +2,7 @@ import { ActionForm, Submit } from "@/components/ActionForm";
 import {
   AddSkillToggle,
   CharacterAutoSave,
+  CharacterNameHeading,
   CharacterNameInput,
   OriginalOwnerField,
   SkillValueSelect,
@@ -95,7 +96,7 @@ export function CharacterCards({
         return (
           <div key={c.id} className="panel char">
             <div className="char-head">
-              <h3>{c.name}</h3>
+              <CharacterNameHeading id={c.id} name={c.name} canEdit={canEdit} />
               {canEdit ? (
                 <ActionForm action={deleteCharacterAction} confirm={`Remove ${c.name} from the roster?`}>
                   <input type="hidden" name="id" value={c.id} />

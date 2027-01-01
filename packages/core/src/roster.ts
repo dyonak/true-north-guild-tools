@@ -552,6 +552,8 @@ export async function updateCharacter(db: Tx, actor: Actor, id: number, patch: C
       if (isUniqueViolation(err)) throw new UserError(`${set.name} is already on the roster.`);
       throw err;
     }
+    // Items the character won carry a copy of its name: keep it in step with a rename.
+    if (set.name) await tx.update(eventLoot).set({ characterName: set.name }).where(eq(eventLoot.characterId, id));
     const updated = (await getCharacter(tx, id))!;
     const before = snapshot(current);
     const after = snapshot(updated);

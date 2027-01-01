@@ -134,7 +134,7 @@ export const COMMAND_GUIDE: GuideCategory[] = [
         command: "/character edit",
         what: "Change a character's name, class, race, or level. Only the fields you fill in change.",
         example: "/character edit character:Thorin level:15",
-        note: "To add a surname, rename the character: /character edit character:Thorin name:Thorin Oakenshield. Officers can add player:@someone to move the character to another member.",
+        note: "To add a surname, rename the character: /character edit character:Thorin name:Thorin Oakenshield (or use Rename on My characters). Officers can add player:@someone to move the character to another member.",
       },
       {
         command: "/character remove",

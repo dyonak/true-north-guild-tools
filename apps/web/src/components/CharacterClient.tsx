@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
-import { setSkillAction, updateCharacterAction } from "@/lib/character-actions";
+import { renameCharacterAction, setSkillAction, updateCharacterAction } from "@/lib/character-actions";
 
 type Option = { id: number; name: string };
 
@@ -18,13 +18,14 @@ function capitalizeAsTyped(el: HTMLInputElement) {
  * First name and optional last name inputs. Each capitalizes its first letter
  * as you type (the game requires it). The two together are the character's name.
  */
-export function CharacterNameInput() {
+export function CharacterNameInput({ first, last }: { first?: string; last?: string | null } = {}) {
   return (
     <>
       <label>
         First name
         <input
           name="name"
+          defaultValue={first}
           required
           minLength={3}
           maxLength={32}
@@ -35,9 +36,10 @@ export function CharacterNameInput() {
         />
       </label>
       <label>
-        Last name <span className="muted">(optional)</span>
+        Last name (optional)
         <input
           name="lastName"
+          defaultValue={last ?? undefined}
           minLength={2}
           maxLength={32}
           pattern="[A-Za-z]+"
@@ -79,6 +81,60 @@ export function OriginalOwnerField({ label }: { label: string }) {
         </label>
       ) : null}
     </>
+  );
+}
+
+/**
+ * The character's name as the card's heading, with a Rename link for whoever
+ * can edit it: the link swaps the heading for first and last name boxes.
+ */
+export function CharacterNameHeading({ id, name, canEdit }: { id: number; name: string; canEdit: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  if (!open) {
+    return (
+      <h3>
+        {name}
+        {canEdit ? (
+          <>
+            {" "}
+            <button type="button" className="link small" title={`Change ${name}'s first or last name`} onClick={() => setOpen(true)}>
+              Rename
+            </button>
+          </>
+        ) : null}
+      </h3>
+    );
+  }
+  const [first = "", last] = name.split(" ");
+  return (
+    <form
+      className="rename-char"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (pending) return;
+        const fd = new FormData(e.currentTarget);
+        fd.set("id", String(id));
+        startTransition(async () => {
+          const r = await renameCharacterAction({}, fd);
+          if (r.error) setError(r.error);
+          else {
+            setError(null);
+            setOpen(false);
+          }
+        });
+      }}
+    >
+      <div className="row">
+        <CharacterNameInput first={first} last={last} />
+      </div>
+      <div className="row">
+        <button type="submit" className="small" disabled={pending}>{pending ? "Saving…" : "Save name"}</button>
+        <button type="button" className="link small" onClick={() => { setError(null); setOpen(false); }}>Cancel</button>
+      </div>
+      {error ? <p className="msg error" role="alert">{error}</p> : null}
+    </form>
   );
 }
 
