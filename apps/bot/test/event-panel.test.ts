@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EventView } from "@tn/core";
 import type { BotContext } from "../src/context";
 import { channelName, channelOrderMoves } from "@tn/core";
-import { isPanelOf, levelNote, messageNonce, renderPanel } from "../src/events";
+import { closeWarningText, closeWarningUsers, isPanelOf, levelNote, messageNonce, renderPanel } from "../src/events";
 import { auditNonce } from "../src/audit-feed";
 import { ButtonStyle } from "discord.js";
 import { itemHelp } from "../src/event-items";
@@ -254,5 +254,18 @@ describe("public option", () => {
     expect(who).toMatchObject({ type: 5, required: false });
     const search = (itemCommand.toJSON().options![0] as { options: { name: string; type: number }[] }).options.find((o) => o.name === "public")!;
     expect(search.type).toBe(5);
+  });
+});
+
+describe("loot lock warning", () => {
+  it("pings the event's creator and each item winner once, and no role", () => {
+    const users = closeWarningUsers("111111111111111111", ["222222222222222222", "111111111111111111", "222222222222222222"]);
+    expect(users).toEqual(["111111111111111111", "222222222222222222"]);
+    expect(closeWarningUsers(null, [])).toEqual([]);
+    const text = closeWarningText("Sunday Raid", 1800000000, users, true);
+    expect(text).toContain("<@111111111111111111> <@222222222222222222> **Sunday Raid** closes <t:1800000000:R>");
+    expect(text).not.toContain("<@&");
+    expect(text).toContain("only an officer can fix them");
+    expect(closeWarningText("Sunday Raid", 1800000000, [], false)).toMatch(/^⏳ \*\*Sunday Raid\*\*/);
   });
 });

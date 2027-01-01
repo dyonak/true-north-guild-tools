@@ -506,7 +506,7 @@ describe("events", () => {
     await expect(addEventLoot(db, a, guild, test.id, "Shiny Thing", "Annclr")).rejects.toThrow(/record loot/);
   });
 
-  it("records items with the winner while active, and locks them once closed", async () => {
+  it("records items with the winner while active; once closed only officers change them, until the archive", async () => {
     const ev = await createEvent(db, recruiter, guild, rInput());
     await db.insert(items).values({ name: "Robe of Shifting Sand", wikiUrl: "https://monstersandmemories.wiki/items/robe-of-shifting-sand" });
     await expect(addEventLoot(db, recruiter, guild, ev.id, "Robe of Shifting Sand", "Annclr")).rejects.toThrow(/once the event has started/);
@@ -539,8 +539,17 @@ describe("events", () => {
     expect((await eventView(db, ev.id))!.loot).toHaveLength(3);
     await autoCloseEvent(db, ev.id);
     expect((await getEvent(db, ev.id))!.status).toBe("closed");
-    await expect(addEventLoot(db, officer, guild, ev.id, "Mystery Gem", "Cywiz")).rejects.toThrow(/loot is locked/);
-    await expect(removeEventLoot(db, officer, guild, known.loot.id)).rejects.toThrow(/loot is locked/);
+    // Closed: locked for everyone but officers, who can still fix the items until the archive.
+    await expect(addEventLoot(db, recruiter, guild, ev.id, "Mystery Gem", "Cywiz")).rejects.toThrow(/loot is locked/);
+    await expect(removeEventLoot(db, recruiter, guild, known.loot.id)).rejects.toThrow(/loot is locked/);
+    const late = await addEventLoot(db, officer, guild, ev.id, "Mystery Gem", "Cywiz");
+    expect(late.todSet).toBeNull();
+    await removeEventLoot(db, officer, guild, late.loot.id);
+    expect((await listEventLoot(db, ev.id)).map((l) => l.name)).toEqual(["Robe of Shifting Sand", "Robe of Shifting Sand", "Dusty Dragon Scale"]);
+    await db.update(events).set({ status: "archived" }).where(eq(events.id, ev.id));
+    await expect(addEventLoot(db, officer, guild, ev.id, "Mystery Gem", "Cywiz")).rejects.toThrow(/archived/);
+    await expect(removeEventLoot(db, officer, guild, known.loot.id)).rejects.toThrow(/archived/);
+    await db.update(events).set({ status: "closed" }).where(eq(events.id, ev.id));
     expect(eventSynopsis((await eventView(db, ev.id))!, TZ).join("\n")).toContain("Robe of Shifting Sand](<https://monstersandmemories.wiki/items/robe-of-shifting-sand>) → Annclr");
   });
 

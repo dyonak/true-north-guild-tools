@@ -127,11 +127,22 @@ export function itemCostRequired(guild: GuildLike, ev: Pick<EventRow, "awardsDkp
  * record."). Before that, members could only price their own characters' wins.
  */
 
+/**
+ * Whether this person can still change an event's items: anyone while it is
+ * active; once it has closed, officers only, until it is archived (Dustin,
+ * 2027-01-01: "let officers edit until the raid archives").
+ */
+export function lootOpenFor(access: Access | null | undefined, ev: Pick<EventRow, "status">) {
+  if (ev.status === "live") return true;
+  return ev.status === "closed" && !!access && (access.isOfficer || access.isGuildAdmin || access.isSuperAdmin);
+}
+
 function requireLootOpen(guild: GuildLike, actor: Actor, ev: EventRow) {
   if (!featureEnabled(guild.settings, "events", actor.access)) throw new PermissionError("Events aren't turned on for you yet.");
   requireDkpEvent(ev, "items");
   if (ev.status === "scheduled") throw new UserError("Loot can be recorded once the event has started.");
-  if (ev.status !== "live") throw new UserError("This event is closed, so its loot is locked.");
+  if (ev.status === "closed" && !lootOpenFor(actor.access, ev)) throw new UserError("This event is closed, so its loot is locked. An officer can still fix its items until it's archived.");
+  if (!lootOpenFor(actor.access, ev)) throw new UserError("This event is archived, so its loot is locked.");
 }
 
 /** Roster characters for autocomplete, any member's: names starting with the text first. */
@@ -146,7 +157,7 @@ export async function suggestRosterCharacters(db: Tx, text: string, limit = 25) 
     .limit(limit);
 }
 
-/** Records an item that dropped at a running event and the character who won it. */
+/** Records an item that dropped at an event and the character who won it: while it is active, or (officers) until it is archived. */
 /**
  * `opts.announce`: the add didn't come through Discord (the site), so the bot
  * posts it in the event's discussion thread on its next pass.
@@ -188,7 +199,8 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
     if (links.length) await queueItemLinks(db, actor, links, { evenIfKnown: true });
   }
   // The first item at a mob's event is when it died, unless someone entered a time of death.
-  const todSet = await inferTod(db, ev, "item");
+  // Only while the raid is active: an item an officer adds after the close says nothing about when the mob died.
+  const todSet = ev.status === "live" ? await inferTod(db, ev, "item") : null;
   // An item never records a kill, a no kill or an attendance check (Dustin, 2026-12-27): those come from the Kill and No Kill buttons and commands.
   const killed = null;
   if (item.added) {
@@ -199,7 +211,7 @@ export async function addEventLoot(db: Tx, actor: Actor, guild: GuildLike, event
   return { loot: row!, costMissing, event: ev, known: item.itemId !== null, added: !!item.added, todSet, todRecorded: !!killed };
 }
 
-/** Takes back an item recorded by mistake, while the event is still running. */
+/** Takes back an item recorded by mistake: while the event is active, or (officers) until it is archived. */
 export async function removeEventLoot(db: Tx, actor: Actor, guild: GuildLike, lootId: number) {
   const [loot] = await db.select().from(eventLoot).where(eq(eventLoot.id, lootId));
   if (!loot) throw new UserError("That loot entry no longer exists.");
