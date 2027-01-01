@@ -7,7 +7,7 @@ import {
   type ChatInputCommandInteraction,
   type GuildMember,
 } from "discord.js";
-import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, itemSiteLinks, type Actor, type ItemDrop, listEventLoot, lootLine, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
+import { addEventLoot, eventForChannel, findItem, formatDrop, gameLink, getItem, itemByUrl, itemDrops, itemSiteLinks, type Actor, type ItemDrop, listEventLoot, lootLine, duplicateLootAlert, earlierSameLoot, pastedWikiLink, readWikiItem, removeEventLoot, suggestItems, suggestRosterCharacters, UserError, type WikiLookup } from "@tn/core";
 import type { BotContext } from "../context";
 import { PUBLIC_OPTION, PUBLIC_OPTION_TEXT } from "./who";
 
@@ -118,7 +118,9 @@ export async function recordEventItem(ctx: BotContext, actor: Actor, ev: { id: n
   // The reply is public, so the reminder waits until points are on for everyone.
   const remind = r.costMissing && ctx.guild.settings.features.dkp === "everyone";
   const spent = r.loot.cost ? "" : remind ? " ⚠️ No cost was entered, so nothing was charged. If you bid on it, delete it and add it again with your winning bid as the cost." : "";
-  return `${lootLine(r.loot, ev.title)}${spent}${note}${tod}`;
+  // The same item for the same person again: the winner and whoever entered it are told, in case one is a mistake.
+  const again = duplicateLootAlert(r.loot, await ctx.run((db) => earlierSameLoot(db, r.loot)));
+  return { content: `${lootLine(r.loot, ev.title)}${spent}${note}${tod}${again?.text ?? ""}`.slice(0, 2000), ping: again?.ping ?? [] };
 }
 
 /** /event item add and /event item delete, in an event's channel or discussion thread. */
@@ -129,9 +131,9 @@ export async function handleEventItem(ctx: BotContext, interaction: ChatInputCom
   if (sub === "add") {
     const raw = interaction.options.getString("item", true);
     const character = interaction.options.getString("character", true);
-    const content = await recordEventItem(ctx, actor, ev, raw, character, interaction.options.getInteger("cost"), () => interaction.deferReply().then(() => undefined));
-    if (interaction.deferred) await interaction.editReply({ content, allowedMentions: { parse: [] } });
-    else await interaction.reply({ content, allowedMentions: { parse: [] } });
+    const { content, ping } = await recordEventItem(ctx, actor, ev, raw, character, interaction.options.getInteger("cost"), () => interaction.deferReply().then(() => undefined));
+    if (interaction.deferred) await interaction.editReply({ content, allowedMentions: { parse: [], users: ping } });
+    else await interaction.reply({ content, allowedMentions: { parse: [], users: ping } });
   } else {
     const loot = await ctx.run((db) => listEventLoot(db, ev.id));
     if (!loot.length) throw new UserError(NO_EVENT_ITEMS);

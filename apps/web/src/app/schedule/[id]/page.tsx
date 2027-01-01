@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
-import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, channelName, MAX_JUSTIFICATION, canAddLoot, dkpVisible, canEditEvent, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, levelRangeLabel, listCatalog, listClassGroups, listMobs, signupCharacters, signupsOpen, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
+import { ALL_CHECKS, bonusChecks, bonusText, canSetBonus, channelName, MAX_JUSTIFICATION, canAddLoot, dkpVisible, canEditEvent, canSetOutcome, eventDkp, eventKills, customRolesOf, eventView, formatDateTime, levelRangeLabel, listCatalog, listClassGroups, listMobs, signupCharacters, signupsOpen, STATUS_LABEL, type EventRow, type EventView } from "@tn/core";
 import { members } from "@tn/db";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { EventForm } from "@/components/EventForm";
@@ -449,7 +449,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
 
       <EventAttendance view={view} viewer={viewer} roster={roster} />
       {dkp ? <EventItems event={ev} loot={view.loot} viewer={viewer} /> : null}
-      {dkp && canEdit && ev.status !== "scheduled" ? <Kills view={view} viewer={viewer} /> : null}
+      {dkp && (canEdit || (ev.singleAward && canSetOutcome(access, viewer.discordId, ev))) && ev.status !== "scheduled" ? <Kills view={view} viewer={viewer} /> : null}
       {dkp && canSetBonus(guild, access) && ev.status !== "cancelled" ? <Bonus event={ev} people={people} viewer={viewer} /> : null}
       {canEdit && open ? <EditEvent view={view} viewer={viewer} /> : null}
     </>
