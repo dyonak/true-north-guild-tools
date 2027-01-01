@@ -39,10 +39,7 @@ export function AddCharacterForm({
       <h2 style={{ marginTop: 0 }}>Add a character</h2>
       {memberId ? <input type="hidden" name="memberId" value={memberId} /> : null}
       <div className="row">
-        <label>
-          Name
-          <CharacterNameInput />
-        </label>
+        <CharacterNameInput />
         <label>
           Level
           <input name="level" type="number" min={1} max={60} defaultValue={1} required />

@@ -19,8 +19,9 @@ import { PermissionError, UserError, isUniqueViolation } from "./errors";
 
 export const MAX_LEVEL = 60;
 export const MAX_SKILL = 300;
-/** One word of plain letters, capital first: no spaces, digits, accents or punctuation. */
-const NAME_RE = /^[A-Z][A-Za-z]{2,31}$/;
+// A first name, and an optional last name (surname): plain letters, capital first.
+const FIRST_NAME_RE = /^[A-Z][A-Za-z]{2,31}$/;
+const LAST_NAME_RE = /^[A-Z][A-Za-z]{1,31}$/;
 
 // ---------------------------------------------------------------------------
 // Catalog
@@ -262,14 +263,26 @@ export async function updateCatalogEntry(db: Tx,
 // Characters
 // ---------------------------------------------------------------------------
 
+const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+
+/**
+ * A character's full name: a first name, then an optional last name after one
+ * space. The full name is the character's identity, so "Bob Smith", "Bob Jones"
+ * and "Bob" are three different characters.
+ */
 export function normalizeCharacterName(raw: string): string {
-  const trimmed = raw.trim();
-  // The game requires names to start with a capital letter.
-  const name = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-  if (!NAME_RE.test(name)) {
-    throw new UserError("Character names must be a single word of 3 to 32 letters, with no spaces, numbers, or special characters.");
+  // The game requires each name to start with a capital letter.
+  const words = raw.trim().split(/\s+/).map(cap);
+  if (words.length > 2 || !FIRST_NAME_RE.test(words[0] ?? "") || (words[1] !== undefined && !LAST_NAME_RE.test(words[1]))) {
+    throw new UserError("Character names are a first name of 3 to 32 letters and an optional last name, separated by one space, with no numbers or special characters.");
   }
-  return name;
+  return words.join(" ");
+}
+
+/** The first and last name inside a full character name. */
+export function splitCharacterName(name: string): { first: string; last: string | null } {
+  const [first = "", last] = name.trim().split(/\s+/);
+  return { first, last: last ?? null };
 }
 
 const NOT_AN_OWNER = new Set(["yes", "no", "y", "n", "true", "false", "me", "self", "myself", "n/a", "na", "none", "-"]);
@@ -348,9 +361,29 @@ export async function getCharacter(db: Tx, id: number): Promise<CharacterView | 
   return row;
 }
 
+/** The character with exactly this full name. */
 export async function findCharacterByName(db: Tx, name: string): Promise<CharacterView | undefined> {
-  const [row] = await characterQuery(db).where(sql`lower(${characters.name}) = lower(${name.trim()})`);
+  const [row] = await characterQuery(db).where(sql`lower(${characters.name}) = lower(${name.trim().replace(/\s+/g, " ")})`);
   return row;
+}
+
+/**
+ * The character someone means by a typed name: the full name, or just a first
+ * name when only one character has it. A first name that several characters
+ * share is refused with their full names, so nobody is picked by guess.
+ */
+export async function resolveCharacterByName(db: Tx, raw: string): Promise<CharacterView | undefined> {
+  const typed = raw.trim().replace(/\s+/g, " ");
+  if (!typed) return undefined;
+  const exact = await findCharacterByName(db, typed);
+  if (exact || typed.includes(" ")) return exact;
+  const sameFirst = await characterQuery(db)
+    .where(sql`lower(split_part(${characters.name}, ' ', 1)) = lower(${typed})`)
+    .orderBy(asc(characters.name))
+    .limit(11);
+  if (sameFirst.length <= 1) return sameFirst[0];
+  const shown = sameFirst.slice(0, 10).map((c) => `${c.name} (${c.memberName})`).join(", ");
+  throw new UserError(`More than one character is called ${cap(typed)}: ${shown}${sameFirst.length > 10 ? ", and more" : ""}. Use the full name.`);
 }
 
 export async function listMemberCharacters(db: Tx, memberId: string) {
@@ -865,7 +898,8 @@ export async function rosterTrackingStart(db: Tx): Promise<Date | null> {
 
 /** Autocomplete helper: characters the actor can manage whose name starts with the text. */
 export async function suggestCharacters(db: Tx, actor: Actor, text: string, limit = 25) {
-  const conds: SQL[] = [ilike(characters.name, `${text.replace(/[%_\\]/g, "")}%`)];
+  const q = text.trim().replace(/[%_\\]/g, "").replace(/\s+/g, " ");
+  const conds: SQL[] = [or(ilike(characters.name, `${q}%`), ilike(characters.name, `% ${q}%`))!];
   if (!actor.access?.isOfficer) conds.push(eq(characters.memberId, actor.discordId ?? ""));
   return db
     .select({ id: characters.id, name: characters.name, memberName: members.displayName })

@@ -46,6 +46,7 @@ import { isUniqueViolation, PermissionError, UserError } from "./errors";
 import { canEditEvent, requireDkpEvent, endSingleRaid, NOKILL_IDX_BASE, checkDueAt, checkpointLabel, KILL_IDX_BASE, listTicks, markArchived, MAX_TICKS, timedTickCount, TOD_IDX, type EventRow, channelName } from "./events";
 import { featureEnabled } from "./guild-settings";
 import { formatDate } from "./format";
+import { resolveCharacterByName } from "./roster";
 import { auditEventAwards, auditLedgerRows, isCounted, isSpend, refundPurchases, reverseNet } from "./ledger";
 
 export { PAYOUT_TRIGGERS, PAYOUT_RECIPIENTS };
@@ -1385,12 +1386,7 @@ export async function eventDkp(db: Tx, ev: EventRow) {
 export async function resolveCharacterOrMember(db: Tx, raw: string): Promise<{ memberId: string; characterId: number | null; characterName: string | null; memberName: string }> {
   const name = raw.trim().replace(/^@/, "");
   if (!name) throw new UserError("Name a character or member.");
-  const [c] = await db
-    .select({ id: characters.id, name: characters.name, memberId: characters.memberId, memberName: members.displayName })
-    .from(characters)
-    .innerJoin(members, eq(members.discordId, characters.memberId))
-    .where(sql`lower(${characters.name}) = ${name.toLowerCase()}`)
-    .limit(1);
+  const c = await resolveCharacterByName(db, name);
   if (c) return { memberId: c.memberId, characterId: c.id, characterName: c.name, memberName: c.memberName };
   const found = await db
     .select({ id: members.discordId, name: members.displayName })

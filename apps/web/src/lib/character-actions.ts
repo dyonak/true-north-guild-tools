@@ -42,7 +42,7 @@ export async function createCharacterAction(_: ActionState, fd: FormData): Promi
     const originalOwner = isOriginalOwner ? null : str(fd, "originalOwner");
     if (!isOriginalOwner && !originalOwner) throw new UserError("Enter the original owner's Discord handle.");
     const c = await scoped((db) => createCharacter(db, v.actor, {
-      name: str(fd, "name") ?? "",
+      name: [str(fd, "name"), str(fd, "lastName")].filter(Boolean).join(" "),
       level,
       classId,
       raceId,

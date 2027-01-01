@@ -10,7 +10,7 @@ import {
   addCharacterKey,
   createCharacter,
   deleteCharacter,
-  findCharacterByName,
+  resolveCharacterByName,
   listCatalog,
   listMemberCharacters,
   MAX_LEVEL,
@@ -32,7 +32,7 @@ export const characterCommand = new SlashCommandBuilder()
     s
       .setName("add")
       .setDescription("Add a character")
-      .addStringOption((o) => o.setName("name").setDescription("Character name: one word, letters only").setRequired(true).setMinLength(3).setMaxLength(32))
+      .addStringOption((o) => o.setName("name").setDescription("First name, or first and last name: letters only").setRequired(true).setMinLength(3).setMaxLength(65))
       .addStringOption((o) => o.setName("class").setDescription("Class").setAutocomplete(true))
       .addStringOption((o) => o.setName("race").setDescription("Race").setAutocomplete(true))
       .addIntegerOption((o) => o.setName("level").setDescription("Level").setMinValue(1).setMaxValue(MAX_LEVEL))
@@ -43,7 +43,7 @@ export const characterCommand = new SlashCommandBuilder()
       .setName("edit")
       .setDescription("Edit a character")
       .addStringOption((o) => o.setName("character").setDescription("Character to edit").setRequired(true).setAutocomplete(true))
-      .addStringOption((o) => o.setName("name").setDescription("New name: one word, letters only").setMinLength(3).setMaxLength(32))
+      .addStringOption((o) => o.setName("name").setDescription("New name: first name, or first and last name").setMinLength(3).setMaxLength(65))
       .addStringOption((o) => o.setName("class").setDescription("Class").setAutocomplete(true))
       .addStringOption((o) => o.setName("race").setDescription("Race").setAutocomplete(true))
       .addIntegerOption((o) => o.setName("level").setDescription("Level").setMinValue(1).setMaxValue(MAX_LEVEL))
@@ -105,7 +105,7 @@ export const characterCommand = new SlashCommandBuilder()
 const RAID = "⚔️";
 
 async function characterId(ctx: BotContext, name: string) {
-  const c = await ctx.run((db) => findCharacterByName(db, name));
+  const c = await ctx.run((db) => resolveCharacterByName(db, name));
   if (!c) throw new UserError(`No character named "${name}".`);
   return c.id;
 }
@@ -142,7 +142,7 @@ export async function handleCharacter(ctx: BotContext, interaction: ChatInputCom
       return reply(`**Keys** (${RAID} = raid key)\n${lines.join("\n")}`.slice(0, 2000));
     }
     const name = opt.getString("character", true);
-    const c = await ctx.run((db) => findCharacterByName(db, name));
+    const c = await ctx.run((db) => resolveCharacterByName(db, name));
     if (!c) throw new UserError(`No character named "${name}".`);
     if (sub === "add") {
       const r = await ctx.run((db) => addCharacterKey(db, actor, c.id, opt.getString("key", true)));

@@ -379,6 +379,13 @@
       "when": 1798749600047,
       "tag": "0053_character_name_format",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798843233416,
+      "tag": "0054_character_last_names",
+      "breakpoints": true
     }
   ]
 }

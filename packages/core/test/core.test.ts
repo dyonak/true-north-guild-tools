@@ -9,6 +9,9 @@ import {
   viewAsOptions,
   createCharacter,
   normalizeCharacterName,
+  resolveCharacterByName,
+  splitCharacterName,
+  suggestCharacters,
   deleteCharacter,
   detectColumns,
   durationSince,
@@ -179,13 +182,16 @@ describe("characters", () => {
     await expect(updateCharacter(db, bob, c.id, { level: 13 })).rejects.toBeInstanceOf(PermissionError);
     await expect(createCharacter(db, bob, { name: "Sneaky", memberId: ALICE })).rejects.toBeInstanceOf(PermissionError);
     await expect(createCharacter(db, alice, { name: "Bad1" })).rejects.toBeInstanceOf(UserError);
-    // One word of plain letters: no spaces, punctuation, digits or accents, on add or rename.
-    for (const bad of ["Two Words", "D'arko", "Vel-Kor", "Zoë", "Ab", "Bad_Name", "Emoji😀"]) {
-      await expect(createCharacter(db, alice, { name: bad })).rejects.toThrow(/single word/);
-      await expect(updateCharacter(db, alice, c.id, { name: bad })).rejects.toThrow(/single word/);
+    // Plain letters, at most a first and a last name: no punctuation, digits or accents, on add or rename.
+    for (const bad of ["Three Word Name", "D'arko", "Vel-Kor", "Zoë", "Ab", "Bad_Name", "Emoji😀", "Good B4d", "Good X"]) {
+      await expect(createCharacter(db, alice, { name: bad })).rejects.toThrow(/first name/);
+      await expect(updateCharacter(db, alice, c.id, { name: bad })).rejects.toThrow(/first name/);
     }
-    // Outer spaces are trimmed and the first letter is capitalized.
+    // Outer and doubled spaces are trimmed and each name's first letter is capitalized.
     expect(normalizeCharacterName("  mcTavish ")).toBe("McTavish");
+    expect(normalizeCharacterName(" bob   mcSmith ")).toBe("Bob McSmith");
+    expect(splitCharacterName("Bob McSmith")).toEqual({ first: "Bob", last: "McSmith" });
+    expect(splitCharacterName("Bob")).toEqual({ first: "Bob", last: null });
     await expect(createCharacter(db, alice, { name: "Lvl", level: 0 })).rejects.toThrow(/Level/);
     await expect(createCharacter(db, alice, { name: "Lvl", level: 61 })).rejects.toThrow(/Level must be 1 to 60/);
     await expect(createCharacter(db, alice, { name: "Classy", className: "Pirate" })).rejects.toThrow(/Unknown class/);
@@ -216,6 +222,33 @@ describe("characters", () => {
     const actions = (await db.select().from(auditLog)).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["character.created", "character.updated", "character.skill_set", "character.skill_removed", "character.deleted"]));
     expect(new Set((await db.select().from(auditLog)).map((a) => a.type))).toEqual(new Set(["roster"]));
+  });
+
+  it("treats first and last name together as the character's identity", async () => {
+    const alice = actorFor(ALICE, ["member"], "Alice");
+    const bob = actorFor(BOB, ["applicant"], "Bob");
+    const solo = await createCharacter(db, alice, { name: "Korgan" });
+    const smith = await createCharacter(db, alice, { name: "thrandor smith" });
+    expect(smith.name).toBe("Thrandor Smith");
+    // One character with the first name: the first name alone finds it.
+    expect((await resolveCharacterByName(db, "thrandor"))?.id).toBe(smith.id);
+    // Another player's character can share the first name, but not the full name.
+    const jones = await createCharacter(db, bob, { name: "Thrandor Jones" });
+    await expect(createCharacter(db, bob, { name: "Thrandor  SMITH" })).rejects.toThrow(/Thrandor Smith is already on the roster \(played by Alice\)/);
+    // A shared first name is refused with the full names, never guessed.
+    await expect(resolveCharacterByName(db, "Thrandor")).rejects.toThrow(/More than one character is called Thrandor: Thrandor Jones \(Bob\), Thrandor Smith \(Alice\)\. Use the full name\./);
+    expect((await resolveCharacterByName(db, "thrandor jones"))?.id).toBe(jones.id);
+    expect(await resolveCharacterByName(db, "Thrandor Brown")).toBeUndefined();
+    // A character with no last name is its own identity beside the ones with one.
+    const bare = await createCharacter(db, bob, { name: "Thrandor" });
+    expect((await resolveCharacterByName(db, "Thrandor"))?.id).toBe(bare.id);
+    // A last name can be added later by renaming.
+    const renamed = await updateCharacter(db, alice, solo.id, { name: "Korgan Ironfist" });
+    expect(renamed.name).toBe("Korgan Ironfist");
+    expect((await resolveCharacterByName(db, "korgan"))?.id).toBe(solo.id);
+    // Autocomplete finds a character by the start of either name.
+    const names = (await suggestCharacters(db, alice, "iron")).map((r) => r.name);
+    expect(names).toEqual(["Korgan Ironfist"]);
   });
 
   it("capitalizes names and ignores yes/no answers as original owners", async () => {
